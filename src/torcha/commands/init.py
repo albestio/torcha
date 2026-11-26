@@ -21,10 +21,14 @@ from ..git import ensure_git_repo
 from ..herdr import (extract_tab_ids, first_string, get_spaces, own_terminal,
                      parse_json_output, run_app, space_id, spaces_for_project,
                      tab_app, tab_id, tab_name, tabs_of, terminal_folders,
-                     terminal_pid, wait_for_apps)
+                     terminal_pid, wait_for_agent, wait_for_apps)
+# El lanzador es el de `start`: cerrar una tab y abrirla con `--argv` es una
+# operación, no una por comando. Se importa en vez de copiarse para que las dos
+# rutas cierren, creen y resuelvan los ids de la misma manera.
+from ..commands.start import BOOTSTRAP_DISABLED, _close_tab, _create_tab
 # La tab que ejecuta el comando. `discover` necesita la misma búsqueda, así que
 # vive en `live`; el nombre se queda local porque es el que la suite intercepta.
-from ..live import (inspect_space, names_the_role, outside_team,
+from ..live import (LiveTab, inspect_space, names_the_role, outside_team,
                     own_tab as _own_tab, proposal_from_live,
                     report_tabs_without_agent, role_tabs, skeleton_from_live)
 from ..commands.discover import live_payload
@@ -209,6 +213,154 @@ def _orchestrator_refusal(tabs: list[dict]) -> str | None:
             "tab that is not part of the team. Nothing was written.")
 
 
+# --- bringing the named tabs to life --------------------------------------
+
+# The same wait `start` gives an agent, kept in module constants so a run and a
+# test can shorten it without a second launcher.
+AGENT_TIMEOUT = 60.0
+AGENT_INTERVAL = 1.0
+
+CALL_UP_PROMPT = "Choose 1 start / 2 later (default 2 later): "
+
+_START_CHOICES = ("1", "start")
+
+_COUNT_WORDS = {2: "Two", 3: "Three", 4: "Four", 5: "Five", 6: "Six",
+                7: "Seven", 8: "Eight", 9: "Nine", 10: "Ten"}
+
+
+def _count_word(count: int) -> str:
+    return _COUNT_WORDS.get(count, str(count))
+
+
+def call_up_offer(names: list[str]) -> str:
+    """The menu that offers to start Pi in the named tabs that have no agent.
+
+    The list is one sentence and not one line per tab, because the header has to
+    stay readable above a two-line option. Option 2 is the default, and its text
+    says what it means: the tabs are not touched and the roles stay pending.
+    """
+    if len(names) == 1:
+        subject = f"One tab is named but has no agent running: {names[0]}."
+    else:
+        subject = (f"{_count_word(len(names))} tabs are named but have no "
+                   f"agent running: {', '.join(names)}.")
+    first = "  1) Start Pi in them now (recommended)"
+    return "\n".join([
+        subject,
+        "",
+        f"{first}   closes each tab and reopens it with the",
+        " " * (len(first) + 3) + "role's bootstrap; the tab id changes",
+        "  2) Later - do not touch them; they stay pending",
+        "",
+    ])
+
+
+def _interactive() -> bool:
+    """Whether this run may ask the human: the same test `init` makes."""
+    return sys.stdin.isatty() and sys.stdout.isatty()
+
+
+def _idle_roles(skeleton: list[dict], live_tabs: list[LiveTab],
+                own_tab_id: str | None) -> list[tuple[dict, LiveTab]]:
+    """The skeleton roles whose named tab is open with no agent in it.
+
+    `role_tabs` is the one predicate for who is a role, so the setup marker, a
+    tab Herdr still names after its number and the caller's own tab reach
+    neither the proposal nor the launch. The pairing is by live name, because
+    the skeleton copies the live name verbatim: a configured name that no tab on
+    screen carries is not a tab this run may close.
+    """
+    idle = {tab.name: tab for tab in role_tabs(live_tabs, own_tab_id)
+            if not tab.has_agent}
+    return [(item, idle[item["name"]]) for item in skeleton
+            if item.get("name") in idle]
+
+
+def _start_agents(idle: list[tuple[dict, LiveTab]], payload: dict,
+                  config: dict, say=log) -> dict[str, str]:
+    """Close and reopen each idle tab with Pi, one report per tab.
+
+    A tab that fails is reported and the run goes on with the next one: one
+    broken tab does not make the team worse, and it never changes the exit code
+    of a run that otherwise succeeded. The ids the registry keeps are the ones
+    the listing reports after the reopen, never the closed tab's.
+    """
+    space = payload.get("space_id")
+    known_ids = {tab["tab_id"] for tab in payload.get("tabs") or []
+                 if tab.get("tab_id")}
+    executable = config["pi"]["executable"]
+    mode = config["pi"]["bootstrap"]
+
+    launched: dict[str, str] = {}
+    for item, tab in idle:
+        name = item.get("name") or item["key"]
+        if not space:
+            note(f"{name}: there is no Herdr space to open the tab in.")
+            continue
+        if not tab.tab_id:
+            note(f"{name}: Herdr reports no tab id for it; nothing was touched.")
+            continue
+        session_id = str(uuid.uuid4())
+        argv = pi_argv(config, item, session_id)
+        if argv is None:
+            # Cerrar la tab sin nada que abrir la dejaría perdida.
+            note(f"{name}: {BOOTSTRAP_DISABLED}.")
+            continue
+        # `pi` reads the file, not the mode: the launch needs it on disk now.
+        write_bootstrap_files([item], mode)
+        try:
+            _close_tab(tab.tab_id)
+            created = _create_tab(item["key"], item, config, space, argv,
+                                  session_id, known_ids)
+        except TorchaError as exc:
+            note(f"{name}: could not be started: {exc}")
+            continue
+        if created is None:
+            note(f"{name}: the tab was closed and the new one could not be "
+                 f"created.")
+            continue
+        if not wait_for_agent(created["terminal_id"], executable,
+                              AGENT_TIMEOUT, AGENT_INTERVAL):
+            note(f"{name}: the tab was recreated but the agent did not appear "
+                 f"in {AGENT_TIMEOUT:g}s.")
+            continue
+        launched[item["key"]] = session_id
+        say(f"{name}: Pi started in a new tab ({created['tab_id']}).")
+    return launched
+
+
+def _maybe_bring_up_agents(candidates, skeleton: list[dict],
+                           live_tabs: list[LiveTab], payload: dict,
+                           own_tab_id: str | None,
+                           seen: set[tuple[str, str | None]] | None,
+                           say=log
+                           ) -> tuple[dict[str, str], dict, list[LiveTab]]:
+    """Offer once to start Pi in the named tabs that have no agent, and do it.
+
+    Returns the sessions started and the listing re-read afterwards, so the
+    interview carries the new tab ids: reopening changes the id of the tab and
+    the setup session joins its agents by that id. A run whose terminal cannot
+    be asked, a human who answers "later" and a project with no startup prompt
+    all leave the roles pending and print the way forward instead.
+    """
+    idle = _idle_roles(skeleton, live_tabs, own_tab_id)
+    # La configuración se lee una vez, y solo si el humano puede ser preguntado:
+    # el modo decide si hay algo que arrancar.
+    config = load_config() if idle and _interactive() else None
+    if config is not None and config["pi"]["bootstrap"] != "none":
+        say(call_up_offer([item.get("name") or item["key"]
+                           for item, _tab in idle]))
+        say(CALL_UP_PROMPT)
+        if preflight.ask().strip().casefold() in _START_CHOICES:
+            launched = _start_agents(idle, payload, config, say)
+            # Los ids cambiaron con las tabs: `ls` dice a quién preguntar.
+            payload, live_tabs = live_payload(candidates)
+            report_tabs_without_agent(live_tabs, own_tab_id, seen)
+            return launched, payload, live_tabs
+    report_tabs_without_agent(live_tabs, own_tab_id, seen)
+    return {}, payload, live_tabs
+
+
 @dataclass(frozen=True)
 class Interview:
     """What the setup session did in the pane this run put it in.
@@ -223,6 +375,9 @@ class Interview:
     ran: bool = False
     pending: tuple[str, ...] = ()
     refused: str | None = None
+    # The sessions this run started itself, keyed by role: the registry records
+    # them even when the interview did not hear the agent's own id.
+    launched: tuple[tuple[str, str], ...] = ()
 
 
 def _empty_fields_line(key: str, tab: dict) -> str:
@@ -373,10 +528,6 @@ def start_interview(candidates,
 
     directory = project.TORCHA_DIR
     directory.mkdir(parents=True, exist_ok=True)
-    # Se avisa siempre que este comando ya ha leído el workspace: con la config
-    # escrita no lo hacía nadie, y una tab cuyo Pi murió es justo la que el humano
-    # no ve. `seen` evita que otra ruta lo repita.
-    report_tabs_without_agent(live_tabs, own_tab_id, seen)
     if not project.CONFIG_FILE.exists():
         tabs = skeleton_from_live(live_tabs, max_tabs=configured_max_tabs(),
                                   own_tab_id=own_tab_id)
@@ -392,6 +543,12 @@ def start_interview(candidates,
     skeleton_tabs = json.loads(
         project.CONFIG_FILE.read_text(encoding="utf-8")).get("tabs") or []
     pending = _pending_keys(skeleton_tabs)
+    # Se avisa siempre que este comando ya ha leído el workspace: con la config
+    # escrita no lo hacía nadie, y una tab cuyo Pi murió es justo la que el humano
+    # no ve. `seen` evita que otra ruta lo repita. Cuando el humano acepta
+    # arrancarlos, el aviso sobra: lo que se lee es la lista nueva.
+    launched, payload, live_tabs = _maybe_bring_up_agents(
+        candidates, skeleton_tabs, live_tabs, payload, own_tab_id, seen, say)
     path = directory / "interview.md"
     path.write_text(_interview_prompt(skeleton_tabs, payload, pending),
                     encoding="utf-8")
@@ -405,6 +562,9 @@ def start_interview(candidates,
         note(f"'{executable}' is not on PATH: the interview cannot be opened.")
         return Interview(pending=tuple(pending))
 
+    # Las tabs cambiaron de id con el arranque: el conjunto que protege la tab
+    # del setup se lee otra vez, no se hereda del estado anterior.
+    team_tab_ids = {tab.tab_id for tab in role_tabs(live_tabs) if tab.tab_id}
     _mark_setup_tab(own_tab, team_tab_ids, say)
 
     say(f"Opening the setup interview with {executable}…")
@@ -413,7 +573,8 @@ def start_interview(candidates,
     if pending:
         note(f"The interview closed (code {code}) without filling in: "
              f"{', '.join(pending)}")
-    return Interview(ran=True, pending=tuple(pending))
+    return Interview(ran=True, pending=tuple(pending),
+                     launched=tuple(launched.items()))
 
 
 def load_config_default_executable() -> str:
@@ -499,7 +660,7 @@ def init(plain: bool = False, as_json: bool = False) -> int:
     project.TORCHA_DIR.mkdir(parents=True, exist_ok=True)
     registry = registry_template(tabs_config)
     persisted = False
-    created_session: dict[str, str] = {}
+    created_session: dict[str, str] = dict(interviewed.launched)
 
     try:
         mode = config["pi"]["bootstrap"]

@@ -201,9 +201,9 @@ def report_tabs_without_agent(tabs: list[LiveTab], own_tab_id: str | None = None
     if fresh:
         place = "that tab" if len(fresh) == 1 else "each of them"
         note(f"Named tab(s) with no agent running: "
-             f"{', '.join(tab.name for tab in fresh)}. Start Pi in {place} by "
-             f"hand, or once the role is in the configuration run "
-             f"'torcha start <role> --recreate'.")
+             f"{', '.join(tab.name for tab in fresh)}. They stay pending: start "
+             f"Pi in {place} by hand, or run 'torcha start <role> --recreate', "
+             f"and run 'torcha init' again so the interview asks them.")
     return idle
 
 
@@ -310,11 +310,14 @@ def skeleton_from_live(tabs: list[LiveTab], max_tabs: int = MAX_TABS,
     has to match the live tabs verbatim or `init` would create new ones. The keys
     are derived from the role the name expresses.
 
-    Only a named tab with an agent is a role of the team in use: a named tab
-    whose terminal went back to a shell declares nothing anyone can adopt. The
-    setup marker and the tab running the command are never roles.
+    Every named tab is a role of the team, whether or not an agent is running in
+    it right now: `has_agent` answers who can be interviewed today, not who is
+    on the team. A tab the human named and left on a shell is the normal state
+    before the first run, and dropping it is how a freshly created tab was
+    ignored; `init` offers to bring its agent up before the interview. The setup
+    marker and the tab running the command are never roles.
     """
-    members = [tab for tab in role_tabs(tabs, own_tab_id) if tab.has_agent]
+    members = role_tabs(tabs, own_tab_id)
     if not members:
         return []
 

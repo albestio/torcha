@@ -97,20 +97,26 @@ def shown(state):
 
 
 def new_tab(state, name, argv, delay, folder=None):
-    number = sum(len(space["tabs"]) for space in state["spaces"]) + len(state["spaces"]) + 1
+    # A counter for the ids, not the number of tabs open: a run that closes and
+    # reopens several tabs would otherwise hand out an id that is already taken.
+    number = state["next_number"] = state.get("next_number", 0) + 1
+    # The pid keeps the shape it had: some tests pin the pid of the tab a
+    # replacement run creates, and an id is not a pid.
+    pid = 1000 + sum(len(space["tabs"]) for space in state["spaces"]) \
+        + len(state["spaces"]) + 1
     tab = {
-        "id": "tb%02d" % number,
+        "id": "tb%03d" % number,
         "name": name,
         "active": False,
         "settled": False,
         "terminals": [{
-            "terminal": "t%02d" % number,
-            "pane": "p%02d" % number,
+            "terminal": "t%03d" % number,
+            "pane": "p%03d" % number,
             "cwd": folder,
             "app": "pi",
             "status": "working",
             "app_delay": delay,
-            "pid": 1000 + number,
+            "pid": pid,
         }],
     }
     if argv is not None:
@@ -164,6 +170,13 @@ def main(argv):
         space = next((s for s in state["spaces"] if s["id"] == opts.get("space")), None)
         if space is None:
             print(json.dumps({"error": "no such space"}))
+            return 1
+        # One tab that refuses to open, so a run that starts several has a
+        # failure to report. Consumed once: the next attempt is not refused.
+        if state.get("tab_new_fail_name") == opts.get("name"):
+            state.pop("tab_new_fail_name")
+            save(state)
+            print(json.dumps({"error": "cannot open the tab"}))
             return 1
         tab = new_tab(state, opts.get("name", "1"), opts.get("argv"), delay,
                       opts.get("folder"))
@@ -4335,7 +4348,8 @@ def test_the_tab_running_the_interview_is_never_a_role(project, monkeypatch):
     assert [tab["name"] for tab in tabs] == ["Senior Orchestrator", "Scout"]
 
 
-def test_the_skeleton_only_takes_named_tabs_with_a_live_agent(project):
+def test_the_skeleton_takes_every_named_tab_with_or_without_an_agent(project):
+    """The team is what is on screen; `has_agent` decides who can be asked."""
     folder = str(project.root)
     space = {"id": "sp01", "name": "proj", "folder": folder, "active": True,
              "tabs": [role_tab(1, "Senior Orchestrator", folder),
@@ -4345,7 +4359,8 @@ def test_the_skeleton_only_takes_named_tabs_with_a_live_agent(project):
 
     skeleton = live.skeleton_from_live(live.inspect_space(space, []))
 
-    assert [tab["name"] for tab in skeleton] == ["Senior Orchestrator", "Scout"]
+    assert [tab["name"] for tab in skeleton] == [
+        "Senior Orchestrator", "Scout", "Paused"]
 
 
 def test_the_default_limit_is_ten_and_the_tabs_it_cuts_are_named(project, capsys):
@@ -4520,9 +4535,8 @@ def agent_less_space(folder: str) -> dict:
 
 
 def test_one_init_prints_the_agent_less_note_once(project, monkeypatch, capsys):
-    """Every named tab is agent-less: the interview reports and returns an empty
-    skeleton, and the fallback then inspects the same space. Both paths are one
-    command, so the human reads the note once."""
+    """Every named tab is agent-less: the offer reports them once, and the
+    interview that follows does not repeat the same list."""
     (project.root / ".torcha/agents.json").unlink()
     project.state.write_text(json.dumps({
         "spaces": [agent_less_space(str(project.root))], "calls": []}))
@@ -4532,7 +4546,7 @@ def test_one_init_prints_the_agent_less_note_once(project, monkeypatch, capsys):
                         lambda: True)
     monkeypatch.setattr(project.module.init_module, "_own_tab", lambda: None)
     monkeypatch.setattr(project.module.init_module, "_run_interview",
-                        lambda path, exe: 0)
+                        lambda path, exe: fill_the_roles(project) or 0)
 
     assert project.module.init() == 0
 
@@ -4540,6 +4554,211 @@ def test_one_init_prints_the_agent_less_note_once(project, monkeypatch, capsys):
                 if "no agent running" in line]
     assert len(reported) == 1
     assert "Coach" in reported[0]
+
+
+# --- the named tabs without an agent: propose them, then start them ---------
+
+# The field case: an orchestrator with its Pi, and tabs the human named and
+# left on a bare shell. They are the team, and nobody is in them yet.
+AGENT_LESS_ROLES = ["Junior", "Tester", "Senior"]
+
+
+# The offer as the human reads it, copied from the specification: the test must
+# not build it with the same code the command uses.
+THE_OFFER = """\
+Three tabs are named but have no agent running: Junior, Tester, Senior.
+
+  1) Start Pi in them now (recommended)   closes each tab and reopens it with the
+                                          role's bootstrap; the tab id changes
+  2) Later - do not touch them; they stay pending
+
+Choose 1 start / 2 later (default 2 later): """
+
+
+def space_with_agent_less_roles(folder: str, caller: bool = True) -> dict:
+    """An orchestrator running its Pi, every other named tab on a shell, and the
+    tabs that are never roles: the setup marker, Herdr's numeric default and,
+    unless a test counts the report lines, the pane this command runs in."""
+    tabs = [role_tab(1, "Senior Orchestrator", folder)]
+    tabs += [role_tab(number, name, folder, app=None)
+             for number, name in enumerate(AGENT_LESS_ROLES, start=2)]
+    tabs.append(role_tab(5, "Torcha", folder, app=None))
+    tabs.append(role_tab(6, "7", folder, app=None))
+    if caller:
+        own = role_tab(7, "Scratch", folder, app=None)
+        own["terminals"][0]["pid"] = os.getpid()
+        tabs.append(own)
+    return {"id": "sp01", "name": "proj", "folder": folder, "active": True,
+            "tabs": tabs}
+
+
+def fill_the_roles(project):
+    """What the setup Pi does: write a role and instructions into the skeleton."""
+    path = project.root / ".torcha" / "agents.json"
+    data = json.loads(path.read_text(encoding="utf-8"))
+    for tab in data["tabs"]:
+        tab["role"] = tab.get("role") or "Coordinates its part of the team."
+        tab["instructions"] = tab.get("instructions") or "- Stay in scope."
+    path.write_text(json.dumps(data))
+
+
+def without_prefix(text: str) -> str:
+    """The run's narration as the human reads it, without the `[torcha]` mark."""
+    return "\n".join(line[len("[torcha] "):] if line.startswith("[torcha] ")
+                     else line for line in text.splitlines())
+
+
+def start_offer_run(project, monkeypatch, answer=None, caller=True):
+    """A first run where the offer applies, with the interview stubbed out."""
+    (project.root / ".torcha/agents.json").unlink()
+    project.state.write_text(json.dumps({
+        "spaces": [space_with_agent_less_roles(str(project.root), caller)],
+        "calls": []}))
+    monkeypatch.setattr(project.module.init_module.sys.stdin, "isatty",
+                        lambda: True)
+    monkeypatch.setattr(project.module.init_module.sys.stdout, "isatty",
+                        lambda: True)
+    monkeypatch.setattr(project.module.init_module, "_run_interview",
+                        lambda path, exe: fill_the_roles(project) or 0)
+    # `raising=False`: the knobs exist in the implementation, and a test that
+    # pins their behaviour must still name them before they do.
+    monkeypatch.setattr(project.module.init_module, "AGENT_TIMEOUT", 0.2,
+                        raising=False)
+    monkeypatch.setattr(project.module.init_module, "AGENT_INTERVAL", 0.01,
+                        raising=False)
+    if answer is not None:
+        project.answers = [answer]
+
+
+def test_init_offers_once_to_start_pi_in_the_tabs_without_an_agent(
+        project, monkeypatch, capsys):
+    """One question, its default to skip, and the tabs untouched when skipped."""
+    start_offer_run(project, monkeypatch)
+
+    assert project.module.init() == 0          # an empty answer is "later"
+
+    out = without_prefix(capsys.readouterr().out)
+    assert THE_OFFER in out
+    assert out.count("Choose 1 start / 2 later") == 1
+    # The setup marker, the numeric default and the caller's own tab are not in
+    # the proposal, and nothing is closed when the offer is declined.
+    for silent in ("Torcha", "7", "Scratch"):
+        assert f", {silent}" not in out
+    assert project.options_for("tab.close") == []
+    assert project.options_for("tab.new") == []
+
+
+def test_choosing_start_closes_and_reopens_each_named_tab_without_an_agent(
+        project, monkeypatch, capsys):
+    """The existing primitive, per tab, and a failure that does not abort."""
+    start_offer_run(project, monkeypatch, answer="1")
+    state = project.read_state()
+    state["tab_new_fail_name"] = "Tester"      # one tab that refuses to open
+    project.state.write_text(json.dumps(state))
+
+    assert project.module.init() == 0
+
+    captured = capsys.readouterr()
+    assert [opts["id"] for opts in project.options_for("tab.close")] == \
+        ["tb-02", "tb-03", "tb-04"]
+    # The setup marker, Herdr's numeric default and the caller stay untouched.
+    assert "tb-05" not in [opts["id"] for opts in project.options_for("tab.close")]
+    assert "tb-06" not in [opts["id"] for opts in project.options_for("tab.close")]
+    assert "tb-07" not in [opts["id"] for opts in project.options_for("tab.close")]
+    created = project.options_for("tab.new")
+    assert [opts["name"] for opts in created[:3]] == [
+        "Junior", "Tester", "Senior"]
+
+    # A fresh session id per role, in the argv of its own tab, and the registry
+    # keeps the ids the listing reported and not the tab that was closed.
+    sessions = {}
+    for opts in created[:3]:
+        argv = json.loads(opts["argv"])
+        session = argv[argv.index("--session-id") + 1]
+        uuid.UUID(session)
+        sessions[opts["name"]] = session
+    assert len(set(sessions.values())) == 3
+    entries = project.registry()["herdr"]["tabs"]
+    assert entries["junior"]["session_id"] == sessions["Junior"]
+    assert entries["senior"]["session_id"] == sessions["Senior"]
+    assert entries["junior"]["tab_id"] != "tb-02"
+    assert entries["senior"]["tab_id"] != "tb-04"
+    # The launch waits for the agent in the terminal the listing reported.
+    hc_calls = project.read_state().get("hc_calls") or []
+    assert ["get", entries["junior"]["terminal_id"]] in hc_calls
+    assert ["get", entries["senior"]["terminal_id"]] in hc_calls
+
+    # Per-tab report, and the failure is a message, not a change of exit code.
+    out = without_prefix(captured.out)
+    assert f"Junior: Pi started in a new tab ({entries['junior']['tab_id']})." \
+        in out
+    assert f"Senior: Pi started in a new tab ({entries['senior']['tab_id']})." \
+        in out
+    assert "Tester: the tab was closed and the new one could not be created." \
+        in captured.err
+
+
+def test_the_interview_asks_the_tabs_the_run_just_started(
+        project, monkeypatch, capsys):
+    """After they are up the skeleton holds them, so the interview asks them,
+    with the tab ids the re-read listing reports."""
+    start_offer_run(project, monkeypatch, answer="1")
+
+    assert project.module.init() == 0
+
+    prompt = (project.root / ".torcha/interview.md").read_text(encoding="utf-8")
+    entries = project.registry()["herdr"]["tabs"]
+    for name, key in (("Junior", "junior"), ("Tester", "tester"),
+                      ("Senior", "senior")):
+        entry = entries[key]
+        row = (f"| `{key}` | {name} | `{entry['tab_id']}` | "
+               f"`{entry['terminal_id']}` | pi | working |")
+        assert row in prompt, row
+
+
+def test_no_offer_when_every_named_tab_already_runs_an_agent(
+        project, monkeypatch, capsys):
+    """A full team is asked nothing extra: the offer belongs to the idle tabs."""
+    (project.root / ".torcha/agents.json").unlink()
+    project.state.write_text(json.dumps({
+        "spaces": [career_ops_space(str(project.root))], "calls": []}))
+    monkeypatch.setattr(project.module.init_module.sys.stdin, "isatty",
+                        lambda: True)
+    monkeypatch.setattr(project.module.init_module.sys.stdout, "isatty",
+                        lambda: True)
+    monkeypatch.setattr(project.module.init_module, "_run_interview",
+                        lambda path, exe: fill_the_roles(project) or 0)
+
+    assert project.module.init() == 0
+
+    out = without_prefix(capsys.readouterr().out)
+    assert "Choose 1 start / 2 later" not in out
+    assert project.options_for("tab.close") == []
+    assert project.options_for("tab.new") == []
+
+
+@pytest.mark.parametrize("interactive", [True, False])
+def test_skipping_the_launch_leaves_the_roles_pending_with_the_way_forward(
+        project, monkeypatch, capsys, interactive):
+    """A skip and a terminal that cannot be asked say the same thing."""
+    start_offer_run(project, monkeypatch, caller=False)
+    if not interactive:
+        monkeypatch.setattr(project.module.init_module.sys.stdin, "isatty",
+                            lambda: False)
+
+    assert project.module.init() == 0
+
+    captured = capsys.readouterr()
+    reported = [line for line in captured.err.splitlines()
+                if "no agent running" in line]
+    assert len(reported) == 1
+    assert "Junior" in reported[0]
+    assert "torcha start <role> --recreate" in reported[0]
+    assert "torcha init' again" in reported[0]
+    assert project.options_for("tab.close") == []
+    assert project.options_for("tab.new") == []
+    if not interactive:
+        assert "Choose 1 start / 2 later" not in without_prefix(captured.out)
 
 
 def test_the_tab_running_the_command_is_never_reported_or_proposed(

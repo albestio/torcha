@@ -84,6 +84,36 @@ Create or recover the project's Herdr space, write a default `agents.json` when
 there is none, optionally open the setup interview in the current terminal, create
 the configured tabs and start one Pi session per tab.
 
+The skeleton comes from what is on screen: every tab you renamed, except the setup
+marker `Torcha` and the tab running the command, is a role whether or not a Pi is
+running in it. A tab named and left on a shell is the normal state before the
+first run, so it is adopted instead of ignored, and after its agent is up the
+interview asks it too.
+
+Before the interview, when the terminal is interactive, `--plain` is not given and
+some of those roles still have no agent, `init` lists them and asks once:
+
+```text
+Three tabs are named but have no agent running: Junior, Tester, Senior.
+
+  1) Start Pi in them now (recommended)   closes each tab and reopens it with the
+                                          role's bootstrap; the tab id changes
+  2) Later - do not touch them; they stay pending
+
+Choose 1 start / 2 later (default 2 later):
+```
+
+Option 1 closes each tab and reopens it with that role's bootstrap and a fresh
+session id, as `tab.new --argv` — nothing is typed into a shell — then reads the
+new ids back from `herdr-app ls`, waits for the agent and reports it per tab. The
+tab id changes. A tab that fails is reported and does not abort the run, and no
+such failure changes the exit code of a run that otherwise succeeded. Option 2 is
+the default and touches nothing: the roles stay pending and the message that names
+the way forward is printed, `torcha start <role> --recreate` and then `torcha init`
+again. A run whose stdin or stdout is not a terminal, and one with `--plain`, never
+asks. The setup marker, a tab Herdr still names after its number and the tab
+running the command are never offered, closed or started.
+
 `.torcha/` is written so a team can commit it: `init` writes `.torcha/.gitignore`
 with the entries that only exist on this machine — `registry.json`, `bootstrap/`,
 `proposals/`, `last-ls.json`, `state/` and `local.json` — so the rule travels with
@@ -98,10 +128,11 @@ summary, with the role `init` would add for it: the key the role name derives an
 the live name verbatim, which is what the skeleton would write. Nothing is added
 to `agents.json`, no tab is created for it and the focus does not move: the file
 is left for you to edit. A named tab with no agent is a different message from the
-same run, the one that points at `torcha start <role> --recreate`; the setup
-tab, a tab Herdr still names after its number and the tab running the command are
-never reported, and a workspace whose tabs all belong to the team says nothing
-extra.
+same run, the one that points at `torcha start <role> --recreate` and then
+`torcha init` again — unless the offer at the start of this run already handled
+it. The setup marker, a tab Herdr still names after its number and the tab running
+the command are never reported, and a workspace whose tabs all belong to the team
+says nothing extra.
 
 Before the terminal is handed to the setup Pi, `init` resolves credentials: the
 provider candidates are the keys of `~/.pi/agent/auth.json`, and each is asked
@@ -178,7 +209,7 @@ usage: torcha init [-h] [--plain] [--json] [--project PATH]
 | Code | Meaning |
 | --- | --- |
 | 0 | Space and tabs reconciled, the registry says `ready`. |
-| 1 | A precondition failed (not a git repository and the input is not interactive, `git` or `herdr-app` not on PATH), Herdr refused a step, the configuration is invalid, or roles are still unfilled — the interview closed without writing them, or no Pi provider was ready, so no interview was opened — in those cases nothing is applied. A memory setup that was declined, or one that failed, is not a failure: the run continues. |
+| 1 | A precondition failed (not a git repository and the input is not interactive, `git` or `herdr-app` not on PATH), Herdr refused a step, the configuration is invalid, or roles are still unfilled — the interview closed without writing them, or no Pi provider was ready, so no interview was opened — in those cases nothing is applied. A memory setup that was declined, or one that failed, is not a failure: the run continues. A tab that the offer started and that failed is reported, and is not a failure of the run either. |
 | 2 | Usage error. |
 
 ## `torcha migrate`

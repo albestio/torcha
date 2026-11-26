@@ -15,6 +15,8 @@ coupled to **one program**: the `pi` binary and the flags it accepts.
 `torcha init` prepares a workspace for the project in the current directory:
 it creates or recovers a Herdr space, creates the configured tabs, starts one Pi
 session per tab with a bootstrap prompt, and leaves the focus on the first tab.
+Before the setup interview it offers to start the Pi sessions the tabs on screen
+are missing, so a team you just named comes up instead of being ignored.
 
 Before it hands the terminal to the setup Pi it asks Pi whether any stored
 provider answers `pi auth check --provider <p> --no-refresh`. With nothing ready
@@ -130,17 +132,27 @@ and leaves the original untouched. Run it once per project, check that the tool
 works against `.torcha/`, and remove the old directory yourself when you are
 satisfied.
 
-That file is seeded from what the workspace already runs — the named tabs with a
-live agent — and after that `init` only reports. A named live tab with an agent
-that the configuration does not declare is named at the end of every run, after
-the summary, with the role it would add: the key that role name derives and the
+That file is seeded from what is on screen — every tab you renamed, whether or
+not a Pi is running in it, minus the setup tab and the tab running the command —
+and after that `init` only reports. A named tab with no agent is the normal
+state before the first run, so `init` offers to start one in each of them before
+the interview: option 1 closes the tab and reopens it with that role's bootstrap
+and a fresh session id (the tab id changes), and the interview then asks the
+agents it just brought up. Option 2 is the default and touches nothing: the
+roles stay pending, and the run names the way forward, `torcha start <role>
+--recreate` and then `torcha init` again. A run with `--plain`, or one whose
+terminal is not interactive, never asks.
+
+A named live tab with an agent that the configuration does not declare is named
+at the end of every run, after the summary, with the role it would add: the key
+that role name derives and the
 live name verbatim, which is exactly what the skeleton would write. Nothing is
 added to the file, no tab is created for it and the focus does not move; the edit
 is yours. `torcha init --json` carries the same list, with the tab and
 terminal ids, for a script. A named tab whose agent is gone is a different
 warning, the one that points at `torcha start <role> --recreate`, and the tabs
 that are never roles — the setup tab, Herdr's bare numeric default and the tab
-running the command — are not reported at all.
+running the command — are not offered, started or reported at all.
 
 ## Configuration
 
@@ -157,7 +169,7 @@ running the command — are not reported at all.
 
 `max_tabs` is the maximum team size and defaults to 10. `init` writes it so it is
 visible, and it can be raised or lowered. When the workspace holds more named tabs
-with a live agent than the limit allows, the ones left out are named on stderr
+than the limit allows, the ones left out are named on stderr
 instead of disappearing silently. The setup tab (`Torcha`) and the tab the
 command runs in never count as roles.
 
