@@ -16,6 +16,15 @@ coupled to **one program**: the `pi` binary and the flags it accepts.
 it creates or recovers a Herdr space, creates the configured tabs, starts one Pi
 session per tab with a bootstrap prompt, and leaves the focus on the first tab.
 
+Before it hands the terminal to the setup Pi it asks Pi whether any stored
+provider answers `pi auth check --provider <p> --no-refresh`. With nothing ready
+it does not open an interview that could not write a role: it says so, names the
+ways out, and carries on so the configuration is still written. On a machine
+that looks like Claude Code it offers to install the bridge
+(`pi install https://github.com/earendil-works/pi-claude-code`) in the scope you
+choose, and reports only what the settings file of that scope declares — never
+that the provider works, which only `/claude-code-status` inside Pi can say.
+
 ## Status
 
 Early prototype: `init`, `discover`, `ls`, `status`, `doctor`, `start`,
@@ -32,7 +41,11 @@ reference from falling behind the code in silence.
 - Python 3.10 or newer
 - `git` on `PATH` (the project must be a git repository; `init` offers `git init`)
 - `herdr-app` on `PATH`, with the Herdr desktop app running
-- `pi` on `PATH`, for the bootstrap sessions
+- `hc` on `PATH` (herdr-core, the second Herdr binary: torcha sends prompts
+  through it and asks it whether an agent is alive)
+- `pi` on `PATH`, for the bootstrap sessions, with a provider `pi auth check`
+  answers as ready — or a provider environment variable such as
+  `ANTHROPIC_API_KEY`
 
 ## Install
 
@@ -324,8 +337,8 @@ of the tree — this repository ignores `.torcha/handoffs/` and
 uv run --extra test pytest -q
 ```
 
-The suite is hermetic: it runs against a fake `herdr-app`/`hc` written in the test
-file and needs no workspace, no terminal and no network. Someone cloning this
+The suite is hermetic: it runs against a fake `herdr-app`/`hc`/`pi` written in the
+test file and needs no workspace, no terminal, no network and no real `~/.pi`. Someone cloning this
 repository on a fresh machine gets a green run — a test that needs a real binary
 skips.
 

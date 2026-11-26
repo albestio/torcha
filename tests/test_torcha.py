@@ -375,6 +375,7 @@ def load_modules():
     import torcha.git
     import torcha.herdr
     import torcha.live
+    import torcha.preflight
     import torcha.project
 
     return SimpleNamespace(
@@ -408,6 +409,7 @@ def load_modules():
         templates_command=torcha.commands.templates.templates,
         doctor=torcha.commands.doctor.doctor,
         doctor_module=torcha.commands.doctor,
+        preflight=torcha.preflight,
     )
 
 
@@ -419,6 +421,33 @@ class Project:
         self.module = module
         self.state = state
         self.bin_dir = bin_dir
+        # Preflight paths: none of them may be the real home directory.
+        self.preflight = module.preflight
+        self.auth_file = root.parent / "pi-agent" / "auth.json"
+        self.global_settings = root.parent / "pi-agent" / "settings.json"
+        self.claude_dir = root.parent / "claude-home"
+        self.local_settings = root / ".pi" / "settings.json"
+        # What the fake `pi` answers, and what it leaves behind.
+        self.preflight_calls: list[list[str]] = []
+        self.pi_auth: dict[str, int] = {}
+        self.pi_install = 0
+        self.pi_install_settings = {
+            "packages": ["github.com/earendil-works/pi-claude-code"]}
+        self.answers: list[str] = []
+        # `claude` is absent unless a test says otherwise.
+        self.absent_binaries = {"claude"}
+
+    def store_credentials(self, codes: dict[str, int]) -> None:
+        """Providers with a stored credential, and what `pi auth check` says."""
+        self.auth_file.parent.mkdir(parents=True, exist_ok=True)
+        self.auth_file.write_text(json.dumps(
+            {name: {"type": "oauth"} for name in codes}))
+        self.pi_auth.update(codes)
+
+    def forget_credentials(self) -> None:
+        """The store `pi auth login` has not written."""
+        self.auth_file.unlink(missing_ok=True)
+        self.pi_auth.clear()
 
     def read_state(self):
         return json.loads(self.state.read_text())
@@ -490,7 +519,54 @@ def project(tmp_path, monkeypatch):
     (torcha_dir / "agents.json").write_text(
         json.dumps({"pi": {"executable": "pi", "bootstrap": "greet"}, "tabs": TABS}))
 
-    return Project(root, module, state, bin_dir)
+    project = Project(root, module, state, bin_dir)
+    install_fake_pi(project, monkeypatch)
+    return project
+
+
+def install_fake_pi(project, monkeypatch):
+    """Point preflight at the test's own store and answer its two commands.
+
+    Nothing here reaches the network, `~/.pi`, `~/.claude` or a real `pi`: the
+    paths are inside `tmp_path`, and `run_command` answers instead of running
+    a binary. Any other command is a bug in the code under test, not a test
+    failure to paper over.
+    """
+    preflight = project.module.preflight
+    monkeypatch.setattr(preflight, "AUTH_FILE", project.auth_file)
+    monkeypatch.setattr(preflight, "GLOBAL_SETTINGS", project.global_settings)
+    monkeypatch.setattr(preflight, "CLAUDE_DIR", project.claude_dir)
+
+    def fake_run_command(command):
+        project.preflight_calls.append(list(command))
+        if command[:3] == ["pi", "auth", "check"]:
+            provider = command[command.index("--provider") + 1]
+            code = project.pi_auth.get(provider, 0)
+            return subprocess.CompletedProcess(
+                command, code,
+                {0: "ready", 1: "not_ready", 2: "invalid"}.get(code, "invalid") + "\n",
+                "")
+        if command[:2] == ["pi", "install"]:
+            if project.pi_install == 0 and project.pi_install_settings is not None:
+                target = (project.local_settings if "-l" in command
+                          else project.global_settings)
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_text(json.dumps(project.pi_install_settings))
+            return subprocess.CompletedProcess(
+                command, project.pi_install, "",
+                "the package could not be installed\n" if project.pi_install else "")
+        raise AssertionError(f"preflight ran an unexpected command: {command}")
+
+    monkeypatch.setattr(preflight, "run_command", fake_run_command)
+    monkeypatch.setattr(preflight, "ask",
+                        lambda: project.answers.pop(0) if project.answers else "")
+    monkeypatch.setattr(preflight, "which",
+                        lambda name: None if name in project.absent_binaries
+                        else shutil.which(name))
+
+    # A stored credential that answers `ready`, so no test meets the offer by
+    # accident; a test that wants the other cases says so.
+    project.store_credentials({"anthropic": 0})
 
 
 # --- configuration and prompt text -----------------------------------------
@@ -5103,3 +5179,301 @@ def test_init_never_renames_a_team_tab(project, monkeypatch):
     assert project.module.init(plain=True) == 0
 
     assert project.options_for("tab.rename") == []
+
+
+# --- preflight: an interview only where it can answer ----------------------
+
+
+def flat(text: str) -> str:
+    """One line per sentence, so a wrapped message is still one assertion."""
+    return " ".join(text.split())
+
+
+def test_doctor_reports_hc_and_the_credentials_pi_can_use(project, monkeypatch,
+                                                          capsys):
+    """S1: `hc` is a launch need, and so is a credential Pi will answer for.
+
+    The credentials check asks Pi one provider at a time: a bare
+    `pi auth check` is refused by Pi itself, so it can never be the question.
+    """
+    monkeypatch.setattr(project.module.doctor_module, "which",
+                        lambda name: "/usr/bin/" + name)
+
+    # No stored credential: a warning that names the command that fixes it.
+    project.forget_credentials()
+    assert project.module.doctor(as_json=True) == 0      # warn, not fail
+    missing = next(check for check in json.loads(capsys.readouterr().out)["checks"]
+                   if check["name"] == "credentials")
+    assert missing["state"] == "warn"
+    assert "pi auth login <provider>" in missing["detail"]
+    payload = json.loads(capsys.readouterr().out or '{"summary": {}}')
+
+    # A credential Pi refuses to use is a different warning.
+    project.store_credentials({"anthropic": 1})
+    assert project.module.doctor(as_json=True) == 0
+    payload = json.loads(capsys.readouterr().out)
+    expired = next(check for check in payload["checks"]
+                   if check["name"] == "credentials")
+    assert expired["state"] == "warn"
+    assert "not ready" in expired["detail"]
+    assert "pi auth login anthropic" in expired["detail"]
+    assert expired["detail"] != missing["detail"]
+
+    # A ready provider is reported by name, and the check passes.
+    project.store_credentials({"anthropic": 0})
+    assert project.module.doctor(as_json=True) == 0
+    payload = json.loads(capsys.readouterr().out)
+    ready = next(check for check in payload["checks"]
+                 if check["name"] == "credentials")
+    assert ready["state"] == "ok"
+    assert "anthropic" in ready["detail"]
+
+    # `hc` is its own check, and a missing one fails the run.
+    monkeypatch.setattr(project.module.doctor_module, "which",
+                        lambda name: None if name == "hc" else "/usr/bin/" + name)
+    assert project.module.doctor(as_json=True) == 1
+    payload = json.loads(capsys.readouterr().out)
+    assert "hc" in payload["summary"]["failures"]
+    hc = next(check for check in payload["checks"] if check["name"] == "hc")
+    assert hc["detail"] == "not on PATH"
+    assert "herdr-core" in payload["summary"]["failures"]
+
+    # Pi was never asked without a provider, and never without --no-refresh.
+    asked = [call for call in project.preflight_calls
+             if call[:3] == ["pi", "auth", "check"]]
+    assert asked
+    for call in asked:
+        assert "--provider" in call
+        assert "--no-refresh" in call
+
+
+def test_init_does_not_open_an_interview_it_cannot_run(project, monkeypatch,
+                                                       capsys):
+    """S2: credentials are resolved before the terminal changes hands.
+
+    With pending roles nothing is opened and the run stops where it always did;
+    without a configuration the run still writes one and continues.
+    """
+    project.forget_credentials()
+    (project.root / ".torcha/agents.json").write_text(json.dumps({
+        "pi": {"executable": "pi", "bootstrap": "greet"},
+        "tabs": [{"key": "orchestrator", "name": "Orquestador",
+                  "role": "", "instructions": ""}]}))
+    monkeypatch.setattr(project.module.init_module.sys.stdin, "isatty",
+                        lambda: True)
+    monkeypatch.setattr(project.module.init_module.sys.stdout, "isatty",
+                        lambda: True)
+    entered = []
+    monkeypatch.setattr(project.module.init_module, "start_interview",
+                        lambda candidates, seen=None, say=None:
+                        entered.append("interview"))
+    monkeypatch.setattr(project.module.init_module, "_run_interview",
+                        lambda path, executable: entered.append("pi"))
+
+    assert project.module.init() == 1
+    assert entered == []
+    err = capsys.readouterr().err
+    assert "not opened" in flat(err)
+    assert "pi auth login <provider>" in flat(err)
+    assert "ANTHROPIC_API_KEY" in flat(err)
+    assert "continue" in flat(err)
+    pending = json.loads((project.root / ".torcha/agents.json").read_text())
+    assert pending["tabs"][0]["key"] == "orchestrator"
+    assert pending["tabs"][0]["role"] == ""
+
+    # No configuration yet: the interview is still not opened, and the run goes
+    # on to write one.
+    (project.root / ".torcha/agents.json").unlink()
+    assert project.module.init() == 0
+    err = capsys.readouterr().err
+    assert "not opened" in flat(err)
+    assert "pi auth login <provider>" in flat(err)
+    written = json.loads((project.root / ".torcha/agents.json").read_text())
+    assert written["tabs"][0]["key"] == "orchestrator"
+    assert project.registry()["status"] == "ready"
+
+
+OFFER_PROMPT = "Choose 1 local / 2 global / 3 manual (default 3 manual):"
+
+
+def test_init_offers_the_bridge_only_under_its_conditions(project, monkeypatch,
+                                                          capsys):
+    """S3: the offer, its exact wording, its default and its conditions."""
+    monkeypatch.setattr(project.module.init_module.sys.stdin, "isatty",
+                        lambda: True)
+    monkeypatch.setattr(project.module.init_module.sys.stdout, "isatty",
+                        lambda: True)
+    project.forget_credentials()
+    project.claude_dir.mkdir()
+
+    def run_init(answers=()):
+        project.answers[:] = list(answers)
+        capsys.readouterr()
+        assert project.module.init() == 0
+        return flat(capsys.readouterr().out)
+
+    # Manual: the command, both scopes with their consequence, and no install.
+    text = run_init(["3"])
+    assert ("No Pi provider is ready, and this project looks like it uses "
+            "Claude Code.") in text
+    assert ("The bridge below lets Pi use your Claude subscription by routing "
+            "requests through the Claude Code CLI.") in text
+    assert "It counts against your Claude quota and is experimental." in text
+    assert ("You can install it now, or print the command and run it "
+            "yourself.") in text
+    assert "1) Local - install now for this project only: .pi/settings.json" in text
+    assert ("Pi loads it after you grant project trust for this directory."
+            in text)
+    assert ("2) Global - install now for every project: "
+            "~/.pi/agent/settings.json") in text
+    assert ("No trust step, and it changes your personal Pi configuration."
+            in text)
+    assert "3) Manual - install nothing; print the command and carry on." in text
+    assert OFFER_PROMPT in text
+    assert ("For this project: pi install -l "
+            "https://github.com/earendil-works/pi-claude-code") in text
+    assert ("For every project: pi install "
+            "https://github.com/earendil-works/pi-claude-code") in text
+    assert ("`-l` writes .pi/settings.json here and loads after project trust; "
+            "the other form writes ~/.pi/agent/settings.json and affects every "
+            "project.") in text
+    assert [call for call in project.preflight_calls
+            if call[:2] == ["pi", "install"]] == []
+    assert not project.local_settings.exists()
+    assert not project.global_settings.exists()
+
+    # The names are accepted too, and an empty answer is the default: Manual.
+    text = run_init(["Global", "1", "local"])   # only the first answer is read
+    assert OFFER_PROMPT in text
+    assert project.global_settings.exists()
+    assert not project.local_settings.exists()
+    project.global_settings.unlink()
+
+    text = run_init([])
+    assert OFFER_PROMPT in text
+    assert "For this project: pi install -l" in text
+    assert not project.local_settings.exists()
+
+    # An answer nobody recognises is asked once more, then means Manual.
+    text = run_init(["later", "whenever"])
+    assert text.count(OFFER_PROMPT) == 2
+    assert "'later' is not one of the three options: asking once more." in text
+    assert "No option was chosen: nothing is installed." in text
+    assert not project.local_settings.exists()
+
+    # A terminal that is not interactive is never asked.
+    monkeypatch.setattr(project.module.init_module.sys.stdin, "isatty",
+                        lambda: False)
+    assert OFFER_PROMPT not in run_init(["1"])
+    assert not project.local_settings.exists()
+    monkeypatch.setattr(project.module.init_module.sys.stdin, "isatty",
+                        lambda: True)
+
+    # A ready provider is not offered an install.
+    project.store_credentials({"anthropic": 0})
+    assert OFFER_PROMPT not in run_init(["1"])
+    assert not project.local_settings.exists()
+
+    # Nor is a machine with no `pi` to install with...
+    project.forget_credentials()
+    project.absent_binaries.add("pi")
+    assert OFFER_PROMPT not in run_init(["1"])
+    project.absent_binaries.discard("pi")
+
+    # ...nor one that does not look like Claude Code...
+    project.claude_dir.rmdir()
+    assert OFFER_PROMPT not in run_init(["1"])
+    assert not project.local_settings.exists()
+
+    # ...nor a project that already declares the bridge.
+    project.claude_dir.mkdir()
+    assert OFFER_PROMPT in run_init(["3"])
+    project.local_settings.parent.mkdir(parents=True, exist_ok=True)
+    project.local_settings.write_text(json.dumps(
+        {"packages": ["github.com/earendil-works/pi-claude-code"]}))
+    assert OFFER_PROMPT not in run_init(["2"])
+    assert not project.global_settings.exists()
+
+
+def test_init_installs_only_what_the_settings_file_shows(project, monkeypatch,
+                                                         capsys):
+    """S4: the scope written and its caveat, never a claim it works."""
+    monkeypatch.setattr(project.module.init_module.sys.stdin, "isatty",
+                        lambda: True)
+    monkeypatch.setattr(project.module.init_module.sys.stdout, "isatty",
+                        lambda: True)
+    project.claude_dir.mkdir()
+
+    def run_init(answer):
+        project.forget_credentials()
+        project.answers[:] = [answer]
+        capsys.readouterr()
+        assert project.module.init() == 0
+        return flat(capsys.readouterr().out)
+
+    # Global: the file that scope writes, its caveat, and no promise.
+    text = run_init("2")
+    assert project.preflight_calls[-1] == [
+        "pi", "install", "https://github.com/earendil-works/pi-claude-code"]
+    assert str(project.global_settings) in text
+    assert "github.com/earendil-works/pi-claude-code" in text
+    assert "affects every project" in text
+    assert "Whether the provider works is not knowable from here" in text
+    assert "/claude-code-status" in text
+    # Nothing after the install claims the provider is up; the one "ready" left
+    # is the offer's own "No Pi provider is ready".
+    claims = text.replace("No Pi provider is ready,", "")
+    for claim in ("installed successfully", "is working", "is ready"):
+        assert claim not in claims
+    project.global_settings.unlink()
+
+    # Local: the project file, and the trust step that still has to happen.
+    text = run_init("1")
+    assert project.preflight_calls[-1] == [
+        "pi", "install", "-l", "https://github.com/earendil-works/pi-claude-code"]
+    assert ".pi/settings.json" in text
+    assert "grant project trust for this directory" in text
+    assert "/claude-code-status" in text
+    assert "affects every project" not in text
+    assert project.local_settings.exists()
+
+    # A refused install warns, writes nothing, and the run stays intact.
+    project.local_settings.unlink()
+    project.pi_install = 1
+    text = run_init("1")
+    assert "The install failed (exit 1)" in text
+    assert "the package could not be installed" in text
+    assert "the run continues" in text
+    assert not project.local_settings.exists()
+    assert project.registry()["status"] == "ready"
+
+    # A finished install that wrote no declaration is reported as nothing.
+    project.pi_install = 0
+    project.pi_install_settings = {"packages": ["something-else"]}
+    text = run_init("2")
+    assert "does not declare" in text
+    assert "nothing is claimed" in text
+    assert project.registry()["status"] == "ready"
+
+
+def test_plain_init_does_not_offer_anything(project, monkeypatch, capsys):
+    """`--plain` no interactúa: ni preflight, ni menú, ni install.
+
+    El selector es una pregunta; un flag que significa "no preguntes" no puede
+    acabar abriendo una.
+    """
+    monkeypatch.setattr(project.module.init_module.sys.stdin, "isatty",
+                        lambda: True)
+    monkeypatch.setattr(project.module.init_module.sys.stdout, "isatty",
+                        lambda: True)
+    project.forget_credentials()
+    project.claude_dir.mkdir()
+    project.answers[:] = ["1"]
+
+    assert project.module.init(plain=True) == 0
+
+    out = flat(capsys.readouterr().out)
+    assert "Local  - install now" not in out
+    assert "pi install" not in out
+    assert project.pi_install == 0          # un contador, no una lista
+    assert project.preflight_calls == []

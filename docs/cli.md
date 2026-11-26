@@ -95,6 +95,33 @@ tab, a tab Herdr still names after its number and the tab running the command ar
 never reported, and a workspace whose tabs all belong to the team says nothing
 extra.
 
+Before the terminal is handed to the setup Pi, `init` resolves credentials: the
+provider candidates are the keys of `~/.pi/agent/auth.json`, and each is asked
+`pi auth check --provider <provider> --no-refresh` (a bare `pi auth check` is
+refused by Pi itself). When no candidate answers `ready`, the interview is not
+opened — a session that cannot answer would collect nothing — and the run says
+why, names `pi auth login <provider>` and the provider environment variables,
+and continues so the configuration is still written.
+
+When the terminal is interactive, `pi` is on `PATH`, no provider is ready,
+`claude` is on `PATH` or `~/.claude` exists, and the project's
+`.pi/settings.json` does not already declare
+`github.com/earendil-works/pi-claude-code`, the run also offers to install that
+bridge. The offer prints the command, says it counts against the Claude quota and
+is experimental, and lists both scopes with their consequence: `-l` writes
+`.pi/settings.json`, which Pi loads only after the project is trusted, while the
+form without `-l` writes `~/.pi/agent/settings.json` and affects every project.
+The default is Manual, which installs nothing and prints both forms with the one
+line that tells them apart. `1`/`local`,
+`2`/`global`, `3`/`manual` and an empty answer are accepted; anything else is
+asked once more and then means Manual.
+
+On yes, `init` runs the chosen `pi install` form, reads back the settings file
+that scope writes, and reports only what is there. A refused install warns and
+the run continues. It never claims a working provider: loading depends on project
+trust and on `claude` being logged in, and the message says so and points at
+`/claude-code-status` inside Pi.
+
 ```text
 usage: torcha init [-h] [--plain] [--json] [--project PATH]
 ```
@@ -112,7 +139,7 @@ usage: torcha init [-h] [--plain] [--json] [--project PATH]
 | Code | Meaning |
 | --- | --- |
 | 0 | Space and tabs reconciled, the registry says `ready`. |
-| 1 | A precondition failed (not a git repository and the input is not interactive, `git` or `herdr-app` not on PATH), Herdr refused a step, the configuration is invalid, or the interview closed leaving roles unfilled — in that last case nothing is applied. |
+| 1 | A precondition failed (not a git repository and the input is not interactive, `git` or `herdr-app` not on PATH), Herdr refused a step, the configuration is invalid, or roles are still unfilled — the interview closed without writing them, or no Pi provider was ready, so no interview was opened — in those cases nothing is applied. |
 | 2 | Usage error. |
 
 ## `torcha migrate`
@@ -228,8 +255,9 @@ usage: torcha ls [-h] [--project PATH] [--json]
 ## `torcha doctor`
 
 Check the preconditions torcha needs — interpreter, `git`, repository,
-`herdr-app`, `hc`, configuration, `pi`, the bootstrap files, registry,
-writability — and report. It changes nothing.
+`herdr-app`, `hc`, the core behind it, configuration, `pi`, its stored
+credentials, the bootstrap files, registry, writability — and report. It changes
+nothing.
 
 ```text
 usage: torcha doctor [-h] [--project PATH] [--json]
@@ -249,11 +277,19 @@ the same disagreement that makes `torcha start` refuse the launch. It is a
 that is otherwise healthy, and `torcha init` is what reconciles the files. A
 project where no bootstrap file has been written yet is not reported.
 
+The `hc` check reports the second Herdr binary on its own, and a missing one is a
+`fail`: torcha sends prompts through `hc` and asks it whether an agent is alive.
+The `credentials` check reads the keys of `~/.pi/agent/auth.json` and asks Pi
+about each with `pi auth check --provider <provider> --no-refresh`; it is a
+`warn` unless a provider answers `ready`, and its detail names the provider when
+one does, names `pi auth login <provider>` when no store exists, and names the
+provider and the same command when a stored one is expired or invalid.
+
 ### Exit codes
 
 | Code | Meaning |
 | --- | --- |
-| 0 | No check is `fail`. A `warn` check — no `agents.json`, no registry, a bootstrap file that does not hold the configured mode — keeps the exit code at 0. |
+| 0 | No check is `fail`. A `warn` check — no `agents.json`, no registry, no stored or ready credential, a bootstrap file that does not hold the configured mode — keeps the exit code at 0. |
 | 1 | At least one check is `fail`. |
 | 2 | Usage error. |
 

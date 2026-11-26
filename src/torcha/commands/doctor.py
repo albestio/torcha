@@ -12,7 +12,7 @@ import sys
 import tempfile
 from shutil import which
 
-from .. import project
+from .. import preflight, project
 from ..bootstrap import bootstrap_disagreement
 from ..config import load_config
 from ..errors import TorchaError
@@ -79,6 +79,20 @@ def _check_pi(executable: str) -> tuple[str, str]:
     return (OK, path) if path else (FAIL, f"'{executable}' is not on PATH")
 
 
+def _check_hc() -> tuple[str, str]:
+    """`hc` (herdr-core) is a launch need of its own: torcha sends prompts
+    through it and asks it whether an agent is alive."""
+    return _check_binary("hc")
+
+
+def _check_credentials() -> tuple[str, str]:
+    """Which provider Pi would answer with. A warning, never a failure: a
+    project can be configured on a machine whose credential is still missing,
+    and `torcha init` is where that gets fixed."""
+    credentials = preflight.resolve()
+    return (OK if credentials.usable else WARN), credentials.detail
+
+
 def _check_bootstrap() -> tuple[str, str]:
     """Report the files `pi` reads that do not hold the configured mode.
 
@@ -142,9 +156,11 @@ def doctor(as_json: bool = False) -> int:
         ("git", _check_binary("git")),
         ("repository", _check_repo()),
         ("herdr-app", _check_herdr_app()),
+        ("hc", _check_hc()),
         ("herdr-core", _check_core()),
         ("config", config_check),
         ("pi", _check_pi(executable)),
+        ("credentials", _check_credentials()),
         ("bootstrap", _check_bootstrap()),
         ("registry", _check_registry()),
         ("permissions", _check_writable()),

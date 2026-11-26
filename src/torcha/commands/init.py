@@ -11,6 +11,7 @@ from .. import __version__ as VERSION
 from dataclasses import dataclass
 from pathlib import Path
 
+from .. import preflight
 from .. import project
 from ..bootstrap import pi_argv, write_bootstrap_files
 from ..config import DEFAULT_TABS, configured_max_tabs, load_config, write_default_config
@@ -415,15 +416,30 @@ def init(plain: bool = False, as_json: bool = False) -> int:
     interviewed_sessions = proposed_sessions()
     interviewed = Interview()
     pending = unfilled_roles()
-    if (not project.CONFIG_FILE.exists() or pending) and not plain \
-            and sys.stdin.isatty() and sys.stdout.isatty():
-        interviewed = start_interview(candidates, seen, say=say)
-        if interviewed.refused:
-            error(interviewed.refused)
-            return 1
-        pending = list(interviewed.pending)
-        # La entrevista acaba de escribir las propuestas: hay que releerlas.
-        interviewed_sessions = proposed_sessions()
+    interactive = sys.stdin.isatty() and sys.stdout.isatty()
+    # Se resuelven antes de entregar la terminal: una sesión de Pi sin proveedor
+    # listo no puede responder, y abrirla dejaría las roles vacías sin decir
+    # por qué. Resolver también decide si la oferta del puente tiene sentido.
+    # `--plain` significa no interactuar: tampoco se resuelven credenciales ni se
+    # ofrece instalar nada. Si se ofreciera, el flag dejaría de cumplir su nombre.
+    credentials = preflight.resolve() if (interactive and not plain) else None
+    wants_interview = ((not project.CONFIG_FILE.exists() or pending)
+                       and not plain and interactive)
+    if wants_interview and credentials is not None:
+        if credentials.usable:
+            interviewed = start_interview(candidates, seen, say=say)
+            if interviewed.refused:
+                error(interviewed.refused)
+                return 1
+            pending = list(interviewed.pending)
+            # La entrevista acaba de escribir las propuestas: hay que releerlas.
+            interviewed_sessions = proposed_sessions()
+        else:
+            note(preflight.no_interview_message(credentials))
+    if credentials is not None:
+        # Se pregunta cuando de verdad falta un proveedor y el proyecto parece
+        # de Claude Code; el resto de las condiciones las decide `preflight`.
+        preflight.maybe_offer_install(credentials, say=say)
 
     if not project.CONFIG_FILE.exists():
         tabs, origin = initial_tabs(candidates, seen)
