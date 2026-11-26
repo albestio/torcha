@@ -1,0 +1,755 @@
+# torcha JSON output
+
+This file is for the program on the other side of the pipe: an agent, a script or
+a dashboard that wants to know the state of a team without parsing prose. It
+documents, command by command, the exact object each JSON surface emits — its
+top-level shape, every field with its type and meaning, when a field is `null`
+and why, and one realistic example — plus the framing rules a script depends on
+and that change silently when they change: what lands on stdout, what lands on
+stderr, the exit code, and whether the object is printed at all when the command
+fails.
+
+Options and exit codes per command are in [`cli.md`](cli.md); this file assumes
+them and only restates what a JSON consumer needs.
+
+Everything here was read from the source at 0.5.0. No payload is described from
+memory, and none of these shapes is enforced by a schema, a version field or a
+test that would notice a rename.
+
+## Framing rules
+
+### Which commands emit JSON
+
+| Invocation | Payload printed | Payload also printed on failure |
+| --- | --- | --- |
+| `torcha init --json` | only when the run reaches its last step | no |
+| `torcha discover --json` | always, once the command itself reaches its print | no (it only returns 0; a failure earlier is exit 1 with no payload) |
+| `torcha discover` (no flag) | only when there is a proposal | no |
+| `torcha status --json` | always, once the registry and `herdr-app ls` were read | yes |
+| `torcha ls --json` | always, once `agents.json` was read | yes |
+| `torcha doctor --json` | always | yes |
+| `torcha templates --json` | only when at least one template was found | no |
+| `torcha handoff validate --json` | always, once the file was read | yes |
+
+`--json` is **not** a global flag. It exists on exactly those seven command
+lines. `torcha --json discover`, `torcha start --json`, `torcha handoff run
+--json`, `torcha rename --json`, `torcha recover --json` and `torcha migrate
+--json` are argparse usage errors: stderr, exit code 2, nothing executed, no
+payload.
+
+`torcha discover` is the one surface that writes JSON **without** a flag: with no
+`--json` its stdout is the `proposed` object alone, pretty-printed, or nothing at
+all when there is nothing to propose (a note on stderr, exit 0). Everything else
+it prints in that mode goes to stderr. `torcha handoff run` has no JSON at all:
+its stdout is human lines (`author: … (from git config user.email)`,
+`<key>: handoff written and validated (<file>)`), and a script that needs the
+document reads the file it names.
+
+### stdout, stderr, and the one object
+
+On a successful JSON run stdout carries the object and nothing else. It is
+written by one `print(json.dumps(payload, indent=2, ensure_ascii=False))`, so it
+is UTF-8, indented by two spaces and terminated by a newline: parsing all of
+stdout is the intended use.
+
+stderr is **not** a quiet error channel. On every run that talks to Herdr it
+carries one `[torcha] Running: herdr-app …` line per invocation, plus any note
+the command had for a human (`[torcha] ` prefix, from `note()`) and, on a caught
+failure, `[torcha] ERROR: <reason>` (from `error()`). Under `--json`, `init` sends
+its whole narration of what it did to stderr as well. Do not treat a non-empty
+stderr as a failure; the exit code is the verdict.
+
+Two exceptions break the "stdout holds one object" rule for `torcha init --json`
+only, both by writing to stdout with `log()` inside code shared with other
+commands:
+
+- `wait_for_apps` prints `[torcha] Waiting for Pi to start: N/M` to stdout on
+  every poll while a freshly created tab has not reported its application yet.
+  A slow `pi` start therefore prefixes the object with those lines.
+- `ensure_git_repo` prints `[torcha] Git repository initialised in <path>` to
+  stdout when it runs `git init` after the human answered the prompt.
+
+A consumer of `init --json` should decode the first JSON value it finds rather
+than the whole stream (`json.JSONDecoder().raw_decode` over stdout is the same
+technique torcha itself uses to read `herdr-app`). The other six commands have no
+such writer.
+
+### Exit codes
+
+The object does not change the exit code, and the exit code is what says whether
+the content is a verdict or a list of complaints.
+
+| Exit | Meaning for a JSON consumer |
+| --- | --- |
+| 0 | The payload was produced and nothing is wrong by that command's own rule. |
+| 1 | The payload may be present and it is the finding: roles diverged (`status`), the registry or `herdr-app` could not be read (`ls`), a check failed (`doctor`), the handoff is invalid (`handoff validate`). Or there is no payload at all because the run was refused (see below). |
+| 2 | argparse: bad flag, bad value, unknown subcommand. No payload, nothing executed. |
+
+`status` exits 1 when any registered role is `missing` or `moved` — not when one
+is `down`. `ls` exits 1 when the registry or `herdr-app ls` could not be read.
+`doctor` exits 1 when any check is `fail`; a `warn` is still 0. `handoff
+validate` exits 1 when `problems` is non-empty. `init`, `discover` and
+`templates` never print a payload together with a non-zero exit: on a non-zero
+exit they print nothing.
+
+### When there is no payload at all
+
+A `TorchaError` escapes the command before its `print` and is caught once in
+`cli.main()`, which writes `[torcha] ERROR: <reason>` to stderr and returns 1.
+Nothing reaches stdout. This is the normal outcome for:
+
+- `--project` naming a directory that does not exist, or any command on a
+  project that still keeps its data under `.agentorch/`;
+- `init`: no `herdr-app` on `PATH`, no git repository and no answer to the
+  prompt, more than one space claiming the project, the interview refusing the
+  orchestrator, a role left unfilled by the interview, or any exception inside
+  the reconciling body — which marks the registry `status: "partial"` and saves
+  it, but only if this run had already written one;
+- `discover`: `herdr-app ls` not running or not returning JSON, or an invalid
+  `max_tabs` in `agents.json`;
+- `status`: `load_registry()` or `herdr-app ls` raising — unlike `ls`, `status`
+  has no in-band `errors` field and simply fails;
+- `ls`: an `agents.json` the loader rejects (the file is read before the error
+  collection starts);
+- `templates`: no template file was found (note on stderr, exit 1);
+- `handoff validate`: the file does not exist, is not valid JSON, or is not a
+  JSON object.
+
+An exception that is not a `TorchaError` (a registry that parses as an object but
+whose `herdr` or `tabs` is not an object is the reachable case) is not caught:
+Python prints a traceback to stderr, exits 1, and no payload is written.
+
+### Absent versus null
+
+No payload ever omits a key. Every object is built with all of its fields and the
+missing value is `null`, so `payload["drift"]["commits"] is None` is always safe
+and `"commits" in payload["drift"]` is always true. `null` always means "this
+source has nothing to say", never "zero".
+
+The one place in the codebase where a key is genuinely optional is a handoff
+**document** on disk: `author` is written only when an author was resolved, and
+older documents have no such key. That is a file, not a CLI payload, and the
+`handoff` block of `status --json` always carries all ten of its fields.
+
+## `torcha init --json`
+
+Prints one object, once, after the space, the tabs, the registry and the focus
+have all been dealt with, at the last step of the run. It is the only thing on
+stdout except for the two leaks described above.
+
+2 top-level fields:
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `space_id` | string | The Herdr space this run created or recovered. Never null: the run aborts before printing if it could not resolve one. |
+| `outside_team` | array of object, possibly empty | Live tabs that are named, carry an agent, and that `agents.json` does not declare. This is a **report**: nothing was added to the file, no tab was created, the focus did not move. Empty when every agent-bearing live tab belongs to the team. |
+
+Each `outside_team` entry has 5 fields:
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `name` | string | The live tab name, verbatim. |
+| `tab_id` | string\|null | Herdr's id for the tab, as `herdr-app` reported it. |
+| `terminal_id` | string\|null | The id of the tab's first terminal. |
+| `app` | string | The agent Herdr detected in that terminal (for example `pi`). Never null here: a tab with no agent is a different report (the "named tab with no agent" note on stderr, which points at `torcha start <role> --recreate`). |
+| `suggested_role` | object | The role this tab would become, 2 fields: `key` (string) — the config key the name derives, made unique against the keys already taken, and `name` (string) — the live name verbatim, which is exactly what the skeleton would write, because a config that renamed the tab would make `init` create a second tab instead of adopting this one. |
+
+`suggested_role.name` is always identical to the sibling `name`; it is repeated
+because it is the value that would be written into `agents.json`.
+
+The exclusions are the shared role predicate: the setup tab (`Torcha`, and the
+legacy `Agentorch`), a tab Herdr still names after its number, the tab running
+the command, and any tab the team already accounts for — by id or by name.
+
+What the payload does **not** contain: the team that was written, the ids of the
+tabs torcha created, the registry path, or the `space_id` of a space it did not
+touch. Read `.torcha/agents.json`, or `torcha ls --json`, for the resulting team.
+
+```json
+{
+  "space_id": "sp01",
+  "outside_team": [
+    {
+      "name": "Coach",
+      "tab_id": "tb-06",
+      "terminal_id": "t-06",
+      "app": "pi",
+      "suggested_role": {
+        "key": "coach",
+        "name": "Coach"
+      }
+    }
+  ]
+}
+```
+
+Two behaviours a driver should know:
+
+- `--plain` forbids the interview, and the interview is opened only when both
+  stdin and stdout are a terminal and the configuration is missing or has an
+  unfilled role. `--json --plain` is therefore the deterministic combination.
+  With `--json` on an interactive terminal and no `--plain`, the setup interview
+  can still open and the child `pi` inherits stdout.
+- `--json` alone does not silence stderr; this run's narration (`Torcha v0.5.0`,
+  `Creating tab: …`, `Initialisation and reconciliation complete.`) is there.
+
+## `torcha discover --json`
+
+4 top-level fields. What goes into `live` and where the proposal comes from
+depends on whether `--live` was passed.
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `project` | object | 2 fields: `name` (string) — the directory name of the project, and `path` (string) — its resolved absolute path. |
+| `live` | object\|null | `null` unless `--live` was passed. |
+| `candidates` | array of object, possibly empty | Every agent declaration found in files. Always present; empty when the project declares none and the user configuration has none either. |
+| `proposed` | object\|null | The team a human would write next, or `null` when nothing could be proposed. |
+
+`candidates` entries have 6 fields:
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `key` | string | The key derived from `name` (non-alphanumerics to `_`, lowercased). |
+| `name` | string | The `name` of the declaration's frontmatter. |
+| `role` | string | The declaration's `description`, whitespace-collapsed and cut at 300 characters with a trailing `…`. |
+| `source` | string | Which convention was read: `pi`, `claude`, `copilot`, `cursor`, `agents` or `ai-specs`. |
+| `scope` | string | `project` or `user`. Project declarations shadow user ones with the same name. |
+| `path` | string | Absolute path of the declaration file. |
+
+`live` has 5 fields:
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `space` | string\|null | The name Herdr reports for the project's space; `null` when there is no space for this project. |
+| `space_id` | string\|null | That space's id; `null` together with `space`. |
+| `main_session` | string\|null | **The name of the tab** designated as the main session, or `null` when nothing could be designated. It is not a session id — see the hazards below. |
+| `hint` | string\|null | A sentence naming a space that has the project's name but points to a different folder, when there is one; `null` otherwise. It is a diagnostic, not a state. |
+| `tabs` | array of object, possibly empty | Every tab in the space, in Herdr's order. Empty when there is no space. |
+
+`live.tabs` entries have 9 fields:
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `tab_id` | string\|null | Herdr's tab id. |
+| `terminal_id` | string\|null | The id of the tab's first terminal. |
+| `name` | string | The tab label. Empty string when Herdr reports none. |
+| `renamed` | boolean | `false` when the name is empty or purely digits — Herdr's untouched default — and `true` otherwise. |
+| `active` | boolean | Herdr's own active flag for the tab. |
+| `app` | string\|null | The agent Herdr detected, `null` for a bare shell. |
+| `status` | any\|null | Whatever `herdr-app ls` puts in the terminal's `status` field, passed through unvalidated: it is only tested for truthiness. In practice a short state word (`idle`, `working`). Do not assume a type. |
+| `role` | string\|null | The **key** of the declaration whose words account for every token of the tab name, or `null` when no declaration matches (or the tab was not renamed, in which case nothing is even tried). |
+| `is_main` | boolean | Whether this is the tab `main_session` names. |
+
+`proposed` has 2 fields:
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `pi` | object | 2 fields, both **literal constants**, not read from `agents.json`: `executable` (`"pi"`) and `bootstrap` (`"greet"`). |
+| `tabs` | array of object | The proposed team, 3 fields each: `key` (string), `name` (string) and `role` (string — a description, not a key). Always starts with `orchestrator`. |
+
+Which source feeds `proposed.tabs`:
+
+- `--live` was passed **and** the space has at least one tab that can be a role:
+  the proposal is built from the live tabs. Named tabs with an agent come first,
+  the tab the limit cuts is named on stderr, and a tab whose name no declaration
+  matches gets the role text `Not declared in the repository; describe it.`
+- Otherwise, if declarations were found: every tab comes from the files —
+  project-scoped ones alone when there is at least one, all of them (user scope
+  included) when the project declares nothing. The orchestrator is whichever
+  declaration claims the role (by name first, then by description); when none
+  does, the plausibly generic `Coordinates the team, assigns work and verifies
+  results.`
+- Otherwise `null`.
+
+The team limit applies in both live and file mode: `max_tabs` in `agents.json`,
+10 when the project does not set one. When the resulting list would be empty,
+`proposed` is `null` — never an object with an empty `tabs`.
+
+```json
+{
+  "project": { "name": "career-ops", "path": "/home/ana/projects/career-ops" },
+  "live": {
+    "space": "career-ops",
+    "space_id": "sp01",
+    "main_session": "Orquestador",
+    "hint": null,
+    "tabs": [
+      {
+        "tab_id": "tb-01",
+        "terminal_id": "t-01",
+        "name": "Orquestador",
+        "renamed": true,
+        "active": true,
+        "app": "pi",
+        "status": "idle",
+        "role": "orchestrator",
+        "is_main": true
+      },
+      {
+        "tab_id": "tb-07",
+        "terminal_id": "t-07",
+        "name": "7",
+        "renamed": false,
+        "active": false,
+        "app": null,
+        "status": null,
+        "role": null,
+        "is_main": false
+      }
+    ]
+  },
+  "candidates": [
+    {
+      "key": "orchestrator",
+      "name": "Orchestrator",
+      "role": "Coordinates the team, delegates the work and verifies before committing.",
+      "source": "pi",
+      "scope": "project",
+      "path": "/home/ana/projects/career-ops/.pi/agents/orchestrator.md"
+    }
+  ],
+  "proposed": {
+    "pi": { "executable": "pi", "bootstrap": "greet" },
+    "tabs": [
+      {
+        "key": "orchestrator",
+        "name": "Orchestrator",
+        "role": "Coordinates the team, delegates the work and verifies before committing."
+      }
+    ]
+  }
+}
+```
+
+### `torcha discover` without `--json`
+
+There is no envelope: the same `proposed` object, alone on stdout, when there is
+one. The live report and every note are on stderr, and the exit code is 0. When
+nothing can be proposed, stdout stays empty, stderr says
+`There is nothing to propose a team from yet.`, and the exit code is 0 — an empty
+stdout is not a failure here.
+
+## `torcha status --json`
+
+3 top-level fields. This command reads the **registry**, not `agents.json`: a role
+declared in the file but never adopted has no registry entry and does not appear
+here at all. That is `ls`'s subject.
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `registry` | object | 2 fields: `status` (string\|null) — the registry's own state, one of `initializing`, `ready`, `partial`, or `null` when the file carries none; and `space_id` (string\|null) — the space the registry recorded. The registry's `error` string is **not** in the payload even when `status` is `partial`; `doctor --json` and the text report are where it is readable. |
+| `roles` | array of object | One entry per registered role, in the registry's insertion order (which follows `agents.json` as it was when `init` wrote it). |
+| `summary` | object | 3 fields: `total` (integer) — the number of registered roles, `alive` (integer) — how many are `alive`, and `diverged` (boolean) — whether any role is `missing` or `moved`, which is exactly the condition for exit code 1. |
+
+Each `roles` entry has 7 fields:
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `role` | string | The registry key. (Note: `ls` calls the same value `key`.) |
+| `name` | string\|null | The tab name the registry recorded. |
+| `state` | string | One of `alive`, `down`, `missing`, `moved`. `down` is information, not divergence: the terminal exists and runs a shell. `missing` covers a space, tab or terminal that no longer exists; `moved` a pid that changed. |
+| `detail` | string | The sentence behind the state: `pid 1234`, `no pid`, `no agent (shell)`, `the space no longer exists`, `the tab no longer exists`, `the terminal no longer exists`, or `the pid changed: 1234 → 5678` possibly followed by `, renamed to 'X'`. |
+| `handoff` | object | The newest handoff of the role. Always 10 fields, always present. |
+| `drift` | object | How far the repository has moved since that handoff. Always 6 fields, always present. |
+| `usage` | object | The tokens of the role's last turn. Always 7 fields, always present. |
+
+`handoff` — 10 fields:
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `present` | boolean | Whether any document exists for the role. `false` means every other field here is `null` except `detail`. |
+| `path` | string\|null | Where the newest document is on disk (its field, not its meaning: the folder layout is torcha's business and changes). `null` when `present` is `false`. |
+| `handoff_id` | any\|null | The document's `handoff_id`, passed through unvalidated — normally a UUID string. `null` when there is no document, or when the newest one could not be read. |
+| `status` | string\|null | The document's own status: `prepared`, `consumed` or `superseded`. `null` when absent or unreadable. |
+| `created_at` | string\|null | The document's ISO-8601 `created_at`, as written. |
+| `age_seconds` | integer\|null | Seconds since `created_at`, or since the file's modification time when the document states none. Not clamped: a `created_at` in the future yields a negative number. `null` only when the file could not be stat'ed. |
+| `age` | string\|null | The same age for a human: `45s ago`, `12m ago`, `2h ago`, `3d ago`, or `age unknown` when `age_seconds` is `null`. |
+| `head` | string\|null | The `git.head` the document recorded — what the agent saw, **not** the repository now. `null` when the document records none. |
+| `branch` | string\|null | The `git.branch` the document recorded. |
+| `detail` | string | One line: `<age> · head <7 chars>` (or `no git.head recorded`) `· <status>`. When there is no document it is `no handoff: nothing to compare`; when the newest one cannot be read, `the newest handoff could not be read: <reason>`. |
+
+`drift` — 6 fields. Every measurement is independent and `null` means "could not
+be measured", never zero:
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `head` | string\|null | The repository's **current** HEAD. The document's head is `handoff.head`; these are two different commits and the code never swaps them. `null` when HEAD cannot be read. |
+| `commits` | integer\|null | Commits between the handoff's head and HEAD. `null` when there is no handoff, when the handoff records no head, when HEAD cannot be read, when the recorded head is not an ancestor of HEAD (a rebase or a rewritten branch — a count would be a lie), or when `git rev-list` fails. |
+| `ancestor` | boolean\|null | Whether the handoff's head is an ancestor of HEAD. `false` is a real answer (rewritten history) and suppresses `commits`; `null` when it could not be checked, or when there was nothing to check. |
+| `dirty` | boolean\|null | Whether the working tree has uncommitted changes. `null` when `git status` could not be run — which is **not** the same as clean. |
+| `dirty_files` | integer\|null | How many files `git status --porcelain` listed. Same nullability as `dirty`. |
+| `detail` | string | The sentence behind the numbers: it ends with the tree state (`the working tree is clean`, `3 uncommitted file(s)`, or `the working tree could not be inspected`) whenever there is a document, even one with no `git.head`; with no document at all it is exactly `nothing to compare: there is no handoff`. |
+
+`usage` — 7 fields:
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `session_id` | string\|null | The Pi session id the registry recorded for the role. |
+| `transcript` | string\|null | Absolute path of the Pi transcript found for that session id, or `null` when none was found. Never a guessed path: the id must match `[A-Za-z0-9._-]{4,}` and the file must exist under one of Pi's session roots. |
+| `model` | string\|null | The model of the last message that carries a usage block, else the model the last presence record names. |
+| `total_tokens` | integer\|null | `usage.totalTokens` of that message. `null` when there is no transcript, no such message, or no session id. |
+| `context_window` | integer\|null | The role's own presence record (`contextWindow`) when the transcript has one for this session, else the model's `contextWindow` from Pi's catalogue. `null` when neither states it. A percentage stated without a window is still reported, with `context_window` `null`. |
+| `percent` | integer 0–100\|null | The percentage Pi itself wrote for this session when there is one — it wins over anything torcha could divide out — else `round(100 * total_tokens / context_window)`. `null` when neither is available. |
+| `detail` | string | The sentence: `176,283 tokens · model demo-model · about 88% of a 200,000-token window`, or one of the honest refusals (`no session id in the registry: the tokens are unknown`, `no transcript for session 3f2a91cc: the tokens are unknown`, `no message of the transcript carries a usage block: the tokens are unknown`, `model unknown`, `no context window known: no percentage`). |
+
+None of the three blocks can fail the command. A missing handoff, session id,
+transcript, model window or git answer is stated per role and the exit code
+depends only on divergence.
+
+```json
+{
+  "registry": { "status": "ready", "space_id": "sp01" },
+  "roles": [
+    {
+      "role": "orchestrator",
+      "name": "Orquestador",
+      "state": "alive",
+      "detail": "pid 500",
+      "handoff": {
+        "present": true,
+        "path": "/home/ana/projects/career-ops/.torcha/handoffs/…/20261125T101500Z-22222222.json",
+        "handoff_id": "22222222-2222-4222-8222-222222222222",
+        "status": "prepared",
+        "created_at": "2026-11-25T10:15:00+00:00",
+        "age_seconds": 7200,
+        "age": "2h ago",
+        "head": "8eff889a1c2b3d4e5f60718293a4b5c6d7e8f901",
+        "branch": "main",
+        "detail": "2h ago · head 8eff889 · prepared"
+      },
+      "drift": {
+        "head": "3c1d0e9f8a7b6c5d4e3f2a1b0c9d8e7f6a5b4c3d",
+        "commits": 2,
+        "ancestor": true,
+        "dirty": true,
+        "dirty_files": 1,
+        "detail": "2 commit(s) since that head · 1 uncommitted file(s)"
+      },
+      "usage": {
+        "session_id": "3f2a91cc-7b21-4a8e-9c11-5d0b2a1e77fe",
+        "transcript": "/home/ana/.pi/agent/sessions/career-ops/2026-11-25T08-00-00-3f2a91cc.jsonl",
+        "model": "demo-model",
+        "total_tokens": 176283,
+        "context_window": 200000,
+        "percent": 88,
+        "detail": "176,283 tokens · model demo-model · about 88% of a 200,000-token window"
+      }
+    }
+  ],
+  "summary": { "total": 1, "alive": 1, "diverged": false }
+}
+```
+
+## `torcha ls --json`
+
+Its `roles` and `undeclared` lists are what `status` cannot produce: the declared
+team against the live workspace, including the roles that never entered the
+registry.
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `space` | object\|null | 2 fields: `id` (string\|null) and `name` (string\|null), as `herdr-app` reports them. `null` when the registry's recorded space is not among the live spaces — a deleted space, a registry that could not be read, or no live data at all. |
+| `roles` | array of object | One entry per tab declared in `agents.json`, in declaration order — at least one, because a file whose `tabs` is empty or not a list is rejected before the payload is printed. |
+| `undeclared` | array of object | Live tabs that a human would count as the team but the file does not declare. |
+| `summary` | object | 3 fields: `declared` (integer), `adopted` (integer\|null), `alive` (integer\|null). |
+| `errors` | array of string | Why the registry or the live workspace could not be read, in that order. Empty is the normal case, and non-empty is exactly the condition for exit code 1. |
+
+Each `roles` entry has 7 fields:
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `key` | string | The key in `agents.json`. (`status` calls the same value `role`.) |
+| `name` | string | The name in `agents.json`, not the live tab label. |
+| `terminal` | string\|null | The terminal id the **registry** recorded, `null` when the role was never adopted. It is not checked against the live workspace here: a stale terminal id stays visible and the `state` says `missing`. |
+| `state` | string | `alive`, `down`, `missing`, `moved` — decided by the same function `status` uses, so the two commands cannot disagree — plus two states only `ls` produces: `not adopted` (no `tab_id` in the registry: the role exists in the file and nowhere else) and `unknown` (the registry, or the live workspace, could not be read, so no ruling was possible). |
+| `session` | string\|null | The first eight characters of the recorded Pi session id, for a line width. |
+| `session_id` | string\|null | The full recorded Pi session id, `null` when the registry holds none or holds a non-string. |
+| `detail` | string | The sentence behind the state. For `not adopted` it is `no tab in the registry`; for `unknown`, `the registry could not be read` or `the live workspace could not be read`; otherwise the same detail `status` produces. |
+
+`undeclared` entries have 4 fields:
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `name` | string | The live tab name. |
+| `tab_id` | string\|null | Herdr's tab id. |
+| `terminal_id` | string\|null | The id of the tab's first terminal. |
+| `app` | string\|null | The agent Herdr detected. **`null` is possible here** — a named tab where no agent runs is still undeclared; `init`'s `outside_team` excludes exactly those, so the same idea has different nullability in the two payloads. |
+
+The exclusions are the shared role predicate (setup tab, bare numeric name, the
+tab running the command) plus any tab the team already accounts for by id or
+name. Empty when there is no space to inspect.
+
+`summary`:
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `declared` | integer | How many roles `agents.json` declares. Never null. |
+| `adopted` | integer\|null | How many of them have a `tab_id` in the registry. `null` when the registry could not be read. |
+| `alive` | integer\|null | How many are `alive`. `null` when the registry **or** the live workspace could not be read. |
+
+```json
+{
+  "space": { "id": "sp01", "name": "career-ops" },
+  "roles": [
+    {
+      "key": "orchestrator",
+      "name": "Orquestador",
+      "terminal": "t-01",
+      "state": "alive",
+      "session": "3f2a91cc",
+      "session_id": "3f2a91cc-7b21-4a8e-9c11-5d0b2a1e77fe",
+      "detail": "pid 500"
+    },
+    {
+      "key": "auditor",
+      "name": "Auditor",
+      "terminal": null,
+      "state": "not adopted",
+      "session": null,
+      "session_id": null,
+      "detail": "no tab in the registry"
+    }
+  ],
+  "undeclared": [
+    { "name": "Coach", "tab_id": "tb-06", "terminal_id": "t-06", "app": "pi" }
+  ],
+  "summary": { "declared": 2, "adopted": 1, "alive": 1 },
+  "errors": []
+}
+```
+
+Unlike `status`, this command reports read failures **in band** and still prints
+the payload: with a broken registry, every row is `unknown` with
+`the registry could not be read`, `adopted` and `alive` are `null`, `space` is
+`null`, `errors` names the reason, and the exit code is 1. With a broken
+`herdr-app`, `space` is `null`, rows that were adopted become `unknown` with
+`the live workspace could not be read`, `undeclared` is empty, `alive` is `null`,
+and the exit code is 1.
+
+## `torcha doctor --json`
+
+2 top-level fields. It only reports; it never fixes.
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `checks` | array of object | Exactly 12 entries, always in this order and always all present: `python`, `git`, `repository`, `herdr-app`, `hc`, `herdr-core`, `config`, `pi`, `credentials`, `bootstrap`, `registry`, `permissions`. |
+| `summary` | object | 3 fields: `total` (integer, always 12), `failures` (array of string — the **names** of the checks whose state is `fail`) and `warnings` (array of string — the names whose state is `warn`). |
+
+Each `checks` entry has 3 fields:
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `name` | string | The check's name, from the list above. |
+| `state` | string | `ok`, `warn` or `fail`. Only `fail` affects the exit code. |
+| `detail` | string | What the check found, always a string: a path (`/usr/bin/git`), a version line, a count (`4 tab(s), bootstrap=greet, pi=pi`), or the reason (`not on PATH`, `there is no registry; run 'torcha init'`, `state 'initializing'`). Never null, but never guaranteed to be prose either. |
+
+The states that matter to a driver:
+
+- `git` and `hc` report only whether the binary is on `PATH`; `herdr-app` also
+  reports the output of `herdr-app --version`.
+- `herdr-core` runs `hc ls` and fails when it does not answer.
+- `config` is `warn` — not `fail` — when there is no `agents.json` at all, since
+  `init` creates one; it is `fail` when the file exists and the loader rejects it,
+  and its `detail` is then the loader's message.
+- `credentials` is `warn` when no stored provider answers as ready, and
+  `permissions` is `fail` when the runtime directory is not writable.
+- `bootstrap` is a finding, never a failure: it compares the files `pi` reads
+  against `pi.bootstrap` and lists the disagreements.
+
+```json
+{
+  "checks": [
+    { "name": "python", "state": "ok", "detail": "3.12.4 (requires >=3.10)" },
+    { "name": "git", "state": "ok", "detail": "/usr/bin/git" },
+    { "name": "repository", "state": "ok", "detail": "/home/ana/projects/career-ops" },
+    { "name": "herdr-app", "state": "ok", "detail": "0.9.1 (/usr/local/bin/herdr-app)" },
+    { "name": "hc", "state": "ok", "detail": "/usr/local/bin/hc" },
+    { "name": "herdr-core", "state": "ok", "detail": "4 live terminal(s)" },
+    { "name": "config", "state": "ok", "detail": "4 tab(s), bootstrap=greet, pi=pi" },
+    { "name": "pi", "state": "ok", "detail": "/usr/local/bin/pi" },
+    { "name": "credentials", "state": "warn", "detail": "no stored credential in /home/ana/.pi/agent/auth.json: run 'pi auth login <provider>'" },
+    { "name": "bootstrap", "state": "ok", "detail": "4 file(s) match bootstrap=greet" },
+    { "name": "registry", "state": "ok", "detail": "ready, space sp01" },
+    { "name": "permissions", "state": "ok", "detail": "/home/ana/projects/career-ops/.torcha" }
+  ],
+  "summary": {
+    "total": 12,
+    "failures": [],
+    "warnings": ["credentials"]
+  }
+}
+```
+
+## `torcha templates --json`
+
+1 top-level field: `templates`, an array of the bundled teams, sorted by file
+name, skipping any file that is not a JSON object with a `tabs` list.
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `name` | string | The template's `name`, or the file stem when it states none. |
+| `description` | string | The template's `description`; an empty string when it has none. |
+| `tabs` | integer | How many tabs the template declares. A **count**, not a list — unlike `proposed.tabs` in `discover`. |
+| `path` | string | Absolute path of the template file inside the installed package. |
+
+```json
+{
+  "templates": [
+    {
+      "name": "software-team",
+      "description": "Four roles for a project where one person coordinates, one writes, one measures and one judges.",
+      "tabs": 4,
+      "path": "/home/ana/.local/share/uv/tools/torcha/lib/python3.12/site-packages/torcha/templates/software-team.json"
+    }
+  ]
+}
+```
+
+When no template was found there is no payload: a note on stderr and exit code 1.
+
+## `torcha handoff validate --json`
+
+3 top-level fields, always all three.
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `valid` | boolean | `not problems`: the exact negation of a non-empty `problems`. |
+| `problems` | array of string | Every problem found, as an English sentence. Empty means valid, and validity is also exit code 0. |
+| `path` | string | The path **exactly as given on the command line**, not resolved and not normalised. `docs/x.json` stays `docs/x.json`. |
+
+`problems` is filled in validation order — `schema_version`, the required
+non-empty strings, `handoff_id` as a UUID, `created_at` as ISO-8601, `author`
+when present, `status` in the allowed set, the required string lists,
+`files_touched` objects with a `path` and a `reason`, `validation.commands_run`
+and `validation.results`, the `git` object with `branch`, `head` and
+`status_summary` and a `head` that is a 40- or 64-character sha, then `project`
+and `agent_id` when they can be compared, then the credential-looking values —
+with the `--check-head` problem appended last: `the repository moved since the
+handoff: <recorded> → <current>`. A document with several bad fields yields
+several sentences, and nothing deduplicates them.
+
+Two checks can be weaker than `valid: true` suggests, and both are deliberate:
+
+- **`--check-head` could not run.** When the current commit cannot be read, the
+  command writes `could not read the current commit: git.head was not checked`
+  to **stderr** and adds **no** problem. `valid` is then `true` and the head was
+  never compared.
+- **The `project` check was skipped.** A file outside the project directory is
+  validated without comparing `project` at all, because comparing it against the
+  current directory would invent an error. `valid: true` then says nothing about
+  which project the document belongs to.
+
+Without `--check-head` the recorded `git.head` is only checked for shape, never
+against the repository, and no check ever compares `source_pi_session_id` with a
+live session. `status` is only checked for membership in
+`prepared`/`consumed`/`superseded`.
+
+```json
+{
+  "valid": false,
+  "problems": [
+    "'objective' is missing or is not a non-empty string",
+    "'files_touched[0].reason' is missing",
+    "the repository moved since the handoff: 8eff889a1c2b3d4e5f60718293a4b5c6d7e8f901 → 3c1d0e9f8a7b6c5d4e3f2a1b0c9d8e7f6a5b4c3d"
+  ],
+  "path": "./relief-handoff.json"
+}
+```
+
+The `path` in that example is a caller's argument echoed back, not a shape
+torcha chose: `torcha handoff validate ./relief-handoff.json` reports exactly
+that string. Likewise the `…` in `status`'s example above stands for wherever
+torcha currently keeps documents; where they live is not part of this contract,
+only the field that names one.
+
+A file that cannot be read at all — missing, not JSON, or not an object — is not
+a payload: stderr carries `[torcha] ERROR: The handoff does not exist: <path>`,
+`Could not read <path>: <reason>` or `The handoff is not a JSON object: <path>`,
+and the exit code is 1.
+
+## Hazards when consuming more than one payload
+
+These are real disagreements between payloads that emit overlapping data. They
+are stated rather than smoothed over, because a consumer that assumes symmetry
+will misread a field silently.
+
+**The role identifier has three names.** `status.roles[].role`,
+`ls.roles[].key` and `discover.live.tabs[].role` all hold the same kind of value —
+a role key — under three different names, and `init` calls it
+`outside_team[].suggested_role.key`. For a role both `ls` and `status` list, the
+value is the same key; the two lists still differ in membership and order,
+because `status` reads the registry and `ls` reads `agents.json`.
+
+**`role` means two different things inside one `discover --json` payload.**
+`live.tabs[].role` is a candidate **key** (`orchestrator`, `coach`), while
+`candidates[].role` and `proposed.tabs[].role` are the role's **description
+text**. A tab and a candidate that agree about the role therefore do not share a
+`role` value.
+
+**`head` is two different commits in `status --json`.** `drift.head` is the
+repository's HEAD now; `handoff.head` is what the agent recorded before. They are
+the same field name at different depths with opposite meanings, and swapping them
+inverts every reading of drift.
+
+**`name` and session fields are not what their names suggest.**
+`discover.live.main_session` is a **tab name**, not a session id.
+`ls.roles[].session` is an eight-character prefix while `session_id` is the full
+id; `status` has no `session` field at all and keeps the id in
+`usage.session_id`. `status.roles[].name` comes from the registry;
+`ls.roles[].name` comes from `agents.json`; `discover.live.tabs[].name` comes
+from Herdr. Three sources, one name.
+
+**`state` has two vocabularies.** `status` and `ls` share `alive`/`down`/
+`missing`/`moved` (the code imports one function), but `ls` adds `not adopted`
+and `unknown`, and `doctor.checks[].state` uses `ok`/`warn`/`fail` with no
+relation to either.
+
+**`summary` has three shapes and no shared meaning.** `status.summary` is
+`total`/`alive`/`diverged` where `total` counts registered roles;
+`ls.summary` is `declared`/`adopted`/`alive` where `alive` is nullable;
+`doctor.summary` is `total`/`failures`/`warnings` where `total` counts checks and
+the other two are arrays of names, not counts. A loop that reads `summary.alive`
+or `summary.total` uniformly will produce wrong numbers without erroring.
+
+**`errors` exists only in `ls`.** It is the only payload that reports a read
+failure in band; `status` fails with no payload, and `status.registry` has no
+`error` field even when the registry says `partial`.
+
+**`path` is absolute in one payload and verbatim in another.**
+`status.roles[].handoff.path` is the path of a file torcha found;
+`handoff validate`'s `path` is the argument echoed back unchanged;
+`templates[].path` and `candidates[].path` are absolute paths inside the package
+or the project.
+
+**`app` is never null in `init.outside_team` and can be null in
+`ls.undeclared`.** The two lists answer a similar question — which live tabs are
+not in the team — under different inclusion rules: `init` requires an agent,
+`ls` does not.
+
+**`proposed.pi` is a constant.** `executable` and `bootstrap` are the literals
+`"pi"` and `"greet"`, not the project's configured values, so they cannot be used
+to learn what a project is configured with. `agents.json` or `doctor --json`'s
+`config` detail is where that lives.
+
+## Stability
+
+These shapes are **pre-1.0 and not stable**. The project says so in the README
+("Early prototype … Do not expect stability"), and nothing here changes that.
+What a consumer can rely on is narrower than the document above:
+
+- A field may be renamed, retyped, given a new meaning, or removed in a **minor**
+  version. `CHANGELOG.md` is where such a change is recorded, under the release's
+  `Changed` section (the project follows Keep a Changelog and semantic
+  versioning). No test enforces that entry, and nothing here may be read as a
+  promise that a shape survives a minor release.
+- There is no deprecation window, no schema version and no version field in any
+  payload — a consumer cannot detect a shape change from the object itself.
+- New fields may appear in a minor version without notice beyond the changelog;
+  ignore unknown keys rather than rejecting the object.
+- No field here is covered by a test that would fail on a rename. `docs/cli.md`
+  has a test that notices an undocumented *parser option*; it reads only that
+  file, so it says nothing about this one. Accuracy of this document rests on
+  review, not on a check.
+
+Pin the torcha version you generate payloads with, and read `CHANGELOG.md` before
+moving that pin.
