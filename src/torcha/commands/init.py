@@ -475,6 +475,11 @@ def init(plain: bool = False, as_json: bool = False) -> int:
         else:
             note(preflight.no_interview_message(credentials))
     if credentials is not None:
+        # Dos preguntas distintas: la memoria que los prompts necesitan y, si
+        # falta el proveedor, el puente de Claude Code. La memoria se ofrece
+        # siempre que Pi no declare Engram, porque un proveedor listo no le da
+        # al agente ninguna herramienta.
+        preflight.maybe_offer_memory(preflight.memory(), say=say)
         # Se pregunta cuando de verdad falta un proveedor y el proyecto parece
         # de Claude Code; el resto de las condiciones las decide `preflight`.
         preflight.maybe_offer_install(credentials, say=say)

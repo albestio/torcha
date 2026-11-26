@@ -28,8 +28,9 @@ that the provider works, which only `/claude-code-status` inside Pi can say.
 ## Status
 
 Early prototype: `init`, `discover`, `ls`, `status`, `doctor`, `start`,
-`recover`, `rename`, `handoff` and `templates` exist, but there is no memory
-integration yet. Do not expect stability.
+`recover`, `rename`, `handoff` and `templates` exist. There is no memory of its
+own: durable knowledge belongs to Engram, `doctor` reports whether Pi is wired to
+it and `init` offers to do it. Do not expect stability.
 
 [`docs/cli.md`](docs/cli.md) is the reference: every command, its exact usage,
 what each flag and positional does and the exit codes it can return. This README
@@ -87,6 +88,38 @@ file is not rewritten when it already holds exactly that content.
 
 `init` writes a default `agents.json` if there is none. Edit it to change the
 tabs, their names and their roles.
+
+## Memory is optional
+
+Engram is the durable memory the team's prompts use: the catch-up message and the
+handoff prompt ask the agent to look its role up in Engram, and nothing torcha
+writes survives a session on its own. It is optional — a team runs with no memory
+at all — but without it every session starts from the repository and the handoff
+files alone. That is why the prompts degrade instead of pretending: with nothing
+in Engram for the role, the agent is told to say so and carry on rather than
+report a history it could not read.
+
+What makes it work is Pi having the memory tools, not the binary being installed:
+`engram setup pi` declares Engram in `~/.pi/agent/mcp.json`, and that declaration
+is what an agent reads. `torcha doctor` reports the three layers as one `memory`
+check — Pi wired to Engram, an `engram` that Pi is not wired to, or neither — and
+`torcha init` offers to wire it whenever Pi does not declare it. Without it,
+nothing survives between sessions.
+
+Two install routes, both of which verify their own downloads:
+
+```bash
+# macOS and Linux
+brew install gentleman-programming/tap/engram
+# or, with the Go toolchain (the version is stamped as `dev`)
+go install github.com/Gentleman-Programming/engram/v3/cmd/engram@latest
+```
+
+Then `engram setup pi` to give Pi the tools. torcha does not download a release
+archive for you: the project publishes no checksums, so there would be no way to
+verify what arrived, and only a tool that verifies its own download is worth
+running. Whether the daemon is up is `engram ps` — `torcha doctor` does not guess
+it, and neither does `torcha init`.
 
 ## Migrating a project adopted before the rename
 

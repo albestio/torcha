@@ -427,15 +427,25 @@ class Project:
         self.global_settings = root.parent / "pi-agent" / "settings.json"
         self.claude_dir = root.parent / "claude-home"
         self.local_settings = root / ".pi" / "settings.json"
+        # The file `engram setup pi` writes: the declaration Pi reads.
+        self.mcp_file = root.parent / "pi-agent" / "mcp.json"
         # What the fake `pi` answers, and what it leaves behind.
         self.preflight_calls: list[list[str]] = []
         self.pi_auth: dict[str, int] = {}
         self.pi_install = 0
         self.pi_install_settings = {
             "packages": ["github.com/earendil-works/pi-claude-code"]}
+        # What the fake `engram setup pi` and `brew install` answer.
+        self.engram_setup = 0
+        self.engram_declaration = {
+            "mcpServers": {"engram": {"command": "engram", "args": ["mcp"]}}}
+        self.brew_install = 0
         self.answers: list[str] = []
-        # `claude` is absent unless a test says otherwise.
-        self.absent_binaries = {"claude"}
+        # Binaries a test provides itself, and the ones this machine may have
+        # but the suite must not see: nothing here reads the real `engram`,
+        # `brew` or `claude`.
+        self.fake_binaries: dict[str, str] = {}
+        self.absent_binaries = {"claude", "engram", "brew"}
 
     def store_credentials(self, codes: dict[str, int]) -> None:
         """Providers with a stored credential, and what `pi auth check` says."""
@@ -529,17 +539,25 @@ def project(tmp_path, monkeypatch):
 
 
 def install_fake_pi(project, monkeypatch):
-    """Point preflight at the test's own store and answer its two commands.
+    """Point preflight at the test's own store and answer its commands.
 
-    Nothing here reaches the network, `~/.pi`, `~/.claude` or a real `pi`: the
-    paths are inside `tmp_path`, and `run_command` answers instead of running
-    a binary. Any other command is a bug in the code under test, not a test
-    failure to paper over.
+    Nothing here reaches the network, `~/.pi`, `~/.claude`, a real `engram` or a
+    real `brew`: the paths are inside `tmp_path`, and `run_command` answers
+    instead of running a binary. Any other command is a bug in the code under
+    test, not a test failure to paper over.
     """
     preflight = project.module.preflight
     monkeypatch.setattr(preflight, "AUTH_FILE", project.auth_file)
     monkeypatch.setattr(preflight, "GLOBAL_SETTINGS", project.global_settings)
     monkeypatch.setattr(preflight, "CLAUDE_DIR", project.claude_dir)
+    monkeypatch.setattr(preflight, "MCP_FILE", project.mcp_file)
+    # An installation outside PATH is named by this variable: a test decides its
+    # value, so this machine's own environment never reaches a run.
+    monkeypatch.delenv(preflight.ENGRAM_BIN_ENV, raising=False)
+    # Pi already declares Engram, so no test meets the memory offer by accident;
+    # a test that wants the unwired case removes the file.
+    project.mcp_file.parent.mkdir(parents=True, exist_ok=True)
+    project.mcp_file.write_text(json.dumps(project.engram_declaration))
 
     def fake_run_command(command):
         project.preflight_calls.append(list(command))
@@ -559,14 +577,29 @@ def install_fake_pi(project, monkeypatch):
             return subprocess.CompletedProcess(
                 command, project.pi_install, "",
                 "the package could not be installed\n" if project.pi_install else "")
+        if command[1:] == ["setup", "pi"]:
+            if project.engram_setup == 0 and project.engram_declaration is not None:
+                project.mcp_file.parent.mkdir(parents=True, exist_ok=True)
+                project.mcp_file.write_text(json.dumps(project.engram_declaration))
+            return subprocess.CompletedProcess(
+                command, project.engram_setup, "",
+                "the integration could not be written\n"
+                if project.engram_setup else "")
+        if command == ["brew", "install",
+                       "gentleman-programming/tap/engram"]:
+            return subprocess.CompletedProcess(
+                command, project.brew_install, "",
+                "brew could not install it\n" if project.brew_install else "")
         raise AssertionError(f"preflight ran an unexpected command: {command}")
 
     monkeypatch.setattr(preflight, "run_command", fake_run_command)
     monkeypatch.setattr(preflight, "ask",
                         lambda: project.answers.pop(0) if project.answers else "")
     monkeypatch.setattr(preflight, "which",
-                        lambda name: None if name in project.absent_binaries
-                        else shutil.which(name))
+                        lambda name: project.fake_binaries.get(name)
+                        if name in project.fake_binaries
+                        else (None if name in project.absent_binaries
+                              else shutil.which(name)))
 
     # A stored credential that answers `ready`, so no test meets the offer by
     # accident; a test that wants the other cases says so.
@@ -5819,3 +5852,243 @@ def test_plain_init_does_not_offer_anything(project, monkeypatch, capsys):
     assert "pi install" not in out
     assert project.pi_install == 0          # un contador, no una lista
     assert project.preflight_calls == []
+
+
+# --- memory: whether Pi can answer `mem_search` ----------------------------
+
+MEMORY_PROMPT = "Choose 1 setup / 2 homebrew / 3 manual (default 3 manual):"
+ENGRAM_BREW = ["brew", "install", "gentleman-programming/tap/engram"]
+ENGRAM_SETUP = ["engram", "setup", "pi"]
+ENGRAM_GO = "go install github.com/Gentleman-Programming/engram/v3/cmd/engram@latest"
+
+
+def memory_check(capsys):
+    payload = json.loads(capsys.readouterr().out)
+    return next(check for check in payload["checks"] if check["name"] == "memory")
+
+
+def test_doctor_reports_whether_pi_is_wired_to_engram(project, monkeypatch,
+                                                      capsys):
+    """S1: three layers, one check, and the daemon is never asked.
+
+    `engram` on PATH is not enough: what gives the agent the tools is the
+    declaration in `mcp.json`, so the check is ok only when that file names it.
+    """
+    monkeypatch.setattr(project.module.doctor_module, "which",
+                        lambda name: "/usr/bin/" + name)
+
+    # Wired: the declaration is reported, and the check is ok.
+    assert project.module.doctor(as_json=True) == 0
+    wired = memory_check(capsys)
+    assert wired["state"] == "ok"
+    assert str(project.mcp_file) in wired["detail"]
+    assert "engram" in wired["detail"].casefold()
+
+    # The binary without the declaration: Pi still has nothing to call.
+    project.mcp_file.unlink()
+    project.fake_binaries["engram"] = "/opt/engram/bin/engram"
+    assert project.module.doctor(as_json=True) == 0      # warn, not fail
+    installed = memory_check(capsys)
+    assert installed["state"] == "warn"
+    assert "engram setup pi" in installed["detail"]
+
+    # Neither: both install routes are named, and the wiring step after either.
+    project.fake_binaries.clear()
+    assert project.module.doctor(as_json=True) == 0
+    missing = memory_check(capsys)
+    assert missing["state"] == "warn"
+    assert "brew install gentleman-programming/tap/engram" in missing["detail"]
+    assert ENGRAM_GO in missing["detail"]
+    assert "engram setup pi" in missing["detail"]
+    assert missing["detail"] != installed["detail"]
+
+    # An installation outside PATH is named by ENGRAM_BIN, not guessed.
+    monkeypatch.setenv(project.module.preflight.ENGRAM_BIN_ENV, "/snap/engram")
+    assert project.module.doctor(as_json=True) == 0
+    overridden = memory_check(capsys)
+    assert overridden["state"] == "warn"
+    assert "/snap/engram" in overridden["detail"]
+    assert "engram setup pi" in overridden["detail"]
+
+    # The daemon status is a command to name, never one to run here.
+    assert [call for call in project.preflight_calls if call[1:] == ["ps"]] == []
+
+
+def test_init_offers_the_memory_setup_only_when_pi_is_not_wired(
+        project, monkeypatch, capsys):
+    """S2: the offer, its exact wording, its default and when it is not shown."""
+    monkeypatch.setattr(project.module.init_module.sys.stdin, "isatty",
+                        lambda: True)
+    monkeypatch.setattr(project.module.init_module.sys.stdout, "isatty",
+                        lambda: True)
+
+    def run_init(answers=(), plain=False):
+        project.answers[:] = list(answers)
+        capsys.readouterr()
+        assert project.module.init(plain=plain) == 0
+        return flat(capsys.readouterr().out)
+
+    def installed_commands():
+        return [call for call in project.preflight_calls
+                if call[:2] != ["pi", "auth"]]
+
+    # Wired: never asked, even with an answer waiting and brew on PATH.
+    project.fake_binaries["brew"] = "/opt/homebrew/bin/brew"
+    text = run_init(["1"])
+    assert MEMORY_PROMPT not in text
+    assert installed_commands() == []
+
+    # Not wired, and no brew: the offer and its default, without option 2.
+    project.mcp_file.unlink()
+    project.fake_binaries.clear()
+    text = run_init(["3"])
+    assert ("No memory system is wired into Pi. The team's prompts ask the agent "
+            "for Engram (mem_search); without it, nothing survives between "
+            "sessions.") in text
+    assert "1) Setup Engram for Pi (recommended) engram setup pi" in text
+    assert "3) Manual - install nothing; print every option and carry on" in text
+    assert "2) Install Engram" not in text
+    assert MEMORY_PROMPT in text
+    assert installed_commands() == []
+    # Manual prints every option, so the choice survives this run.
+    assert "brew install gentleman-programming/tap/engram" in text
+    assert ENGRAM_GO in text
+    assert "engram setup pi" in text
+
+    # With brew on PATH, option 2 appears with its command on the next line.
+    project.fake_binaries["brew"] = "/opt/homebrew/bin/brew"
+    text = run_init(["3"])
+    assert ("2) Install Engram with Homebrew, then set it up brew install "
+            "gentleman-programming/tap/engram 3) Manual - install nothing; "
+            "print every option and carry on") in text
+
+    # The words are accepted too.
+    project.fake_binaries.clear()
+    text = run_init(["manual"])
+    assert MEMORY_PROMPT in text
+    assert installed_commands() == []
+
+    # An answer nobody recognises is asked once more, then means Manual.
+    text = run_init(["later", "whenever"])
+    assert text.count(MEMORY_PROMPT) == 2
+    assert "'later' is not one of the three options: asking once more." in text
+    assert "No option was chosen: Engram was not set up." in text
+    assert installed_commands() == []
+
+    # A terminal that is not interactive is never asked.
+    monkeypatch.setattr(project.module.init_module.sys.stdin, "isatty",
+                        lambda: False)
+    assert MEMORY_PROMPT not in run_init(["1"])
+    monkeypatch.setattr(project.module.init_module.sys.stdin, "isatty",
+                        lambda: True)
+
+    # Nor with `--plain`: a flag that means "do not ask" cannot open a question.
+    assert MEMORY_PROMPT not in run_init(["1"], plain=True)
+    assert installed_commands() == []
+
+
+def test_init_never_downloads_a_release_binary_itself(project, monkeypatch,
+                                                      capsys):
+    """S3: the guide publishes no checksums, so only verifying tools are used."""
+    monkeypatch.setattr(project.module.init_module.sys.stdin, "isatty",
+                        lambda: True)
+    monkeypatch.setattr(project.module.init_module.sys.stdout, "isatty",
+                        lambda: True)
+    project.mcp_file.unlink()
+    project.fake_binaries["brew"] = "/opt/homebrew/bin/brew"
+
+    def run_init(answers=()):
+        project.answers[:] = list(answers)
+        capsys.readouterr()
+        assert project.module.init() == 0
+        return flat(capsys.readouterr().out)
+
+    # Manual prints what a human can run: package managers, never an archive.
+    text = run_init(["3"])
+    assert "brew install gentleman-programming/tap/engram" in text
+    assert ENGRAM_GO in text
+    for download in ("curl", "wget", ".tar.gz", "tar -", "https://"):
+        assert download not in text
+
+    # Homebrew, then the wiring: the two commands, in order, and nothing else.
+    run_init(["2"])
+    assert [call for call in project.preflight_calls
+            if call[:2] != ["pi", "auth"]] == [ENGRAM_BREW, ENGRAM_SETUP]
+    ran = " ".join(" ".join(call) for call in project.preflight_calls)
+    for download in ("curl", "wget", "http"):
+        assert download not in ran
+
+
+def test_init_reports_the_declaration_it_read_back(project, monkeypatch,
+                                                   capsys):
+    """S4: the file, read again, and never a claim that memory works."""
+    monkeypatch.setattr(project.module.init_module.sys.stdin, "isatty",
+                        lambda: True)
+    monkeypatch.setattr(project.module.init_module.sys.stdout, "isatty",
+                        lambda: True)
+    project.mcp_file.unlink()
+
+    def run_init(answers=()):
+        project.answers[:] = list(answers)
+        capsys.readouterr()
+        assert project.module.init() == 0
+        return flat(capsys.readouterr().out)
+
+    text = run_init(["1"])
+    assert project.preflight_calls[-1] == ENGRAM_SETUP
+    assert project.mcp_file.exists()
+    assert str(project.mcp_file) in text
+    assert "'engram'" in text
+    assert "engram ps" in text
+    assert "Whether memory works is not knowable from here" in text
+    # What is left after the honest sentence claims nothing about the result.
+    claims = text.replace("Whether memory works is not knowable from here", "")
+    for claim in ("memory works", "is working", "installed successfully",
+                  "memory is ready", "is ready"):
+        assert claim not in claims
+
+    # Setup finished and declared nothing: the file is the only evidence.
+    project.mcp_file.unlink()
+    project.engram_declaration = {"mcpServers": {"other": {"command": "other"}}}
+    text = run_init(["1"])
+    assert "does not mention Engram" in text
+    assert "nothing is claimed" in text
+    assert "engram ps" not in text
+    assert "engram" not in project.mcp_file.read_text(encoding="utf-8").casefold()
+
+    # A refused setup warns, claims nothing, and the run stays intact.
+    project.mcp_file.unlink()
+    project.engram_declaration = {"mcpServers": {"engram": {"command": "engram"}}}
+    project.engram_setup = 1
+    text = run_init(["1"])
+    assert "The Engram setup failed (exit 1)" in text
+    assert "the integration could not be written" in text
+    assert "the run continues" in text
+    assert not project.mcp_file.exists()
+    assert project.registry()["status"] == "ready"
+
+
+def test_the_memory_check_and_the_offer_are_documented(project):
+    """S5: the reference and the README say what the code now does."""
+    sections = dict(documented_sections())
+
+    doctor = sections["torcha doctor"]
+    assert "memory" in doctor
+    assert "mcp.json" in doctor
+    assert "engram setup pi" in doctor
+    assert "engram ps" in doctor
+    assert "brew install gentleman-programming/tap/engram" in doctor
+    assert ENGRAM_GO in doctor
+
+    init_section = flat(sections["torcha init"])
+    assert "No memory system is wired into Pi" in init_section
+    assert MEMORY_PROMPT in init_section
+    assert "Homebrew" in init_section
+    assert "brew install gentleman-programming/tap/engram" in init_section
+
+    readme = flat((REPO_ROOT / "README.md").read_text(encoding="utf-8"))
+    assert "optional" in readme.casefold()
+    assert "nothing survives between sessions" in readme
+    assert "engram setup pi" in readme
+    assert "brew install gentleman-programming/tap/engram" in readme
+    assert ENGRAM_GO in readme

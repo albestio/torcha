@@ -124,6 +124,37 @@ line that tells them apart. `1`/`local`,
 `2`/`global`, `3`/`manual` and an empty answer are accepted; anything else is
 asked once more and then means Manual.
 
+Whenever the terminal is interactive and `--plain` is not given, `init` also
+checks whether Pi declares Engram in `~/.pi/agent/mcp.json`: that declaration,
+not the binary, is what gives an agent the memory tools the prompts ask for.
+When it does not, the run offers three numbered options with their command on
+screen — `engram setup pi` (1, the recommended one), `brew install
+gentleman-programming/tap/engram` followed by `engram setup pi` (2, shown only
+when `brew` is on `PATH`), and Manual (3), which installs nothing and prints
+every route so the choice survives the run. `1`/`setup`, `2`/`homebrew`,
+`3`/`manual` and an empty answer are accepted; anything else is asked once more
+and then means Manual.
+
+After a setup, `init` reads that file back and reports the declaration it finds,
+or says that nothing was claimed. It never claims that memory works: whether the
+daemon answers is `engram ps`, which this run does not execute. Nothing is
+downloaded here — the project publishes no checksums, so the only routes are the
+two tools that verify their own downloads.
+
+The offer, as it is printed (option 2 only when `brew` is on `PATH`):
+
+```text
+No memory system is wired into Pi. The team's prompts ask the agent for Engram
+(mem_search); without it, nothing survives between sessions.
+
+  1) Setup Engram for Pi (recommended)   engram setup pi
+  2) Install Engram with Homebrew, then set it up
+                                         brew install gentleman-programming/tap/engram
+  3) Manual - install nothing; print every option and carry on
+
+Choose 1 setup / 2 homebrew / 3 manual (default 3 manual):
+```
+
 On yes, `init` runs the chosen `pi install` form, reads back the settings file
 that scope writes, and reports only what is there. A refused install warns and
 the run continues. It never claims a working provider: loading depends on project
@@ -147,7 +178,7 @@ usage: torcha init [-h] [--plain] [--json] [--project PATH]
 | Code | Meaning |
 | --- | --- |
 | 0 | Space and tabs reconciled, the registry says `ready`. |
-| 1 | A precondition failed (not a git repository and the input is not interactive, `git` or `herdr-app` not on PATH), Herdr refused a step, the configuration is invalid, or roles are still unfilled — the interview closed without writing them, or no Pi provider was ready, so no interview was opened — in those cases nothing is applied. |
+| 1 | A precondition failed (not a git repository and the input is not interactive, `git` or `herdr-app` not on PATH), Herdr refused a step, the configuration is invalid, or roles are still unfilled — the interview closed without writing them, or no Pi provider was ready, so no interview was opened — in those cases nothing is applied. A memory setup that was declined, or one that failed, is not a failure: the run continues. |
 | 2 | Usage error. |
 
 ## `torcha migrate`
@@ -264,8 +295,8 @@ usage: torcha ls [-h] [--project PATH] [--json]
 
 Check the preconditions torcha needs — interpreter, `git`, repository,
 `herdr-app`, `hc`, the core behind it, configuration, `pi`, its stored
-credentials, the bootstrap files, registry, writability — and report. It changes
-nothing.
+credentials, whether Pi has the memory tools, the bootstrap files, registry,
+writability — and report. It changes nothing.
 
 ```text
 usage: torcha doctor [-h] [--project PATH] [--json]
@@ -293,11 +324,23 @@ about each with `pi auth check --provider <provider> --no-refresh`; it is a
 one does, names `pi auth login <provider>` when no store exists, and names the
 provider and the same command when a stored one is expired or invalid.
 
+The `memory` check answers whether Pi can give its agents the memory tools the
+team's prompts ask for. It reads three layers and asks none of them with a
+command: `engram` on `PATH` (or the path `ENGRAM_BIN` names), `mcp.json` under
+`~/.pi/agent/` mentioning Engram — the declaration that actually decides whether
+an agent has the tools — and whether the daemon answers, which is `engram ps` and
+the human's to run. It is `ok` when that file declares Engram; `warn` when
+`engram` exists and Pi does not declare it, naming `engram setup pi`; and `warn`
+when neither exists, naming both install routes —
+`brew install gentleman-programming/tap/engram` and
+`go install github.com/Gentleman-Programming/engram/v3/cmd/engram@latest` — and
+the same wiring step after either.
+
 ### Exit codes
 
 | Code | Meaning |
 | --- | --- |
-| 0 | No check is `fail`. A `warn` check — no `agents.json`, no registry, no stored or ready credential, a bootstrap file that does not hold the configured mode — keeps the exit code at 0. |
+| 0 | No check is `fail`. A `warn` check — no `agents.json`, no registry, no stored or ready credential, no Engram declared in Pi, a bootstrap file that does not hold the configured mode — keeps the exit code at 0. |
 | 1 | At least one check is `fail`. |
 | 2 | Usage error. |
 

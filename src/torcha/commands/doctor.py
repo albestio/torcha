@@ -93,6 +93,29 @@ def _check_credentials() -> tuple[str, str]:
     return (OK if credentials.usable else WARN), credentials.detail
 
 
+def _check_memory() -> tuple[str, str]:
+    """Whether Pi has the memory tools the team's prompts ask for.
+
+    A warning, never a failure: a project can be configured on a machine with no
+    memory yet, and the offer in `torcha init` is where that gets fixed. The
+    binary is not the answer — the declaration in Pi's MCP file is, because
+    that is what an agent reads — and whether the daemon answers is `engram ps`,
+    which this diagnostic does not run.
+    """
+    state = preflight.memory()
+    if state.wired:
+        written = ", ".join(f"'{entry}'" for entry in state.declared)
+        return OK, f"Pi has the memory tools: {preflight.MCP_FILE} names {written}"
+    if state.installed:
+        return WARN, (f"'engram' is at {state.binary}, but Pi declares no memory "
+                      "tools: run 'engram setup pi'")
+    brew = " ".join(preflight.HOMEBREW_COMMAND)
+    go = " ".join(preflight.GO_COMMAND)
+    return WARN, ("no Engram: Pi declares no memory tools, so nothing survives "
+                  f"between sessions; install it with '{brew}' or '{go}', then "
+                  "run 'engram setup pi'")
+
+
 def _check_bootstrap() -> tuple[str, str]:
     """Report the files `pi` reads that do not hold the configured mode.
 
@@ -161,6 +184,7 @@ def doctor(as_json: bool = False) -> int:
         ("config", config_check),
         ("pi", _check_pi(executable)),
         ("credentials", _check_credentials()),
+        ("memory", _check_memory()),
         ("bootstrap", _check_bootstrap()),
         ("registry", _check_registry()),
         ("permissions", _check_writable()),
