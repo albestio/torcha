@@ -14,8 +14,8 @@ from ..errors import TorchaError
 from ..git import repo_head, repo_state
 from ..handoff import (AUTHOR_ENV, GIT_AUTHOR_SOURCE, LOCAL_AUTHOR_SOURCE,
                        author_slug, handoff_documents, handoff_path,
-                       handoff_recency, load_handoff, new_handoff, resolve_author,
-                       validate_handoff)
+                       handoff_recency, load_handoff, new_handoff, prune_consumed,
+                       resolve_author, validate_handoff)
 from ..herdr import (agent_running, agent_state, extract_tab_ids, runs_inside,
                      send_text, tab_id, tab_name, tabs_of, terminal_pid,
                      run_app, wait_for_agent, wait_for_apps)
@@ -164,6 +164,15 @@ def _prepare(key: str, entry: dict, config: dict, timeout: float,
     path = handoff_path(key, document["handoff_id"], author)
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(document, indent=2, ensure_ascii=False), encoding="utf-8")
+    # Retention: this pair keeps the newest `max_handoffs` consumed documents, and
+    # every file that goes is named. The document just written is `prepared`, so
+    # it never counts here and is never a candidate.
+    removed = prune_consumed(key, author, config["max_handoffs"])
+    if removed:
+        names = ", ".join(item.name for item in removed)
+        log(f"{key}: pruned {len(removed)} consumed "
+            f"handoff{'s' if len(removed) != 1 else ''} beyond the "
+            f"{config['max_handoffs']} newest for author {author}: {names}")
 
     state = agent_state(terminal)
     if state == "working":

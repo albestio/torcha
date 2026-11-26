@@ -133,6 +133,57 @@ def handoff_path(role: str, handoff_id: str, author: str,
         handoff_id, when or datetime.now(timezone.utc))
 
 
+HANDOFF_NAME = re.compile(r"^\d{8}T\d{6}Z-[0-9a-f]{8}\.json$")
+"""The name this tool gives a document: the UTC write, then the id's first 8 hex.
+
+A name that does not match was not written by this tool — the flat documents of
+before this layout among them — and a prune must never decide to delete one.
+"""
+
+CONSUMED = "consumed"
+
+
+def consumed_documents(role: str, author: str) -> list[Path]:
+    """The consumed documents of one role and author, newest first.
+
+    Only the author's own directory: the same role written by someone else is a
+    different pair and a different history, so a prune here can never reach it.
+    A document that cannot be read is left alone rather than guessed about.
+    """
+    directory = author_dir(role, author)
+    try:
+        candidates = [path for path in directory.glob("*.json")
+                      if path.is_file() and HANDOFF_NAME.match(path.name)]
+    except OSError:
+        return []
+    found: list[Path] = []
+    for path in candidates:
+        try:
+            data = load_handoff(path)
+        except TorchaError:
+            continue
+        if data.get("status") == CONSUMED:
+            found.append(path)
+    return sorted(found, key=handoff_recency, reverse=True)
+
+
+def prune_consumed(role: str, author: str, keep: int) -> list[Path]:
+    """Delete the consumed documents beyond `keep`, newest first.
+
+    Returns what it removed, because deleting is never silent: the caller names
+    every file. A `prepared` document is never touched — it is the one a
+    successor is about to read — and neither is anything this tool did not write.
+    """
+    removed: list[Path] = []
+    for path in consumed_documents(role, author)[keep:]:
+        try:
+            path.unlink()
+        except OSError:
+            continue
+        removed.append(path)
+    return removed
+
+
 def handoff_documents(role: str) -> list[Path]:
     """Every handoff document of a role, at any depth under its directory.
 

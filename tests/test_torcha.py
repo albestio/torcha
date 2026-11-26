@@ -886,6 +886,41 @@ def test_the_setup_interview_does_not_load_the_team_skill(project, monkeypatch):
     assert captured["command"] == ["pi", "--skill", setup, "@/tmp/x.md"]
 
 
+IGNORED_IN_THE_DATA_DIRECTORY = (
+    "registry.json", "bootstrap/", "proposals/", "last-ls.json", "state/",
+    "local.json")
+
+
+def test_init_writes_the_gitignore_inside_the_data_directory(project):
+    """S4: the machine-local rules travel with `.torcha/`, and nothing else is ignored."""
+    assert project.module.init(plain=True) == 0
+
+    ignore = project.root / ".torcha" / ".gitignore"
+    expected = "".join(f"{entry}\n" for entry in IGNORED_IN_THE_DATA_DIRECTORY)
+    assert ignore.read_text() == expected
+    # The shared truth and the history stay committable: a team commits those.
+    assert "agents.json" not in ignore.read_text()
+    assert "handoffs/" not in ignore.read_text()
+
+    # The lines are the rules git applies, not prose in a file.
+    git = shutil.which("git")
+    if git is not None:
+        for entry in IGNORED_IN_THE_DATA_DIRECTORY:
+            ignored = subprocess.run([git, "check-ignore", "-q",
+                                      f".torcha/{entry}"], cwd=project.root)
+            assert ignored.returncode == 0, entry
+        for entry in ("agents.json", "handoffs/"):
+            kept = subprocess.run([git, "check-ignore", "-q",
+                                   f".torcha/{entry}"], cwd=project.root)
+            assert kept.returncode == 1, entry
+
+    # A file that already holds exactly this content is not rewritten.
+    os.utime(ignore, (1000000000, 1000000000))
+    assert project.module.init(plain=True) == 0
+    assert ignore.stat().st_mtime == 1000000000
+    assert ignore.read_text() == expected
+
+
 # --- the git precondition --------------------------------------------------
 
 
@@ -3552,6 +3587,92 @@ def test_readers_find_a_flat_legacy_document_and_a_nested_new_one(
     assert nested.name in out
     assert json.loads(nested.read_text())["status"] == "consumed"
     assert legacy.read_text() == legacy_before
+
+
+# --- retention: five consumed documents per role and author ------------------
+
+
+def consumed_series(project, count, *, now, role="orchestrator", slug="ana",
+                    author="ana"):
+    """`count` consumed documents of one role and author, oldest first."""
+    return [nested_handoff(
+        project, role=role, slug=slug, author=author, status="consumed",
+        mtime=now - (count - index) * 60,
+        handoff_id=f"{index:08x}-1111-4111-8111-111111111111")
+        for index in range(count)]
+
+
+def test_writing_a_handoff_prunes_the_older_consumed_documents_of_the_pair(
+        project, monkeypatch, capsys):
+    """S3: five consumed per role and author; prepared, other authors and flat files survive."""
+    handoff_registry(project)
+    seed_live(project, [live_tab("tb1", "Orquestador", "t1", pid=500)])
+    fill_on_send(project, monkeypatch)
+    pinned_repository(project, monkeypatch)
+    monkeypatch.setenv("TORCHA_AUTHOR", "ana")
+    now = time.time()
+    consumed = consumed_series(project, 6, now=now)
+    # Older than every consumed document: a prune that read the directory by age
+    # alone would reach the one a successor is about to read.
+    prepared = nested_handoff(project, status="prepared", mtime=now - 3600,
+                              handoff_id="aaaaaaaa-1111-4111-8111-111111111111")
+    # Same role, another author: another directory, never this pair's business.
+    other_author = nested_handoff(project, slug="luis", author="Luis",
+                                  status="consumed", mtime=now - 7200,
+                                  handoff_id="bbbbbbbb-1111-4111-8111-111111111111")
+    # A flat document written before the layout: its name is not this tool's.
+    legacy = reusable_handoff(project, status="consumed", mtime=now - 5400,
+                              handoff_id="cccccccc-1111-4111-8111-111111111111")
+
+    before = set(handoff_documents_on_disk(project))
+    assert project.module.handoff_command.run(role="orchestrator", force=True,
+                                              timeout=0.2, interval=0.01) == 0
+    after = set(handoff_documents_on_disk(project))
+    out = capsys.readouterr().out
+
+    assert before - after == {consumed[0]}      # only the oldest consumed went
+    # Deleting is never silent, and the message says what went and why.
+    assert (f"orchestrator: pruned 1 consumed handoff beyond the 5 newest for "
+            f"author ana: {consumed[0].name}") in out
+    assert [path for path in consumed[1:] if path.exists()] == consumed[1:]
+    assert prepared.exists() and other_author.exists() and legacy.exists()
+    assert len(after - before) == 1              # the document this run wrote
+
+
+def test_the_retention_limit_is_max_handoffs_and_it_is_validated(
+        project, monkeypatch, capsys):
+    """S3: the limit is configuration, 5 by default, validated like max_tabs."""
+    config_file = project.root / ".torcha" / "agents.json"
+    assert project.module.load_config()["max_handoffs"] == 5
+
+    config_file.write_text(json.dumps({
+        "pi": {"executable": "pi", "bootstrap": "greet"},
+        "max_handoffs": 2, "tabs": TABS}))
+    handoff_registry(project)
+    seed_live(project, [live_tab("tb1", "Orquestador", "t1", pid=500)])
+    fill_on_send(project, monkeypatch)
+    pinned_repository(project, monkeypatch)
+    monkeypatch.setenv("TORCHA_AUTHOR", "ana")
+    now = time.time()
+    consumed = consumed_series(project, 4, now=now)
+
+    before = set(handoff_documents_on_disk(project))
+    assert project.module.handoff_command.run(role="orchestrator", force=True,
+                                              timeout=0.2, interval=0.01) == 0
+    after = set(handoff_documents_on_disk(project))
+    out = capsys.readouterr().out
+
+    assert before - after == set(consumed[:2])   # the two over the limit
+    assert [path for path in consumed[2:] if path.exists()] == consumed[2:]
+    assert (f"orchestrator: pruned 2 consumed handoffs beyond the 2 newest for "
+            f"author ana: {consumed[1].name}, {consumed[0].name}") in out
+
+    for value in (0, -1, "five", 2.5, True):
+        config_file.write_text(json.dumps({
+            "pi": {"executable": "pi", "bootstrap": "greet"},
+            "max_handoffs": value, "tabs": TABS}))
+        with pytest.raises(project.module.TorchaError, match="max_handoffs"):
+            project.module.load_config()
 
 
 # --- naming the setup tab ---------------------------------------------------

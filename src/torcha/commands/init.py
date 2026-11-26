@@ -94,6 +94,39 @@ def match_tab_entry(label: str, tabs: list[dict], claimed: set[str]):
 
 SETUP_SKILL = Path(__file__).resolve().parent.parent / "skills" / "setup" / "SKILL.md"
 
+IGNORED_ENTRIES = ("registry.json", "bootstrap/", "proposals/", "last-ls.json",
+                   "state/", "local.json")
+"""What lives in `.torcha/` only on this machine, and must never be committed.
+
+`agents.json` and `handoffs/` are the shared truth and the history: they are not
+here on purpose, because a team commits them.
+"""
+
+
+def ignore_file_content() -> str:
+    """The exact body of `.torcha/.gitignore`: one machine-local entry per line."""
+    return "".join(f"{entry}\n" for entry in IGNORED_ENTRIES)
+
+
+def write_ignore_file() -> Path | None:
+    """Write `.torcha/.gitignore`, and leave it alone when it is already right.
+
+    The rule travels with the directory instead of depending on the project's own
+    ignore file, and rewriting an identical file on every run would show up as a
+    change that never happened. Returns the path only when it wrote something.
+    """
+    path = project.TORCHA_DIR / ".gitignore"
+    content = ignore_file_content()
+    if path.exists():
+        try:
+            if path.read_text(encoding="utf-8") == content:
+                return None
+        except OSError:
+            pass
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(content, encoding="utf-8")
+    return path
+
 
 def proposed_sessions() -> dict[str, str]:
     """Session ids the interview collected. Ignored if absent; validated if not."""
@@ -405,6 +438,11 @@ def init(plain: bool = False, as_json: bool = False) -> int:
     # Precondición más barata primero: sin repositorio no se escribe nada, no se
     # crea ningún space y no se arranca ningún agente.
     ensure_git_repo()
+    # Before anything writes machine-local state — a failed run leaves a registry
+    # and a `last-ls.json` behind — the directory says what of it is not committed.
+    written_ignore = write_ignore_file()
+    if written_ignore is not None:
+        say(f"Machine-local state ignored: {written_ignore}")
 
     from shutil import which
     if which("herdr-app") is None:

@@ -69,10 +69,21 @@ Only `.torcha/` in the target project:
 
 ```
 .torcha/
+├── .gitignore      # the machine-local entries of this directory (commit this)
 ├── agents.json     # the team: one entry per tab (commit this)
+├── handoffs/       # the chain of handoffs, per role and author (commit this)
+├── local.json      # this machine's answers, the author among them (do not commit)
 ├── registry.json   # Herdr ids for this machine (do not commit)
-└── bootstrap/      # generated prompts (do not commit)
+├── bootstrap/      # generated prompts (do not commit)
+└── proposals/      # what the setup interview proposed (do not commit)
 ```
+
+`init` writes `.torcha/.gitignore` with the machine-local entries, so the rule
+travels with the directory: `registry.json`, `bootstrap/`, `proposals/`,
+`last-ls.json`, `state/` and `local.json` are never committed, while
+`agents.json` and `handoffs/` are the shared truth and the history a team does
+commit. A pull then conflicts only when somebody actually touched the team. The
+file is not rewritten when it already holds exactly that content.
 
 `init` writes a default `agents.json` if there is none. Edit it to change the
 tabs, their names and their roles.
@@ -104,6 +115,7 @@ running the command — are not reported at all.
 {
   "pi": { "executable": "pi", "bootstrap": "greet" },
   "max_tabs": 10,
+  "max_handoffs": 5,
   "tabs": [
     { "key": "orchestrator", "name": "Orquestador", "role": "Coordinates the team." }
   ]
@@ -115,6 +127,11 @@ visible, and it can be raised or lowered. When the workspace holds more named ta
 with a live agent than the limit allows, the ones left out are named on stderr
 instead of disappearing silently. The setup tab (`Torcha`) and the tab the
 command runs in never count as roles.
+
+`max_handoffs` is how many `consumed` handoffs are kept per role and author, and
+defaults to 5. `init` writes it too. It is a positive integer, validated like
+`max_tabs`: anything else is refused with a message naming the field, not
+ignored.
 
 `pi.bootstrap` accepts `none`, `greet` or `recover`:
 
@@ -249,6 +266,14 @@ new session id and the `recover` bootstrap, and marks the accepted document
 `consumed`, so the successor reads the document it was handed instead of being
 greeted into an empty context.
 
+History is bounded, and bounded out loud. Writing a handoff prunes the older
+`consumed` documents of the same role and author, keeping the newest five (the
+`max_handoffs` of `agents.json`) and naming every deleted file in the output. A
+`prepared` document is never pruned — it is the one a successor is about to read
+— nor is a document of another author in the same role, nor a file that does not
+follow the `<utc-timestamp>-<id8>.json` name, which is how the flat documents of
+the old layout survive.
+
 After a relief the document is already written and validated, so asking for it
 again costs a turn and rewrites what was just agreed. `--use-existing` reuses
 the newest handoff that already validates instead: nothing is sent to the agent,
@@ -329,9 +354,11 @@ written or sent to an agent. `--json` carries the same fields as `handoff`,
 `commits`, `ancestor`, `dirty`, `dirty_files`, `total_tokens`,
 `context_window`, `percent`) next to the sentence that explains them.
 
-Because `drift` reports what `git status` says, keep torcha's runtime state out
-of the tree — this repository ignores `.torcha/handoffs/` and
-`.torcha/registry.json` — or every role will read as dirty.
+Because `drift` reports what `git status` says, keep torcha's machine-local
+state out of the tree — `.torcha/.gitignore`, written by `init`, is exactly that
+rule — or every role will read as dirty. An adopted project commits
+`agents.json` and `handoffs/`; this repository is the tool itself, so it ignores
+`.torcha/` whole.
 
 ## What it is not
 

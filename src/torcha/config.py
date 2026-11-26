@@ -14,6 +14,9 @@ PI_DEFAULT = "pi"
 MAX_TABS = 10
 """Tope de tabs del equipo cuando el proyecto no fija el suyo en 'max_tabs'."""
 
+MAX_HANDOFFS = 5
+"""Consumed handoffs kept per role and author, unless 'max_handoffs' says otherwise."""
+
 
 def _instructions(key: str, value: Any) -> str:
     """Per-role instructions as one text block.
@@ -49,6 +52,7 @@ def write_default_config(tabs: list[dict[str, str]]) -> None:
     write_json_atomic(project.CONFIG_FILE, {
         "pi": {"executable": PI_DEFAULT, "bootstrap": "greet"},
         "max_tabs": MAX_TABS,
+        "max_handoffs": MAX_HANDOFFS,
         "tabs": tabs,
     })
 
@@ -69,6 +73,15 @@ def parse_max_tabs(value: Any) -> int:
         raise TorchaError(
             f"'max_tabs' must be a positive integer "
             f"({MAX_TABS} by default): {value!r}")
+    return value
+
+
+def parse_max_handoffs(value: Any) -> int:
+    """Consumed handoffs kept per role and author: a positive integer, like max_tabs."""
+    if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+        raise TorchaError(
+            f"'max_handoffs' must be a positive integer "
+            f"({MAX_HANDOFFS} by default): {value!r}")
     return value
 
 
@@ -103,6 +116,11 @@ def load_config() -> dict[str, Any]:
     max_tabs = MAX_TABS
     if isinstance(raw, dict) and "max_tabs" in raw:
         max_tabs = parse_max_tabs(raw["max_tabs"])
+    # The retention limit is read here, not where the handoff is written: an
+    # invalid one is refused by every command that reads the configuration.
+    max_handoffs = MAX_HANDOFFS
+    if isinstance(raw, dict) and "max_handoffs" in raw:
+        max_handoffs = parse_max_handoffs(raw["max_handoffs"])
     pi_raw = raw.get("pi") if isinstance(raw, dict) else None
     if isinstance(pi_raw, dict):
         value = pi_raw.get("executable")
@@ -143,5 +161,5 @@ def load_config() -> dict[str, Any]:
 
     if result[0]["key"] != "orchestrator":
         raise TorchaError("The first tab must have key='orchestrator'.")
-    return {"tabs": result, "max_tabs": max_tabs,
+    return {"tabs": result, "max_tabs": max_tabs, "max_handoffs": max_handoffs,
             "pi": {"executable": executable, "bootstrap": bootstrap}}

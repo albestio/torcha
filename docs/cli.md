@@ -84,6 +84,14 @@ Create or recover the project's Herdr space, write a default `agents.json` when
 there is none, optionally open the setup interview in the current terminal, create
 the configured tabs and start one Pi session per tab.
 
+`.torcha/` is written so a team can commit it: `init` writes `.torcha/.gitignore`
+with the entries that only exist on this machine — `registry.json`, `bootstrap/`,
+`proposals/`, `last-ls.json`, `state/` and `local.json` — so the rule travels with
+the directory instead of depending on the project's own ignore file. `agents.json`
+and `handoffs/` are not in it: they are the shared truth and the history. A file
+that already holds exactly that content is left alone, so a second run does not
+show up as a change that never happened.
+
 It also reports, and only reports. A named live tab with an agent that
 the configuration does not declare is named at the end of the run, after the
 summary, with the role `init` would add for it: the key the role name derives and
@@ -463,6 +471,21 @@ Documents written before this layout — flat in `.torcha/handoffs/<role>/`, wit
 no `author` — keep working. The readers walk the role directory at any depth and
 choose by modification time as before, and the `author` field is optional: a
 document without one validates.
+
+### Retention
+
+Writing a handoff prunes the older `consumed` documents of the same role and
+author: the newest **five** are kept, and every file beyond that is deleted and
+named in the output —
+`orchestrator: pruned 1 consumed handoff beyond the 5 newest for author ana:
+20261126T101500Z-4bc574d0.json`. The limit is `max_handoffs` in `agents.json`
+(5 by default, a positive integer; an invalid value is refused naming the field).
+
+Three things a prune never touches. A `prepared` document, because it is the one
+a successor is about to read. A document of another author in the same role,
+because that is a different pair with its own history. And any file whose name is
+not `<utc-timestamp>-<id8>.json`, which is how the flat documents of the old
+layout — and anything written by hand — survive.
 
 ### Exit codes
 
