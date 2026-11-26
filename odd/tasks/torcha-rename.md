@@ -66,3 +66,7 @@ silent upgrade. The bootstrap file on disk in every adopted project holds the ol
 text, so once the rendered text changes those files are stale and `start` refuses
 until `init` runs again. That is the rule the human chose in L22 of
 `torcha-improvements.md`, and it turns `init` into a mandatory migration step.
+
+**L5** (user, verbatim): "migrate --merge no es necesario, porque nadie usa .agentorch excepto yo. Es un proyecto que desaparece como agentorch. Lo dejamos el comando como residual y eventualmente veremos si borramos el comando, o si lo reservamos para futuras migraciones"
+
+→ A merge mode is cancelled. The stranded-handoff case that motivated it happened on the author's own machine, where `.agentorch/` was the only copy of that format; the document was recovered by hand and no other user has that directory. `torcha migrate` stays as a residual command, with its guard, and whether it earns its place will be decided later.
