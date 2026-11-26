@@ -3024,7 +3024,6 @@ def test_swap_never_closes_a_working_agent(project, monkeypatch, capsys):
     assert project.module.handoff_command.run(role="orchestrator", timeout=0.2,
                                               interval=0.01, swap=True) == 1
     assert "the agent is still working" in capsys.readouterr().err
-    assert "hc_keys" not in project.read_state()
 
 
 def test_a_role_with_a_valid_handoff_is_skipped(project, monkeypatch, capsys):
@@ -5122,14 +5121,71 @@ def test_the_catch_up_names_the_project_and_the_role(project):
 
 
 
-def run_cli(project, *args):
-    """The real entry point, with `--project` applied before the subcommand."""
+def run_cli(project, *args, path=None):
+    """The real entry point, with `--project` applied before the subcommand.
+
+    `path` replaces PATH for the run, so a test can decide which binaries do not
+    exist instead of inheriting this machine's own.
+    """
     env = dict(os.environ)
     env["PYTHONPATH"] = os.pathsep.join(
         [str(SRC_DIR), env.get("PYTHONPATH", "")]).rstrip(os.pathsep)
+    if path is not None:
+        env["PATH"] = str(path)
     return subprocess.run(
         [sys.executable, "-m", "torcha", "--project", str(project.root), *args],
         cwd=project.root, env=env, capture_output=True, text=True)
+
+
+def without_binaries(project):
+    """An empty PATH directory: every binary, `herdr-app` included, is missing."""
+    directory = project.root.parent / "no-binaries"
+    directory.mkdir(exist_ok=True)
+    return directory
+
+
+# --- a clean refusal when herdr-app cannot be run ---------------------------
+
+
+def test_status_refuses_cleanly_without_herdr_app(project):
+    """Herdr not installed is the first thing a stranger meets: say it, do not crash."""
+    write_registry(project, tabs={})
+
+    result = run_cli(project, "status", path=without_binaries(project))
+
+    assert result.returncode == 1, result.stdout
+    assert "'herdr-app' is not on PATH" in result.stderr
+    assert "the Herdr workspace cannot be read" in result.stderr
+    assert "Install Herdr" in result.stderr
+    assert "Traceback" not in result.stderr
+
+
+def test_ls_refuses_cleanly_without_herdr_app(project):
+    write_registry(project, tabs=ls_registry_tabs())
+
+    result = run_cli(project, "ls", path=without_binaries(project))
+
+    assert result.returncode == 1, result.stdout
+    assert "'herdr-app' is not on PATH" in result.stderr
+    assert "the Herdr workspace cannot be read" in result.stderr
+    assert "Install Herdr" in result.stderr
+    assert "Traceback" not in result.stderr
+    # It still reports the team it can read, saying what it could not read.
+    assert "the live workspace could not be read" in result.stdout
+
+
+def test_status_still_reports_a_herdr_app_that_fails(project):
+    """Only the missing binary gets the new message; a failing one speaks for itself."""
+    write_registry(project, tabs={})
+    project.state.write_text(json.dumps(
+        {"spaces": [], "calls": [], "ls_fails": True}))
+
+    result = run_cli(project, "status")
+
+    assert result.returncode == 1, result.stdout
+    assert "herdr-app returned code 1" in result.stderr
+    assert "not on PATH" not in result.stderr
+    assert "Traceback" not in result.stderr
 
 
 def snapshot_tree(root):

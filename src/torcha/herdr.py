@@ -16,6 +16,14 @@ from .output import log, note
 
 def run_app(args: list[str], *, allow_error: bool = False) -> str:
     command = ["herdr-app", *args]
+    # A missing binary is the first thing a stranger meets, so it is named and
+    # answered with the way back instead of an uncaught FileNotFoundError.
+    if which("herdr-app") is None:
+        raise TorchaError(
+            "'herdr-app' is not on PATH, so the Herdr workspace cannot be read. "
+            "Install Herdr and make sure 'herdr-app' is on PATH, then run the "
+            "command again."
+        )
     note(f"Running: {' '.join(command)}")
     result = subprocess.run(command, cwd=project.PROJECT_DIR, text=True,
                             capture_output=True, check=False)
@@ -100,43 +108,6 @@ def agent_running(terminal: str, executable: str) -> bool:
     if not argv:
         return False
     return os.path.basename(argv[0]) == os.path.basename(executable)
-
-
-def terminals_of_space(space_name: str) -> list[str]:
-    """Every terminal in that space, including panes with no agent.
-
-    `herdr-app ls` gives one tab per role, but a tab can hold several panes and a
-    setup session can end up as the second one. `where` is "space / tab".
-    """
-    try:
-        result = run_hc(["ls"])
-    except FileNotFoundError:
-        return []
-    if result.returncode != 0:
-        return []
-    try:
-        data = json.loads(result.stdout)
-    except json.JSONDecodeError:
-        return []
-    terminals = data.get("terminals") if isinstance(data, dict) else None
-    if not isinstance(terminals, list):
-        return []
-    prefix = f"{space_name} /"
-    return [str(item["address"]) for item in terminals
-            if isinstance(item, dict) and str(item.get("where") or "").startswith(prefix)]
-
-
-def send_keys(terminal: str, *keys: str) -> bool:
-    """Press keys in a terminal. `ctrl+d` closes the program in front, not the tab.
-
-    `hc kill` ends the terminal's own program —the shell— which takes the whole
-    tab with it. These keys close only the agent, and the shell comes back.
-    """
-    try:
-        result = run_hc(["keys", terminal, *keys])
-    except FileNotFoundError:
-        return False
-    return result.returncode == 0
 
 
 def wait_for_agent(terminal: str, executable: str, timeout: float = 60.0,
