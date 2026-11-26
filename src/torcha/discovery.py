@@ -14,6 +14,8 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 
+from .config import MAX_TABS
+
 # (relative directory, glob, source label, scope)
 SOURCES = [
     (".pi/agents", "*.md", "pi", "project"),
@@ -210,9 +212,6 @@ def role_name(name: str, prefixes: set[str] | frozenset[str] = frozenset()) -> s
     kept = [t for t in tokens if t.lower() not in ROLE_MODIFIERS]
     kept = kept or tokens or [name]
     return " ".join(token[:1].upper() + token[1:] for token in kept)
-
-
-from .config import MAX_TABS
 
 
 def choose(candidates: list[Candidate], max_tabs: int = MAX_TABS) -> list[dict[str, str]]:

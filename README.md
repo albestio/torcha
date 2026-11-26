@@ -412,8 +412,16 @@ rule — or every role will read as dirty. An adopted project commits
 ## Development
 
 ```bash
-uv run --extra test pytest -q
+uv run --extra test ruff check .
+uv run --extra test pytest -q --cov=torcha --cov-report=term-missing
 ```
+
+The first command is the gate CI runs before the tests: ruff with its default
+rule set (`E4`, `E7`, `E9`, `F`), the rules that fail on code which is *spare* —
+an import nobody uses, a name that does not exist — rather than on code which is
+merely unstylish. The second runs the suite and reports coverage, file by file
+and with the line numbers never executed. Coverage is reported, never enforced:
+there is no threshold, and a red suite is the only thing that stops a change.
 
 The suite is hermetic: it runs against a fake `herdr-app`/`hc`/`pi` written in the
 test file and needs no workspace, no terminal, no network and no real `~/.pi`. Someone cloning this

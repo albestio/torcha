@@ -116,40 +116,52 @@ def main() -> int:
         error(str(exc))
         return 1
     if args.command == "init":
-        call = lambda: init(plain=getattr(args, "plain", False),
-                            as_json=getattr(args, "json", False))
+        def call():
+            return init(plain=getattr(args, "plain", False),
+                        as_json=getattr(args, "json", False))
     elif args.command == "migrate":
-        call = lambda: migrate()
+        def call():
+            return migrate()
     elif args.command == "discover":
-        call = lambda: discover(live=getattr(args, "live", False),
-                                as_json=getattr(args, "json", False))
+        def call():
+            return discover(live=getattr(args, "live", False),
+                            as_json=getattr(args, "json", False))
     elif args.command == "status":
-        call = lambda: status(as_json=getattr(args, "json", False))
+        def call():
+            return status(as_json=getattr(args, "json", False))
     elif args.command == "ls":
-        call = lambda: ls(as_json=getattr(args, "json", False))
+        def call():
+            return ls(as_json=getattr(args, "json", False))
     elif args.command == "doctor":
-        call = lambda: doctor(as_json=getattr(args, "json", False))
+        def call():
+            return doctor(as_json=getattr(args, "json", False))
     elif args.command == "templates":
-        call = lambda: templates(as_json=getattr(args, "json", False))
+        def call():
+            return templates(as_json=getattr(args, "json", False))
     elif args.command == "rename":
-        call = lambda: rename(args.role, args.name)
+        def call():
+            return rename(args.role, args.name)
     elif args.command == "start":
-        call = lambda: start(role=getattr(args, "role", None),
-                             fresh=getattr(args, "fresh", False),
-                             recreate=getattr(args, "recreate", False))
+        def call():
+            return start(role=getattr(args, "role", None),
+                         fresh=getattr(args, "fresh", False),
+                         recreate=getattr(args, "recreate", False))
     elif args.command == "recover":
-        call = lambda: recover_command(args.role)
+        def call():
+            return recover_command(args.role)
     elif args.command == "handoff" and getattr(args, "handoff_command", None) == "run":
-        call = lambda: run_handoff_command(
-            role=args.role, all_roles=getattr(args, "all", False),
-            swap=getattr(args, "swap", False),
-            timeout=getattr(args, "timeout", 300.0),
-            force=getattr(args, "force", False),
-            use_existing=getattr(args, "use_existing", False))
+        def call():
+            return run_handoff_command(
+                role=args.role, all_roles=getattr(args, "all", False),
+                swap=getattr(args, "swap", False),
+                timeout=getattr(args, "timeout", 300.0),
+                force=getattr(args, "force", False),
+                use_existing=getattr(args, "use_existing", False))
     elif args.command == "handoff" and getattr(args, "handoff_command", None) == "validate":
-        call = lambda: validate_handoff_command(
-            args.path, as_json=getattr(args, "json", False),
-            check_head=getattr(args, "check_head", False))
+        def call():
+            return validate_handoff_command(
+                args.path, as_json=getattr(args, "json", False),
+                check_head=getattr(args, "check_head", False))
     else:
         parser.print_help()
         return 0

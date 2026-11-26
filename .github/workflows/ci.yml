@@ -50,6 +50,14 @@ jobs:
           python -m pip install --upgrade pip
           pip install -e ".[test]"
 
+      - name: Lint
+        # Ruff con su conjunto por defecto (`E4`, `E7`, `E9`, `F`, fijado en
+        # `pyproject.toml`): la única forma mecánica de parar código que
+        # sobrevive porque nada falla cuando sobra. Un import que nadie usa o
+        # un nombre que no existe fallan aquí, no dentro de un año al leerlo.
+        # Ruff llega instalado por el extra `test` del paso anterior.
+        run: ruff check .
+
       - name: The installed command works
         # Ningún test ejecuta el script de consola: importa el paquete. Un entry
         # point roto —como el que el renombrado podía dejar— pasaría inadvertido.
@@ -65,8 +73,22 @@ jobs:
           # `pipefail` porque `tee` devuelve su propio estado: sin esto un pytest
           # en rojo pasaría por verde, que es exactamente el error que este
           # workflow debe impedir.
+          # La cobertura se informa, no se exige: no hay `--cov-fail-under`.
           set -o pipefail
-          python -m pytest -q -rs | tee pytest.log
+          python -m pytest -q -rs --cov=torcha --cov-report=term-missing | tee pytest.log
+
+      - name: Publish the coverage report
+        # El informe se lee donde se lee el resultado del job, sin bajar el log.
+        # Va antes del detector de skips para que la cobertura se publique
+        # también cuando ese detector sea lo único que falle.
+        run: |
+          report="$(sed -n '/^Name  *Stmts/,/^TOTAL/p' pytest.log)"
+          {
+            echo "### Coverage — Python ${{ matrix.python-version }}"
+            echo '```'
+            echo "${report:-no coverage report found in pytest.log}"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: No test may be skipped
         run: |

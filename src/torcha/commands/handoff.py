@@ -367,7 +367,6 @@ def run(role: str | None = None, all_roles: bool = False, swap: bool = False,
     failed = 0
     for key, entry in targets:
         path: Path | None = None
-        reused = False
         if use_existing:
             candidate, problems = _existing_handoff(key)
             if candidate is None:
@@ -388,7 +387,6 @@ def run(role: str | None = None, all_roles: bool = False, swap: bool = False,
                 log(f"{key}: reusing the handoff written {age} ({candidate.name}); "
                     "the agent was not asked for another one")
                 path = candidate
-                reused = True
         if path is None:
             # Con --swap siempre se vuelve a pedir: se está a punto de perder la
             # sesión, así que el handoff tiene que ser de ahora, no de hace horas.
