@@ -167,7 +167,13 @@ def main(argv):
             return 1
         tab = new_tab(state, opts.get("name", "1"), opts.get("argv"), delay,
                       opts.get("folder"))
-        space["tabs"].append(tab)
+        # Herdr puede abrir la tab nueva antes de otra: `tab_new_position` deja
+        # que un test diga dónde, en vez de dar por hecho que va al final.
+        position = state.get("tab_new_position")
+        if position is None:
+            space["tabs"].append(tab)
+        else:
+            space["tabs"].insert(position, tab)
         # Un id de eco no es la verdad: `ls` es quien la dice.
         echo = state.get("tab_new_echo") or {"tab": tab["id"],
                                              "terminal": tab["terminals"][0]["terminal"]}
@@ -2361,6 +2367,149 @@ def test_start_only_touches_the_named_role(project):
     assert "hc_sent" not in project.read_state()
     assert [opts["id"] for opts in project.options_for("tab.close")] == ["tb2"]
     assert [opts["name"] for opts in project.options_for("tab.new")] == ["Worker 1"]
+
+
+# --- start: parking the caller's tab ---------------------------------------
+
+
+def parking_space(project, caller_index=1, dead="orchestrator", lead=None,
+                  tab_new_position=None):
+    """A live space where this process runs in one of its tabs.
+
+    `dead` names the role whose agent died, so the run has something to start;
+    `None` leaves every role running. `caller_index=None` means the command runs
+    in the tab of the `worker_1` role itself, which is the team-tab case. The
+    caller's terminal carries this process's pid, so `own_terminal` finds it with
+    no test-only seam. `lead` opens one more tab, without an agent, first.
+    """
+    folder = str(project.root)
+    space = team_space(folder)
+    if dead is not None:
+        for terminal in space["tabs"][0]["terminals"]:
+            terminal["app"] = None
+            terminal["status"] = None
+    if lead is not None:
+        space["tabs"].insert(0, role_tab(8, lead, folder, app=None))
+    if caller_index is None:
+        caller = space["tabs"][1]
+        caller["terminals"][0]["pid"] = os.getpid()
+    else:
+        caller = role_tab(9, "Scratch", folder, app=None)
+        caller["terminals"][0]["pid"] = os.getpid()
+        space["tabs"].insert(caller_index, caller)
+    state = {"spaces": [space], "calls": []}
+    if tab_new_position is not None:
+        state["tab_new_position"] = tab_new_position
+    project.state.write_text(json.dumps(state))
+    seed_bootstrap_file(project)
+    write_registry(project, tabs={
+        "orchestrator": {"name": "Orquestador", "tab_id": "tb-01",
+                         "terminal_id": "t-01", "pane_id": "p-01",
+                         "app": None, "pid": None, "session_id": SESSION},
+        "worker_1": {"name": "Worker 1", "tab_id": "tb-02",
+                     "terminal_id": "t-02", "pane_id": "p-02",
+                     "app": "pi", "pid": os.getpid(), "session_id": SESSION},
+    })
+    return space, caller
+
+
+def select_calls(project):
+    """The two focus calls, in the order the run made them."""
+    return [call[1] for call in project.calls()
+            if len(call) > 1 and call[0] == "do"
+            and call[1] in ("space.select", "tab.select")]
+
+
+def test_start_parks_the_caller_tab_last_and_focuses_the_first_tab(project, capsys):
+    """Una pasada que arrancó algo aparca esta tab y pone el foco en la primera."""
+    space, caller = parking_space(project, caller_index=1)
+
+    assert project.module.start(timeout=0.5, interval=0.01) == 0
+
+    # La última posición se cuenta antes de mover: son las tabs que hay.
+    assert project.options_for("tab.move") == [{"id": "tb-09", "index": "6"}]
+    ids = [tab["id"] for tab in project.read_state()["spaces"][0]["tabs"]]
+    assert ids[-1] == caller["id"]
+    # El foco va a quien ocupa la primera posición después de aparcar.
+    assert project.options_for("space.select") == [{"id": "sp01"}]
+    assert project.options_for("tab.select") == [{"id": "tb-02"}]
+    assert select_calls(project) == ["space.select", "tab.select"]
+    out = capsys.readouterr().out
+    assert "This tab parked at position 6." in out
+    assert "Focus on Worker 1 (tb-02)." in out
+
+
+def test_start_moves_nothing_when_no_role_was_started(project, capsys):
+    """Todas las roles ya corrían: la pasada confirma, no reordena ni enfoca."""
+    space, caller = parking_space(project, dead=None)
+
+    assert project.module.start(timeout=0.5, interval=0.01) == 0
+
+    assert project.options_for("tab.move") == []
+    assert project.options_for("space.select") == []
+    assert project.options_for("tab.select") == []
+    ids = [tab["id"] for tab in project.read_state()["spaces"][0]["tabs"]]
+    assert ids[1] == caller["id"]        # donde estaba, sin tocar
+
+
+def test_start_never_moves_a_team_tab_and_still_focuses_the_first(project, capsys):
+    """Mover la tab de una role reordenaría el equipo: se dice y no se mueve."""
+    space, caller = parking_space(project, caller_index=None)
+
+    assert project.module.start(timeout=0.5, interval=0.01) == 0
+
+    assert project.options_for("tab.move") == []
+    ids = [tab["id"] for tab in project.read_state()["spaces"][0]["tabs"]]
+    assert ids[0] == "tb-02"
+    reasons = [line for line in capsys.readouterr().err.splitlines()
+               if "reorder the team" in line]
+    assert len(reasons) == 1
+    assert "This tab runs the role 'worker_1' of the team" in reasons[0]
+    # El foco sí va a la primera tab.
+    assert select_calls(project) == ["space.select", "tab.select"]
+    assert project.options_for("tab.select") == [{"id": "tb-02"}]
+
+
+def test_start_counts_the_tabs_before_moving_the_caller_last(project):
+    """`tab.move` toma un índice: la última posición es cuántas tabs hay."""
+    space, caller = parking_space(project, caller_index=1)
+
+    assert project.module.start(timeout=0.5, interval=0.01) == 0
+
+    moved = project.options_for("tab.move")
+    assert len(moved) == 1
+    assert moved[0]["id"] == caller["id"]
+    ids = [tab["id"] for tab in project.read_state()["spaces"][0]["tabs"]]
+    assert moved[0]["index"] == str(len(ids))     # contadas antes, no después
+    assert ids[-1] == caller["id"]
+
+
+def test_start_does_not_move_a_caller_tab_that_is_already_last(project):
+    """Si la tab que ejecuta ya está al final, no hay nada que mover."""
+    # La tab nueva se abre antes que la del llamante, así que esta queda última.
+    space, caller = parking_space(project, caller_index=5, tab_new_position=0)
+
+    assert project.module.start(timeout=0.5, interval=0.01) == 0
+
+    assert project.options_for("tab.move") == []
+    ids = [tab["id"] for tab in project.read_state()["spaces"][0]["tabs"]]
+    assert ids[-1] == caller["id"]
+    # Sin reordenar nada, el foco sigue yendo a la primera tab.
+    selected = project.options_for("tab.select")
+    assert len(selected) == 1
+    assert selected[0]["id"] == ids[0]
+
+
+def test_start_focuses_whatever_sits_at_position_one(project, capsys):
+    """La primera tab puede no ser una role: es la que esté en la posición uno."""
+    space, caller = parking_space(project, caller_index=2, lead="Notes")
+
+    assert project.module.start(timeout=0.5, interval=0.01) == 0
+
+    assert project.options_for("space.select") == [{"id": "sp01"}]
+    assert project.options_for("tab.select") == [{"id": "tb-08"}]
+    assert select_calls(project) == ["space.select", "tab.select"]
+    assert "Focus on Notes (tb-08)." in capsys.readouterr().out
 
 
 # --- rename ----------------------------------------------------------------

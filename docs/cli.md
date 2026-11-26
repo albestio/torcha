@@ -369,6 +369,29 @@ refused — naming the file and the mode it was written with — and nothing is
 closed, created or written. `torcha init` reconciles the file; with
 `pi.bootstrap: "none"` no session is launched, so nothing is compared.
 
+### After the run
+
+A run that started at least one role ends by positioning the window. The tab the
+command runs in is moved to the last position — `This tab parked at position N.`
+— and the focus is put on the first tab of the space with `space.select`
+followed by `tab.select`: whatever sits at position one, which is often a role
+but does not have to be. The index `tab.move` receives is the number of tabs
+counted before the move, from the listing the run already reads, so the tab ends
+last and not one past it. A tab that is already last is not moved at all.
+
+Two cases opt out of moving the tab:
+
+- A run that started nothing — every role was already running, or nothing could
+  be launched — moves nothing and takes no focus at all. The command was run to
+  confirm the team, not to be moved around.
+- A tab that is itself a role of the team is never moved, because moving it would
+  reorder the team instead of parking the shell: the run says so in one line —
+  `This tab runs the role '<key>' of the team: moving it would reorder the team,
+  so it stays where it is.` — and the focus still goes to the first tab.
+
+Failing to move the tab or the focus is reported on stderr and never changes the
+exit code: the roles are already started by then.
+
 ### Exit codes
 
 | Code | Meaning |

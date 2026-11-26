@@ -19,6 +19,7 @@ from ..herdr import (agent_running, extract_tab_ids, first_string, get_spaces,
                      is_shell, parse_json_output, run_app, space_id, tab_id,
                      tab_name, tabs_of, terminal_pid, wait_for_agent,
                      wait_for_apps)
+from ..live import own_tab
 from ..output import log, note
 from ..registry import load_registry, save_registry
 
@@ -26,6 +27,77 @@ from ..registry import load_registry, save_registry
 # The same sentence in both launch paths: `bootstrap: none` means no argv, and a
 # tab opened without one is a bare shell, never a session.
 BOOTSTRAP_DISABLED = "bootstrap is disabled in agents.json"
+
+
+def _park_and_focus(wanted: str | None, entries: dict) -> None:
+    """Park this tab at the last position and put the focus on the first.
+
+    Called only after a run that started something. A pass the human runs to
+    confirm a team that was already up must not move them around, so nothing
+    here runs when nothing was started.
+
+    `tab.move` takes an index, and the index is the number of tabs counted
+    before the move, from the same listing this command already reads. A tab
+    that is a role of the team is never moved: moving it would reorder the team
+    instead of parking the shell, so the run says so and leaves it, and the
+    focus still goes to the first tab.
+
+    The roles are already started when this runs, so a failure here is reported
+    and never changes the exit code.
+    """
+    # La identidad la da el terminal de este proceso; fuera de Herdr no hay ninguna.
+    try:
+        own = own_tab()
+    except (TorchaError, OSError) as exc:
+        note(f"Could not identify the tab running this command: {exc}")
+        return
+    own_id = tab_id(own or {})
+    if not own_id:
+        return
+    try:
+        data = parse_json_output(run_app(["ls"]), "herdr-app ls")
+    except TorchaError as exc:
+        note(f"Could not read the space to park this tab: {exc}")
+        return
+    found = next((s for s in get_spaces(data) if space_id(s) == wanted), None)
+    if found is None:
+        return
+    sid = space_id(found)
+    if sid is None:
+        return
+    order = [identifier for identifier in (tab_id(tab) for tab in tabs_of(found))
+             if identifier]
+    if not order:
+        return
+
+    roles = {str(entry.get("tab_id")): key
+             for key, entry in entries.items()
+             if isinstance(entry, dict) and entry.get("tab_id")}
+    if own_id in roles:
+        note(f"This tab runs the role '{roles[own_id]}' of the team: moving it "
+             "would reorder the team, so it stays where it is.")
+    elif own_id in order and order[-1] != own_id:
+        position = len(order)          # Contadas antes de mover: es un índice.
+        try:
+            run_app(["do", "tab.move", "--id", own_id, "--index",
+                     str(position)])
+        except TorchaError as exc:
+            note(f"Could not park this tab at the last position: {exc}")
+        else:
+            order = [identifier for identifier in order if identifier != own_id]
+            order.append(own_id)
+            log(f"This tab parked at position {position}.")
+
+    first = order[0]
+    try:
+        run_app(["do", "space.select", "--id", sid])
+        run_app(["do", "tab.select", "--id", first])
+    except TorchaError as exc:
+        note(f"Could not move the focus to the first tab: {exc}")
+        return
+    name = tab_name(next((tab for tab in tabs_of(found)
+                          if tab_id(tab) == first), {}))
+    log(f"Focus on {name or first} ({first}).")
 
 
 def _find_terminal(space: dict, tab_id_value: str | None,
@@ -279,4 +351,6 @@ def start(role: str | None = None, fresh: bool = False, timeout: float = 60.0,
         started += 1
 
     log(f"{started} started, {skipped} already running, {failed} with problems")
+    if started:
+        _park_and_focus(wanted, entries)
     return 1 if failed else 0

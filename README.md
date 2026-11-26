@@ -222,6 +222,12 @@ A terminal that exists but is running something that is not a shell is never
 closed and never typed into, whatever the flags say: that tab may hold someone
 else's work. The role is reported as a failure.
 
+A run that started at least one agent ends by parking the tab it was run from at
+the last position and putting the focus on the first tab of the space — whatever
+sits there, role or not. A run that started nothing leaves the window alone, and
+a tab that is a team role is never moved, because moving it would reorder the
+team: the run says so in one line and still moves the focus.
+
 Every flag of `torcha start`, what it does on each path and the exit codes are
 in [`docs/cli.md`](docs/cli.md#torcha-start); the paragraphs above are the
 workflow those flags implement.
