@@ -22,6 +22,10 @@ PROJECT_NAME = PROJECT_DIR.name
 TORCHA_DIR = PROJECT_DIR / ".torcha"
 
 
+LOCAL_FILE = TORCHA_DIR / "local.json"
+"""The machine's own answers, never committed: the author among them."""
+
+
 LEGACY_DIR_NAME = ".agentorch"
 """The runtime data directory before the rename, still present in adopted projects."""
 
@@ -42,7 +46,7 @@ def configure_project(path: Path | None = None) -> None:
     cambio se propaga sin reimportar nada.
     """
     global PROJECT_DIR, PROJECT_NAME, TORCHA_DIR
-    global CONFIG_FILE, REGISTRY_FILE, BOOTSTRAP_DIR
+    global CONFIG_FILE, REGISTRY_FILE, BOOTSTRAP_DIR, LOCAL_FILE
     target = (path or Path.cwd()).expanduser().resolve()
     if not target.is_dir():
         raise TorchaError(f"The project directory does not exist: {target}")
@@ -52,6 +56,7 @@ def configure_project(path: Path | None = None) -> None:
     CONFIG_FILE = TORCHA_DIR / "agents.json"
     REGISTRY_FILE = TORCHA_DIR / "registry.json"
     BOOTSTRAP_DIR = TORCHA_DIR / "bootstrap"
+    LOCAL_FILE = TORCHA_DIR / "local.json"
 
 def legacy_dir() -> Path:
     """The old data directory of the project being acted on."""

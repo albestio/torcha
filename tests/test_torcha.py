@@ -18,7 +18,7 @@ import zipfile
 import sys
 import time
 import uuid
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -505,6 +505,9 @@ def project(tmp_path, monkeypatch):
 
     monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
     monkeypatch.setenv("FAKE_HERDR_STATE", str(state))
+    # An author for the run, so no test depends on this machine's
+    # `git config user.email`. A test about the resolution unsets it.
+    monkeypatch.setenv("TORCHA_AUTHOR", "test-author")
 
     module = load_modules()
     torcha_dir = root / ".torcha"
@@ -514,6 +517,7 @@ def project(tmp_path, monkeypatch):
     monkeypatch.setattr(module.paths, "CONFIG_FILE", torcha_dir / "agents.json")
     monkeypatch.setattr(module.paths, "REGISTRY_FILE", torcha_dir / "registry.json")
     monkeypatch.setattr(module.paths, "BOOTSTRAP_DIR", torcha_dir / "bootstrap")
+    monkeypatch.setattr(module.paths, "LOCAL_FILE", torcha_dir / "local.json")
 
     torcha_dir.mkdir(parents=True, exist_ok=True)
     (torcha_dir / "agents.json").write_text(
@@ -601,6 +605,9 @@ def test_recover_prompt_reads_the_handoff_first(project):
     """The file exists; the Engram pointer does not yet, so the file goes first."""
     text = project.module.bootstrap_text(TABS[0], "recover")
     assert ".torcha/handoffs/orchestrator/" in text
+    # La ruta tiene un directorio por autor: un prompt que pidiera "el fichero"
+    # de ese directorio estaría una capa por encima de donde viven.
+    assert "at any depth" in text
     assert "git rev-parse HEAD" in text
     assert "mem_search" in text
     assert "READY" in text
@@ -2801,7 +2808,7 @@ def test_handoff_run_writes_and_validates_a_handoff(project, monkeypatch):
     assert project.module.handoff_command.run(role="orchestrator", timeout=0.2,
                                               interval=0.01) == 0
 
-    files = list((project.root / ".torcha" / "handoffs" / "orchestrator").glob("*.json"))
+    files = list((project.root / ".torcha" / "handoffs" / "orchestrator").rglob("*.json"))
     assert len(files) == 1
     data = json.loads(files[0].read_text())
     assert data["agent_id"] == "orchestrator"
@@ -2835,7 +2842,7 @@ def test_a_handoff_whose_head_moved_is_refused(project, monkeypatch, capsys):
     assert f"the handoff declares {HEAD} and the repository is at {MOVED}" in err
     assert "tab.close" not in project.commands()          # no se releva nada
     assert project.registry()["herdr"]["tabs"]["orchestrator"]["pid"] == 500
-    files = list((project.root / ".torcha" / "handoffs" / "orchestrator").glob("*.json"))
+    files = list((project.root / ".torcha" / "handoffs" / "orchestrator").rglob("*.json"))
     data = json.loads(files[0].read_text())
     assert data["status"] == "prepared"                    # el handoff no se consume
     assert data["git"]["head"] == HEAD
@@ -2906,7 +2913,7 @@ def test_handoff_run_swaps_only_when_asked(project, monkeypatch):
     # y el handoff consumido queda marcado: no se reutiliza en el próximo run.
     # Se busca el que quedó consumido en vez de leer el primero del glob: con dos
     # documentos el orden del sistema de ficheros no significa nada.
-    files = list((project.root / ".torcha" / "handoffs" / "orchestrator").glob("*.json"))
+    files = list((project.root / ".torcha" / "handoffs" / "orchestrator").rglob("*.json"))
     statuses = [json.loads(path.read_text())["status"] for path in files]
     assert statuses.count("consumed") == 1
     # El relevo no teclea nada en un shell: cierra la tab y abre otra con --argv.
@@ -3151,7 +3158,7 @@ def test_use_existing_without_a_swap_is_refused(project, monkeypatch, capsys):
     assert sent == []
     assert project.commands() == []
     assert project.registry()["herdr"]["tabs"]["orchestrator"]["pid"] == 500
-    files = list((project.root / ".torcha" / "handoffs" / "orchestrator").glob("*.json"))
+    files = list((project.root / ".torcha" / "handoffs" / "orchestrator").rglob("*.json"))
     assert len(files) == 1                              # no se escribió otro documento
 
 
@@ -3167,7 +3174,7 @@ def test_use_existing_falls_back_to_asking_and_says_so(project, monkeypatch, cap
 
     err = capsys.readouterr().err
     assert "falling back to asking the agent" in err
-    files = list((project.root / ".torcha" / "handoffs" / "orchestrator").glob("*.json"))
+    files = list((project.root / ".torcha" / "handoffs" / "orchestrator").rglob("*.json"))
     assert len(files) == 1
     assert json.loads(files[0].read_text())["status"] == "consumed"
     assert project.options_for("tab.new")
@@ -3314,7 +3321,7 @@ def test_force_still_asks_again_when_a_valid_handoff_exists(
         role="orchestrator", force=True, timeout=0.2, interval=0.01) == 0
 
     assert "handoff written and validated" in capsys.readouterr().out
-    files = list((project.root / ".torcha" / "handoffs" / "orchestrator").glob("*.json"))
+    files = list((project.root / ".torcha" / "handoffs" / "orchestrator").rglob("*.json"))
     assert len(files) == 2
 
 
@@ -3331,6 +3338,220 @@ def test_handoff_run_help_states_the_requirement_of_use_existing(project):
     assert "--use-existing" in text
     assert "Requires --swap" in text
     assert "git.head" in text
+
+
+# --- who writes a handoff, and where it lands -------------------------------
+
+
+def no_author_anywhere(project, monkeypatch, git_email=None):
+    """No author in the environment, in the local file or in git.
+
+    `git config user.email` answers through this seam instead of running git: a
+    test that reads the machine's identity passes where the developer's email is
+    set and fails where it is not.
+    """
+    monkeypatch.delenv("TORCHA_AUTHOR", raising=False)
+    (project.root / ".torcha" / "local.json").unlink(missing_ok=True)
+    monkeypatch.setattr(project.module.handoff, "git_author_email",
+                        lambda: git_email)
+
+
+def local_author_file(project, author):
+    path = project.root / ".torcha" / "local.json"
+    path.write_text(json.dumps({"author": author}))
+    return path
+
+
+def handoff_documents_on_disk(project, role="orchestrator"):
+    """Every handoff document of a role, at any depth, sorted by path."""
+    return sorted((project.root / ".torcha" / "handoffs" / role).rglob("*.json"))
+
+
+def nested_handoff(project, role="orchestrator", slug="ana", head=HEAD, *,
+                   author="ana", minutes=5, status="prepared",
+                   handoff_id="33333333-3333-4333-8333-333333333333",
+                   mtime=None):
+    """A document where the tool writes one now: role/<slug>/<stamp>-<id8>.json."""
+    directory = project.root / ".torcha" / "handoffs" / role / slug
+    directory.mkdir(parents=True, exist_ok=True)
+    data = valid_handoff(
+        handoff_id=handoff_id, project=project.root.name, agent_id=role,
+        status=status, created_at=iso_ago(minutes=minutes), author=author,
+        git={"branch": "main", "head": head, "status_summary": "clean tree"})
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    path = directory / f"{stamp}-{handoff_id[:8]}.json"
+    path.write_text(json.dumps(data))
+    if mtime is not None:
+        os.utime(path, (mtime, mtime))
+    return path
+
+
+def test_the_author_is_resolved_env_then_local_then_git_and_the_run_names_the_source(
+        project, monkeypatch, capsys):
+    """S1: the order of the three sources, the source the run states, and the refusal."""
+    handoff_registry(project)
+    seed_live(project, [live_tab("tb1", "Orquestador", "t1", pid=500)])
+    fill_on_send(project, monkeypatch)
+    pinned_repository(project, monkeypatch)
+    no_author_anywhere(project, monkeypatch, git_email="git@example.com")
+    local_author_file(project, "local@example.com")
+    monkeypatch.setenv("TORCHA_AUTHOR", "Ana Núñez")
+
+    assert project.module.handoff_command.run(role="orchestrator", timeout=0.2,
+                                              interval=0.01) == 0
+    out = capsys.readouterr().out
+    assert "author: Ana Núñez (from TORCHA_AUTHOR)" in out
+    written = handoff_documents_on_disk(project)
+    assert [path.parent.name for path in written] == ["ana-núñez"]
+    assert json.loads(written[0].read_text())["author"] == "Ana Núñez"
+
+    # The local file wins over git, and the run says which source it used.
+    monkeypatch.delenv("TORCHA_AUTHOR")
+    assert project.module.handoff_command.run(role="orchestrator", force=True,
+                                              timeout=0.2, interval=0.01) == 0
+    out = capsys.readouterr().out
+    assert "author: local@example.com (from .torcha/local.json)" in out
+    assert sorted(path.parent.name
+                  for path in handoff_documents_on_disk(project)) \
+        == ["ana-núñez", "local-example-com"]
+
+    # git is the last resort.
+    (project.root / ".torcha" / "local.json").unlink()
+    assert project.module.handoff_command.run(role="orchestrator", force=True,
+                                              timeout=0.2, interval=0.01) == 0
+    out = capsys.readouterr().out
+    assert "author: git@example.com (from git config user.email)" in out
+    assert sorted(path.parent.name
+                  for path in handoff_documents_on_disk(project)) \
+        == ["ana-núñez", "git-example-com", "local-example-com"]
+
+    # With none of the three, writing is refused: the message names all three
+    # ways to provide an author, and nothing is sent or written.
+    no_author_anywhere(project, monkeypatch)
+    sent = record_sends(project, monkeypatch)
+    before = {path: path.read_bytes()
+              for path in handoff_documents_on_disk(project)}
+
+    assert project.module.handoff_command.run(role="orchestrator", force=True,
+                                              timeout=0.2, interval=0.01) == 1
+
+    err = capsys.readouterr().err
+    for source in ("TORCHA_AUTHOR", ".torcha/local.json",
+                   "git config user.email"):
+        assert source in err
+    assert "Nothing was written" in err
+    assert sent == []
+    assert {path: path.read_bytes()
+            for path in handoff_documents_on_disk(project)} == before
+
+
+def test_two_authors_get_their_own_directory_and_the_author_is_in_the_document(
+        project, monkeypatch, capsys):
+    """S2: the path, the UTC name, the deterministic slug and the optional field."""
+    handoff = project.module.handoff
+    handoff_registry(project)
+    seed_live(project, [live_tab("tb1", "Orquestador", "t1", pid=500)])
+    fill_on_send(project, monkeypatch)
+    pinned_repository(project, monkeypatch)
+    no_author_anywhere(project, monkeypatch)
+    role_dir = project.root / ".torcha" / "handoffs" / "orchestrator"
+
+    monkeypatch.setenv("TORCHA_AUTHOR", "Ana Núñez")
+    assert project.module.handoff_command.run(role="orchestrator", timeout=0.2,
+                                              interval=0.01) == 0
+    monkeypatch.setenv("TORCHA_AUTHOR", "Luis Gómez")
+    assert project.module.handoff_command.run(role="orchestrator", force=True,
+                                              timeout=0.2, interval=0.01) == 0
+
+    documents = handoff_documents_on_disk(project)
+    assert sorted(path.parent.name for path in documents) \
+        == ["ana-núñez", "luis-gómez"]
+    for path in documents:
+        assert path.parent.parent == role_dir          # role/<slug>/<name>.json
+        assert re.fullmatch(r"\d{8}T\d{6}Z-[0-9a-f]{8}\.json", path.name), path.name
+        data = json.loads(path.read_text())
+        assert data["author"] in ("Ana Núñez", "Luis Gómez")
+        assert path.name.endswith("-" + data["handoff_id"][:8] + ".json")
+        # The stamp is the write in UTC, not this machine's clock.
+        stamp = datetime.strptime(path.name[:16], "%Y%m%dT%H%M%SZ")
+        created = datetime.fromisoformat(data["created_at"])
+        assert abs((created - stamp.replace(tzinfo=timezone.utc)).total_seconds()) < 120
+
+    # The slug: lowercase, every run of anything else a single hyphen, trimmed.
+    assert handoff.author_slug("  Ana   Núñez!! ") == "ana-núñez"
+    assert handoff.author_slug("a.b/c_d") == "a-b-c-d"
+    # The field is optional: a document written before it still validates.
+    assert "author" not in valid_handoff()
+    assert handoff.validate_handoff(valid_handoff()) == []
+    # Present and empty is a mistake, not a shape.
+    assert handoff.validate_handoff(valid_handoff(author="")) != []
+
+
+def test_an_author_with_no_letter_or_digit_is_refused(project, monkeypatch, capsys):
+    """A slug that ends up empty is refused, not turned into a directory named '-'."""
+    handoff_registry(project)
+    seed_live(project, [live_tab("tb1", "Orquestador", "t1", pid=500)])
+    fill_on_send(project, monkeypatch)
+    pinned_repository(project, monkeypatch)
+    no_author_anywhere(project, monkeypatch)
+    monkeypatch.setenv("TORCHA_AUTHOR", "!!! --- ...")
+    sent = record_sends(project, monkeypatch)
+    role_dir = project.root / ".torcha" / "handoffs" / "orchestrator"
+
+    assert project.module.handoff_command.run(role="orchestrator", timeout=0.2,
+                                              interval=0.01) == 1
+
+    err = capsys.readouterr().err
+    assert "no letter or digit" in err
+    assert "Nothing was written" in err
+    assert sent == []
+    assert not (role_dir / "-").exists()
+    assert handoff_documents_on_disk(project) == []
+
+
+def test_readers_find_a_flat_legacy_document_and_a_nested_new_one(
+        project, monkeypatch, capsys):
+    """S2: both readers walk the role directory, so both layouts are found."""
+    handoff = project.module.handoff
+    handoff_command = project.module.handoff_command
+    handoff_registry(project)
+    seed_live(project, [live_tab("tb1", "Orquestador", "t1", pid=500)])
+    pinned_repository(project, monkeypatch)
+    no_author_anywhere(project, monkeypatch)      # reading never needs an author
+    now = time.time()
+    legacy = reusable_handoff(
+        project, minutes=300, mtime=now - 3600,
+        handoff_id="22222222-2222-4222-8222-222222222222")
+    nested = nested_handoff(
+        project, minutes=5, mtime=now, head=HEAD,
+        handoff_id="33333333-3333-4333-8333-333333333333")
+    legacy_before = legacy.read_text()
+
+    # The flat document written before authors existed validates without one.
+    assert "author" not in json.loads(legacy_before)
+    assert handoff.validate_handoff(json.loads(legacy_before)) == []
+
+    # Both readers order the two layouts by modification time, as before.
+    assert handoff.newest_handoff("orchestrator") == nested
+    assert handoff_command._prepared_documents("orchestrator") == [nested, legacy]
+
+    # A role whose only document is flat is still found.
+    only_flat = reusable_handoff(
+        project, role="worker_1", minutes=10,
+        handoff_id="44444444-4444-4444-8444-444444444444")
+    assert handoff.newest_handoff("worker_1") == only_flat
+
+    # --use-existing reuses the nested one through the same recursive lookup.
+    sent = record_sends(project, monkeypatch)
+    assert handoff_command.run(role="orchestrator", use_existing=True,
+                               timeout=0.2, interval=0.01, swap=True) == 0
+
+    out = capsys.readouterr().out
+    assert sent == []
+    assert "reusing the handoff written 5m ago" in out
+    assert nested.name in out
+    assert json.loads(nested.read_text())["status"] == "consumed"
+    assert legacy.read_text() == legacy_before
 
 
 # --- naming the setup tab ---------------------------------------------------

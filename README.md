@@ -226,6 +226,24 @@ inherit a state that is no longer true. Without `--swap` the document is left
 `prepared`; a role that already has a valid one is skipped, unless `--force`
 asks for a fresh one anyway.
 
+Every document says who wrote it, and the author is resolved in the order the
+team agreed: `TORCHA_AUTHOR`, then `author` in `.torcha/local.json` (a
+machine-local file, never committed), then `git config user.email`. The run
+states which one answered — `author: ana (from TORCHA_AUTHOR)` — before it asks
+the agent. With none of the three there is no handoff: the run is refused with a
+message naming all three ways to provide one, and nothing is written. Reading
+never needs an author, so every document already on disk stays readable.
+
+A document lands at
+`.torcha/handoffs/<role>/<author-slug>/<utc-timestamp>-<id8>.json`: one directory
+per role and author, so two people in the same role cannot overwrite each other.
+The slug is the author lowercased with every run of
+anything that is not a letter or a digit collapsed into a single hyphen
+(`Ana Núñez` writes under `ana-núñez`), and an author of punctuation only is
+refused instead of becoming a directory called `-`. Documents written before
+this layout stay flat in `.torcha/handoffs/<role>/` and keep being found: the
+readers walk the role directory at any depth, and the `author` field is optional.
+
 `--swap` goes one step further: it closes the tab, relaunches the session with a
 new session id and the `recover` bootstrap, and marks the accepted document
 `consumed`, so the successor reads the document it was handed instead of being
@@ -278,7 +296,7 @@ omitted here):
 
 | Line | Source |
 | --- | --- |
-| `handoff` | The newest file in `.torcha/handoffs/<key>/` by modification time: its age from `created_at` (the file's mtime when the document has none) and the `git.head` the agent recorded. |
+| `handoff` | The newest file under `.torcha/handoffs/<key>/`, at any depth, by modification time: its age from `created_at` (the file's mtime when the document has none) and the `git.head` the agent recorded. |
 | `drift` | `git rev-list --count <handoff head>..HEAD` and `git status --porcelain`, measured in the project. A head that is no longer an ancestor of `HEAD` — a rebase, a rewritten branch — says so instead of printing a count it cannot count. |
 | `tokens` | The last message of the role's Pi transcript that carries a `usage` block: `usage.totalTokens` with the model name. The transcript is found by its session id under Pi's own session store (`$PI_CODING_AGENT_DIR`, default `~/.pi/agent`), never by a guessed path. |
 | percentage | The window and the percentage come from whichever source can be identified: the role's **own** presence block in its transcript first, otherwise the model's `contextWindow` from Pi's catalogue combined with the last turn's `totalTokens`, otherwise nothing but the tokens and the sentence `no context window known: no percentage`. |

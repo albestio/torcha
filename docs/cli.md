@@ -425,6 +425,13 @@ usage: torcha handoff [-h] [--project PATH] {run,validate} ...
 Ask a running agent to write its handoff, validate the result against the schema
 and the repository, and optionally replace the session with it.
 
+Every document says who wrote it. The author is resolved in this order:
+`TORCHA_AUTHOR`, then `"author"` in `.torcha/local.json` (machine-local, never
+committed), then `git config user.email`; the run states which one it used —
+`author: ana (from TORCHA_AUTHOR)` — before it asks the agent. When none of the
+three yields a name, the run is refused with a message naming all three and
+writes nothing. Reading a document never needs an author.
+
 ```text
 usage: torcha handoff run [-h] [--all] [--swap] [--use-existing] [--timeout TIMEOUT] [--force] [role]
 ```
@@ -440,12 +447,29 @@ usage: torcha handoff run [-h] [--all] [--swap] [--use-existing] [--timeout TIME
 | `--timeout` | Seconds to wait per agent, as a float (300 by default). It bounds both the wait for the document to be written and the wait for a mid-turn agent to finish before a swap. |
 | `--force` | Ask for the handoff again even when there is already a valid one. Without it, a role that already has a valid prepared handoff is skipped — except with `--swap`, which asks again regardless, so `--force` only changes a run without `--swap`. |
 
+### Where the document goes
+
+`.torcha/handoffs/<role>/<author-slug>/<utc-timestamp>-<id8>.json`, one
+directory per role and author, so two people in the same role cannot overwrite
+each other. The slug is the author lowercased, every run of characters that is
+not a letter or a digit collapsed into a single hyphen and the edges trimmed:
+`Ana Núñez` writes under `ana-núñez`. An author with no letter or digit at all
+is refused rather than becoming a directory called `-`. The timestamp is the
+write in UTC (`20261126T101500Z`) and the last part is the first eight hex
+characters of the document's `handoff_id`, so a listing of the directory reads
+as a history.
+
+Documents written before this layout — flat in `.torcha/handoffs/<role>/`, with
+no `author` — keep working. The readers walk the role directory at any depth and
+choose by modification time as before, and the `author` field is optional: a
+document without one validates.
+
 ### Exit codes
 
 | Code | Meaning |
 | --- | --- |
 | 0 | Every targeted role ended with a written and validated document, or was skipped for already having one. |
-| 1 | A flag combination the command refuses (`--use-existing` without `--swap`, `--use-existing` with `--force`, `--all` with a role, neither of them), a role that is not in the registry, a document that did not validate or whose `git.head` no longer matches the repository, or a swap that failed. |
+| 1 | A flag combination the command refuses (`--use-existing` without `--swap`, `--use-existing` with `--force`, `--all` with a role, neither of them), a role that is not in the registry, an author that cannot be resolved or whose slug is empty, a document that did not validate or whose `git.head` no longer matches the repository, or a swap that failed. |
 | 2 | Usage error. |
 
 ## `torcha handoff validate`

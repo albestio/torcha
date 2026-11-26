@@ -11,9 +11,11 @@ revisions lives in Engram, where each new one supersedes the previous.
 from __future__ import annotations
 
 import json
+import os
 import re
+import subprocess
 import uuid
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Iterator
 
@@ -22,6 +24,10 @@ from .errors import TorchaError
 
 SCHEMA_VERSION = 1
 STATUSES = ("prepared", "consumed", "superseded")
+
+AUTHOR_ENV = "TORCHA_AUTHOR"
+LOCAL_AUTHOR_SOURCE = ".torcha/local.json"
+GIT_AUTHOR_SOURCE = "git config user.email"
 
 REQUIRED_STRINGS = (
     "handoff_id", "project", "agent_id", "role", "created_at",
@@ -48,8 +54,111 @@ def handoff_dir(role: str) -> Path:
     return project.TORCHA_DIR / "handoffs" / role
 
 
-def handoff_path(role: str, handoff_id: str) -> Path:
-    return handoff_dir(role) / f"{handoff_id}.json"
+def author_slug(author: str) -> str:
+    """The directory name an author gets: lowercase, one hyphen, no edges.
+
+    Every run of characters that are not letters or digits becomes a single
+    hyphen, so `Ana Núñez <a@b.c>` and `ana--nunez` cannot collide on case or on
+    whitespace. It can come back empty — an author of punctuation only — and the
+    caller has to refuse that instead of writing to a directory called `-`.
+    """
+    spaced = "".join(ch if ch.isalnum() else " " for ch in author)
+    return "-".join(spaced.split()).lower()
+
+
+def git_author_email() -> str | None:
+    """`git config user.email` in the project, or None when git cannot answer."""
+    try:
+        result = subprocess.run(["git", "config", "user.email"],
+                                cwd=project.PROJECT_DIR, text=True,
+                                capture_output=True, check=False)
+    except OSError:
+        return None
+    return result.stdout.strip() or None
+
+
+def local_author() -> str | None:
+    """The `author` of `.torcha/local.json`, or None when the file yields none."""
+    path = project.LOCAL_FILE
+    if not path.exists():
+        return None
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return None
+    if not isinstance(data, dict):
+        return None
+    author = data.get("author")
+    return author.strip() if isinstance(author, str) and author.strip() else None
+
+
+def resolve_author() -> tuple[str, str] | None:
+    """Who writes this handoff, and where the name came from.
+
+    The order is the one agreed for a team: the environment first, because it
+    scopes one run; then `.torcha/local.json`, which is this machine's own answer
+    and never committed; then `git config user.email`, which every clone has.
+    None means none of them yielded a name, and writing is then refused.
+    """
+    from_env = os.environ.get(AUTHOR_ENV, "").strip()
+    if from_env:
+        return from_env, AUTHOR_ENV
+    from_local = local_author()
+    if from_local:
+        return from_local, LOCAL_AUTHOR_SOURCE
+    from_git = git_author_email()
+    if from_git:
+        return from_git, GIT_AUTHOR_SOURCE
+    return None
+
+
+def author_dir(role: str, author: str) -> Path:
+    return handoff_dir(role) / author_slug(author)
+
+
+def handoff_name(handoff_id: str, when: datetime) -> str:
+    """The file name of a document: the instant in UTC, then the id's first 8 hex."""
+    stamp = when.astimezone(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    return f"{stamp}-{handoff_id[:8]}.json"
+
+
+def handoff_path(role: str, handoff_id: str, author: str,
+                 when: datetime | None = None) -> Path:
+    """Where a document is written: one directory per role and author.
+
+    The timestamp is UTC and comes before the id, so a listing of the directory
+    reads as a history; the author's slug keeps two people apart in the same role.
+    """
+    return author_dir(role, author) / handoff_name(
+        handoff_id, when or datetime.now(timezone.utc))
+
+
+def handoff_documents(role: str) -> list[Path]:
+    """Every handoff document of a role, at any depth under its directory.
+
+    Recursive because authors write one level deeper now; documents written
+    before that change sit flat in the role directory and are still found.
+    """
+    return list(_walk_documents(handoff_dir(role)))
+
+
+def _walk_documents(directory: Path) -> Iterator[Path]:
+    try:
+        yield from (path for path in directory.glob("*.json") if path.is_file())
+        children = [child for child in directory.iterdir()
+                    if child.is_dir() and not child.is_symlink()]
+    except OSError:
+        return
+    # A fixed order keeps the walk from depending on the filesystem: the
+    # documents are ordered by their own marks afterwards, and a tie is rare but
+    # must not be decided by whichever entry the directory happened to list first.
+    for child in sorted(children):
+        yield from _walk_documents(child)
+
+
+def handoff_recency(path: Path) -> tuple[int, str, str]:
+    """The order between documents: last written wins, then name, then path."""
+    return (path.stat().st_mtime_ns, path.name, str(path))
 
 
 def walk_strings(value: Any, path: str = "") -> Iterator[tuple[str, str]]:
@@ -107,6 +216,13 @@ def validate_handoff(data: Any, *, project_name: str | None = None,
     created_at = data.get("created_at")
     if isinstance(created_at, str) and created_at and not _iso(created_at):
         problems.append(f"'created_at' is not ISO-8601: {created_at!r}")
+
+    # Optional: documents written before authors existed carry no author, and
+    # they have to keep validating. Present but empty is a mistake, not a shape.
+    if "author" in data:
+        author = data.get("author")
+        if not isinstance(author, str) or not author.strip():
+            problems.append("'author' is present and is not a non-empty string")
 
     status = data.get("status")
     if isinstance(status, str) and status and status not in STATUSES:
@@ -169,16 +285,14 @@ def newest_handoff(role: str) -> Path | None:
     "Newest" is the last one written, by modification time: that is the document
     the agents are told to read and the one that describes the role now.
     """
-    directory = handoff_dir(role)
     try:
-        candidates = [path for path in directory.glob("*.json") if path.is_file()]
+        candidates = handoff_documents(role)
         if not candidates:
             return None
         # El nombre desempata: dos documentos escritos en el mismo instante
         # tienen la misma marca, y sin desempate el "más nuevo" depende del
         # orden del sistema de ficheros — que cambia entre versiones.
-        return max(candidates,
-                   key=lambda path: (path.stat().st_mtime_ns, path.name))
+        return max(candidates, key=handoff_recency)
     except OSError:
         return None
 
@@ -198,9 +312,10 @@ def load_handoff(path: Path) -> dict[str, Any]:
 def new_handoff(*, agent_id: str, role: str, source_pi_session_id: str,
                 objective: str, current_state: str, git_branch: str,
                 git_head: str, git_status_summary: str,
-                project_name: str | None = None) -> dict[str, Any]:
+                project_name: str | None = None,
+                author: str | None = None) -> dict[str, Any]:
     """A handoff with every required field, ready to be filled in and validated."""
-    return {
+    document = {
         "schema_version": SCHEMA_VERSION,
         "handoff_id": str(uuid.uuid4()),
         "project": project_name or project.PROJECT_NAME,
@@ -222,3 +337,6 @@ def new_handoff(*, agent_id: str, role: str, source_pi_session_id: str,
                 "status_summary": git_status_summary},
         "engram_refs": [],
     }
+    if author is not None:
+        document["author"] = author
+    return document

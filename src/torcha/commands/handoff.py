@@ -12,7 +12,10 @@ from ..bootstrap import pi_argv, write_bootstrap_files
 from ..config import load_config
 from ..errors import TorchaError
 from ..git import repo_head, repo_state
-from ..handoff import handoff_path, load_handoff, new_handoff, validate_handoff
+from ..handoff import (AUTHOR_ENV, GIT_AUTHOR_SOURCE, LOCAL_AUTHOR_SOURCE,
+                       author_slug, handoff_documents, handoff_path,
+                       handoff_recency, load_handoff, new_handoff, resolve_author,
+                       validate_handoff)
 from ..herdr import (agent_running, agent_state, extract_tab_ids, runs_inside,
                      send_text, tab_id, tab_name, tabs_of, terminal_pid,
                      run_app, wait_for_agent, wait_for_apps)
@@ -84,6 +87,20 @@ RELEVO = (
 )
 
 
+NO_AUTHOR = (
+    "A handoff must say who wrote it, and no author is set: use "
+    f"{AUTHOR_ENV}, write \"author\" in {LOCAL_AUTHOR_SOURCE}, or set "
+    f"{GIT_AUTHOR_SOURCE}. Nothing was written."
+)
+
+
+def _empty_author(author: str) -> str:
+    """The refusal for an author that leaves no directory name once slugged."""
+    return (f"The author {author!r} has no letter or digit in it, so it names no "
+            f"directory: fix {AUTHOR_ENV}, \"author\" in {LOCAL_AUTHOR_SOURCE} "
+            f"or {GIT_AUTHOR_SOURCE}. Nothing was written.")
+
+
 def _head_problems(path: Path) -> list[str]:
     """El sha que el handoff declara tiene que ser el que el repositorio tiene ahora.
 
@@ -120,7 +137,7 @@ def _wait_for_valid(path: Path, timeout: float, interval: float,
 
 
 def _prepare(key: str, entry: dict, config: dict, timeout: float,
-             interval: float) -> tuple[Path | None, list[str]]:
+             interval: float, author: str) -> tuple[Path | None, list[str]]:
     terminal = entry.get("terminal_id")
     if not terminal:
         return None, ["the registry has no terminal; run 'torcha init'"]
@@ -143,8 +160,8 @@ def _prepare(key: str, entry: dict, config: dict, timeout: float,
         source_pi_session_id=entry.get("session_id") or "unknown",
         objective="", current_state="",
         git_branch=state["branch"], git_head=state["head"],
-        git_status_summary=state["status_summary"])
-    path = handoff_path(key, document["handoff_id"])
+        git_status_summary=state["status_summary"], author=author)
+    path = handoff_path(key, document["handoff_id"], author)
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(document, indent=2, ensure_ascii=False), encoding="utf-8")
 
@@ -257,12 +274,12 @@ def _swap(key: str, entry: dict, config: dict, registry: dict, timeout: float,
 
 
 def _prepared_documents(key: str) -> list[Path]:
-    """The prepared handoffs for a role that validate, newest first."""
-    directory = project.TORCHA_DIR / "handoffs" / key
-    if not directory.is_dir():
-        return []
-    newest_first = sorted(directory.glob("*.json"),
-                          key=lambda item: (item.stat().st_mtime_ns, item.name),
+    """The prepared handoffs for a role that validate, newest first.
+
+    The role directory is searched at any depth: an author writes one level
+    deeper, and the documents written before that sit flat in it.
+    """
+    newest_first = sorted(handoff_documents(key), key=handoff_recency,
                           reverse=True)
     eligible: list[Path] = []
     for path in newest_first:
@@ -334,6 +351,10 @@ def run(role: str | None = None, all_roles: bool = False, swap: bool = False,
         return 1
 
     targets = list(entries.items()) if all_roles else [(role, entries[role])]
+    # Resolved once, but only needed to write: reusing a document on disk is
+    # reading, and reading never needs an author.
+    author = resolve_author()
+    stated = False
     failed = 0
     for key, entry in targets:
         path: Path | None = None
@@ -367,7 +388,25 @@ def run(role: str | None = None, all_roles: bool = False, swap: bool = False,
                 if done is not None:
                     log(f"{key}: it already had a valid handoff ({done.name}); skipped")
                     continue
-            path, problems = _prepare(key, entry, config, timeout, interval)
+            refusal = None
+            if author is None:
+                refusal = NO_AUTHOR
+            elif not author_slug(author[0]):
+                refusal = _empty_author(author[0])
+            if refusal is not None:
+                note(refusal)
+                failed += 1
+                if all_roles:
+                    note("Stopping here: the other roles were not touched.")
+                    break
+                continue
+            # Which of the three sources answered is stated, not implied: a team
+            # needs to know whether the name came from this run or from git.
+            if not stated:
+                log(f"author: {author[0]} (from {author[1]})")
+                stated = True
+            path, problems = _prepare(key, entry, config, timeout, interval,
+                                      author[0])
             if problems:
                 note(f"{key}: invalid handoff — {'; '.join(problems)}")
                 failed += 1

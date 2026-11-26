@@ -38,8 +38,9 @@ def bootstrap_text(item: dict[str, str], mode: str) -> str:
             "",
             "1. Confirm your identity, your role and the project root.",
             "",
-            f"2. Read your latest handoff: the newest file in "
-            f"`.torcha/handoffs/{item['key']}/`. It is the state your previous",
+            f"2. Read your latest handoff: the newest file anywhere under "
+            f"`.torcha/handoffs/{item['key']}/`, at any depth — the layout has one"
+            "   directory per author. It is the state your previous",
             "   session left. If there is none, say so and continue. This document",
             "   is read here, at the start of a session; a handoff is written only",
             "   when this session is about to be replaced by its successor, not at",
