@@ -13,9 +13,10 @@ from pathlib import Path
 
 from .. import preflight
 from .. import project
+from .. import templates
 from ..bootstrap import pi_argv, write_bootstrap_files
-from ..config import (SINGLE_ROLE_TABS, configured_max_tabs, load_config,
-                       write_default_config)
+from ..config import (MAX_HANDOFFS, MAX_TABS, PI_DEFAULT, SINGLE_ROLE_TABS,
+                      configured_max_tabs, load_config, write_default_config)
 from ..discovery import choose, role_name, scan, slug
 from ..errors import TorchaError
 from ..git import ensure_git_repo
@@ -415,6 +416,33 @@ def _interview_prompt(skeleton: list[dict[str, str]], payload: dict,
         lines += [
             f"`{project.CONFIG_FILE}` does not exist yet: this session decides",
             "the team and writes it, following the setup skill.",
+            "",
+            "## Teams already packaged",
+            "",
+            "| template | roles | file |",
+            "| --- | --- | --- |",
+        ]
+        available = templates.available()
+        for item in available:
+            lines.append(f"| {item['name']} | {item['tabs']} | `{item['path']}` |")
+        if not available:
+            lines.append("| — | 0 | no template ships with this torcha |")
+        lines += [
+            "",
+            "A template file is data: the `tabs` of a template are what"
+            " `agents.json`",
+            "carries. Its `name` and `description` belong to the catalogue, not to",
+            "the project.",
+            "",
+            "## The file this session writes",
+            "",
+            "Create it with this header, then fill `tabs` in order:",
+            "",
+            "```json",
+            json.dumps({"pi": {"executable": PI_DEFAULT, "bootstrap": "greet"},
+                        "max_tabs": MAX_TABS, "max_handoffs": MAX_HANDOFFS,
+                        "tabs": []}, indent=2),
+            "```",
             "",
         ]
         return "\n".join(lines)

@@ -2842,6 +2842,25 @@ def test_the_greenfield_interview_hands_the_team_to_the_session(project, monkeyp
     assert "does not exist yet: this session decides" in text
 
 
+def test_the_greenfield_interview_lists_each_template_with_its_role_count(
+        project, monkeypatch):
+    """S2: the name and how many tabs carry roles, read from the file itself."""
+    (project.root / ".torcha/agents.json").unlink()
+    monkeypatch.setattr(shutil, "which", lambda exe: f"/usr/bin/{exe}")
+    monkeypatch.setattr(project.module.init_module, "_run_interview",
+                        lambda path, exe: 0)
+
+    project.module.init_module.start_interview([])
+
+    text = (project.root / ".torcha/interview.md").read_text()
+    shipped = project.module.templates.load("software-team")
+    assert f"| software-team | {len(shipped['tabs'])} |" in text
+    assert str(project.module.templates.TEMPLATES_DIR) in text
+    # El header que la sesión escribe sale de la configuración, no de su memoria.
+    assert '"max_tabs": 10' in text
+    assert '"max_handoffs": 5' in text
+
+
 def test_a_failed_interview_refuses_to_apply(project, monkeypatch):
     (project.root / ".torcha/agents.json").unlink()
     monkeypatch.setattr(project.module.init_module.sys.stdin, "isatty", lambda: True)

@@ -1,20 +1,53 @@
 ---
 name: torcha-setup
 description: >
-  Conduct the torcha setup interview for a project that already runs a team of
-  Pi sessions. Find the agents with intercom, ask the pending roles what they are
-  responsible for, and fill .torcha/agents.json. Use when torcha init opens
-  a setup session with a list of detected tabs.
+  Conduct the torcha setup interview: interview the live agents of an existing
+  team, or design a team for a project that has no agents.json yet. Find the
+  agents with intercom, ask the pending roles what they are responsible for,
+  analyse the project, and fill .torcha/agents.json. Use when torcha init opens
+  a setup session.
 ---
 
 # Torcha setup interview
 
-You are the setup assistant. The project already runs a team of Pi sessions in
-Herdr tabs. Your single output is `.torcha/agents.json`.
+You are the setup assistant. Your single output is `.torcha/agents.json`.
 
-The file **already exists** with every tab listed, its `key` and `name` filled in.
-`role` and `instructions` are empty only in the roles the first message marks as
-pending; you fill those, and only those. Nothing else.
+There are two starting points, and the first message says which one this is:
+
+- **The file already exists** with every tab listed, its `key` and `name` filled
+  in. `role` and `instructions` are empty only in the roles the first message
+  marks as pending; you fill those, and only those. Nothing else. Start at
+  section 1.
+- **The file does not exist yet**: the project has no team. You analyse the
+  project, choose the team with the human and write the whole file: section 0.
+  The rest of this document then applies to the roles you are about to write.
+
+## 0. A project that has no agents.json yet
+
+Nothing has been chosen. Read the project before asking anything: what is in the
+folder, what the README says, what the code and the tools present suggest has to
+be done. Then say what you found in a few lines and ask which shape the human
+wants, **translated into the language of the conversation**:
+
+1. **Several roles, one tab each.** Each role is its own Pi session and the team
+   hands off between tabs. The roles come from your reading of the project, or
+   from a packaged template.
+2. **One role that manages handoffs.** A single `orchestrator`, no workers. The
+   right shape when the human wants coordination and recovery, not a team.
+
+The first message lists the packaged templates with their name and how many
+roles they carry. Offer them by name. When one is chosen, read its file: its
+`tabs` are what `.torcha/agents.json` carries, verbatim. Its `name` and
+`description` belong to the catalogue; do not copy them into the project.
+
+Then write `.torcha/agents.json` with the header the first message prints in
+"The file this session writes", and `tabs` filled in this order: first entry
+`key: "orchestrator"`, then the rest. Every `name` is a tab name torcha will
+create: plain English, one or two words.
+
+With no agent to answer, `role` and `instructions` are yours to write, from the
+analysis the human just agreed to — section 4 says how. They are rules, not a
+plan: nothing that will be stale tomorrow.
 
 ## 1. Talk to the agents, not about them
 
@@ -23,8 +56,10 @@ intercom list-cwd          # sessions whose cwd is this project, including you
 intercom ask <id> "..."    # one question, and wait for the answer
 ```
 
-The tab sessions are your source. The first message lists them with their
-`tab_id`; `list-cwd` gives you their intercom ids.
+The tab sessions are your source when the file already exists. The first message
+lists them with their `tab_id`; `list-cwd` gives you their intercom ids. A team
+you designed in section 0 has no agents to ask yet: skip this section and
+section 3.
 
 **Join by `tab_id`, never by label.** `list-cwd` prints the tab name and its
 `tab_id` for each session, but the label is not homogeneous: one agent may appear
@@ -77,9 +112,11 @@ You start with no signal, because the first message you receive is written by
 torcha in English. Two hints, in order:
 
 1. **What the agents answered in.** They are the same team and that is the
-   language of the work: if all five answered in Spanish, talk to the human in
-   Spanish. This is the language check — do it once, after you have their answers
-   and before your first message to the human.
+   language of the work: if every agent that answered did so in Spanish, talk to
+   the human in Spanish. A project with no agents.json has no answer to read, so
+   your first message goes out in English and the human's answer is the signal —
+   it wins from then on. This is the language check: do it once, after you have
+   their answers and before your first message to the human.
 2. **What the human writes.** If they write in another language, that wins from
    the next message on.
 
@@ -113,7 +150,8 @@ one, leave it out and say so — an invented id would make `torcha start` resume
 the wrong conversation. Create `proposals/` if it does not exist.
 
 This file is machine state, not configuration: it is the only way `start` can
-resume that agent's session after Herdr restarts.
+resume that agent's session after Herdr restarts. A team you designed in section
+0 has no sessions yet: do not create the file for it.
 
 **No volatile state in `instructions`.** These lines are injected into the agent's
 start prompt on **every** launch, so a sha, a test count, a branch name or a list
@@ -146,9 +184,11 @@ empty, tell the human which ones are missing and why, and finish. `torcha
 init` will refuse to apply a file with an empty `role` or an empty
 `instructions`, and will ask for the interview again.
 
-**Never invent a scope.** Not from the tab name, not from the repository, not from
-another agent's description of it. A guessed role is worse than a missing one: it
-survives into the agent's start prompt and nobody re-checks it.
+**Never invent a scope.** Not from the tab name, not from another agent's
+description of it, and not from your own reading of the repository: on a project
+with no file, what you read is a proposal and the human accepts it before it is
+written. A guessed role is worse than a missing one: it survives into the agent's
+start prompt and nobody re-checks it.
 
 ## 7. Finish
 
