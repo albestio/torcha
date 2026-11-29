@@ -34,10 +34,10 @@ varios roles con tabs o solo gestión de handoff en único rol".
 
 | ID | Spec | Route | Commit |
 | --- | --- | --- | --- |
-| T1 | S1, S5 | inline | `fix: init interviews on a new project and never opens workers by default` |
-| T2 | S2, S4 | inline | `feat: the greenfield interview lists templates and analyses the project` |
-| T3 | S6 | inline | `feat: the setup interview offers one role with handoffs or several tabs` |
-| T4 | S3 | inline | `feat: init offers to start Pi instead of launching it unasked` |
+| T1 | S1, S5 | inline | `5c98c15` |
+| T2 | S2, S4 | inline | `c0da63d` |
+| T3 | S6 | inline | `f49d47b` |
+| T4 | S3 | inline | `9364806` |
 | T5 | S1-S6 | inline | `docs: describe what init does on a new project` |
 
 ## Log
@@ -105,3 +105,13 @@ write cannot leave a half-built team.
 L8 (decision, template shape): a template is consumed as its `tabs` only. The
 `name`/`description` in `software-team.json` are a catalogue entry, not part of
 the project's configuration.
+
+L9 (decision, the default answer to "start Pi"): Enter starts the sessions. The
+human has just decided the team in the interview, and a tab with no session is a
+half-built team; deferring is option 2 and is printed with the command that opens
+them later. A run that cannot ask keeps what `--plain` documents, so no script
+that runs `torcha init --plain` in CI changes what it creates.
+
+L10 (slice boundary): the branch is 498 authored lines over five commits, so the
+commit — not the branch — is the review slice, and the whole change is meant to
+be reviewed commit by commit. Reported by the harness at `9364806`.

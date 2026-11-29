@@ -5,12 +5,30 @@ uses semantic versioning.
 
 ## [Unreleased]
 
+### Changed
+
+- `torcha init` on a project with no `agents.json` opens the setup interview
+  instead of writing a team. The interview lists the packaged templates with
+  their name and how many tabs carry roles, analyses the project before proposing
+  anything, and offers the two shapes a team can have: several roles in several
+  tabs, or a single `orchestrator` that only manages handoffs.
+- A run that cannot be asked (`--plain`, or no terminal) writes a single
+  `orchestrator` role with no text and says so. It no longer creates four worker
+  tabs nobody chose; the empty role is what the next `torcha init` interviews.
+- `init` asks once before creating tabs whether to start Pi in them. Enter starts
+  the sessions; the other answer creates the tabs empty and points at
+  `torcha start`.
+
 ### Fixed
 
 - Two handoffs written in the same instant left "the newest" to the filesystem's
   enumeration order, so the same state could consume a different document on a
   different Python version. The tie is now broken deterministically (`5eb82cd`).
   Found by the CI matrix on its first run, on 3.11 only.
+- On a new folder the interview was never reached: an empty skeleton made
+  `start_interview` return silently, twice, and the fallback team was written
+  with its roles already filled, so nothing looked pending. Reported from a real
+  run in `PORTAL`.
 
 ## [0.5.0] - 2026-11-25
 
