@@ -2795,6 +2795,53 @@ def test_init_skips_the_interview_without_a_tty(project, monkeypatch):
     assert "ran" not in called
 
 
+def test_a_new_project_interviews_instead_of_writing_a_team(project, monkeypatch):
+    """S1: no agents.json means an interview, never a team chosen by torcha."""
+    (project.root / ".torcha/agents.json").unlink()
+    monkeypatch.setattr(project.module.init_module.sys.stdin, "isatty", lambda: True)
+    monkeypatch.setattr(project.module.init_module.sys.stdout, "isatty", lambda: True)
+    called = {}
+
+    def fake_interview(candidates, seen=None, say=None):
+        called["ran"] = True
+        return project.module.init_module.Interview(ran=True)
+
+    monkeypatch.setattr(project.module.init_module, "start_interview", fake_interview)
+
+    assert project.module.init() == 0
+    assert called.get("ran") is True
+    # La entrevista no escribió equipo: el run no inventa workers por su cuenta.
+    config = json.loads((project.root / ".torcha/agents.json").read_text())
+    assert [tab["key"] for tab in config["tabs"]] == ["orchestrator"]
+    assert project.options_for("tab.new") == []
+
+
+def test_a_new_project_announces_the_team_nobody_chose(project, capsys):
+    """S1: the fallback is stated, so no team appears without a reason."""
+    (project.root / ".torcha/agents.json").unlink()
+
+    assert project.module.init(plain=True) == 0
+
+    out = capsys.readouterr().out
+    assert "a single role (no team was chosen)" in out
+    assert "Worker" not in out
+
+
+def test_the_greenfield_interview_hands_the_team_to_the_session(project, monkeypatch):
+    """The interview opens with no skeleton at all: that is its whole job here."""
+    (project.root / ".torcha/agents.json").unlink()
+    monkeypatch.setattr(shutil, "which", lambda exe: f"/usr/bin/{exe}")
+    monkeypatch.setattr(project.module.init_module, "_run_interview",
+                        lambda path, exe: 0)
+
+    report = project.module.init_module.start_interview([])
+
+    assert report.ran is True
+    assert not (project.root / ".torcha/agents.json").exists()
+    text = (project.root / ".torcha/interview.md").read_text()
+    assert "does not exist yet: this session decides" in text
+
+
 def test_a_failed_interview_refuses_to_apply(project, monkeypatch):
     (project.root / ".torcha/agents.json").unlink()
     monkeypatch.setattr(project.module.init_module.sys.stdin, "isatty", lambda: True)
@@ -5017,8 +5064,13 @@ def test_designate_orchestrator_prefers_a_stated_name_over_the_only_agent(projec
     assert module.live.designate_orchestrator(tabs).name == "Orchestrator"
 
 
-def test_default_team_and_orchestrator_are_named_in_english(project):
-    assert project.module.config.DEFAULT_TABS[0]["name"] == "Orchestrator"
+def test_the_only_team_nobody_chose_is_a_single_role(project):
+    """S5: no worker tab is ever the default; one role is the whole fallback."""
+    tabs = project.module.config.SINGLE_ROLE_TABS
+    assert [tab["key"] for tab in tabs] == ["orchestrator"]
+    assert tabs[0]["name"] == "Orchestrator"
+    # An empty role is what makes the next interview report it as pending.
+    assert tabs[0]["role"] == ""
     assert project.module.discovery.DEFAULT_ORCHESTRATOR["name"] == "Orchestrator"
 
 

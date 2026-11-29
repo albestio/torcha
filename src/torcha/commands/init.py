@@ -14,7 +14,8 @@ from pathlib import Path
 from .. import preflight
 from .. import project
 from ..bootstrap import pi_argv, write_bootstrap_files
-from ..config import DEFAULT_TABS, configured_max_tabs, load_config, write_default_config
+from ..config import (SINGLE_ROLE_TABS, configured_max_tabs, load_config,
+                       write_default_config)
 from ..discovery import choose, role_name, scan, slug
 from ..errors import TorchaError
 from ..git import ensure_git_repo
@@ -43,7 +44,11 @@ def initial_tabs(candidates,
     1. Named tabs where an agent is running: the team in use, the one that will
        carry handoffs. Declared roles in files are a catalogue, not the shift.
     2. Roles the project declares in files.
-    3. The built-in default team.
+    3. One orchestrator role and no workers: the team that needs no answer.
+
+    A worker tab is never invented here. When none of the evidence above names a
+    team, the run either interviews the human or writes that single role, and
+    says which of the two it did.
 
     `seen` carries the agent-less tabs this command already named, so the note
     prints once whichever path reaches it.
@@ -69,7 +74,7 @@ def initial_tabs(candidates,
                 return tabs, "named live tabs"
     if candidates:
         return choose(candidates, max_tabs=configured_max_tabs()), "agents declared in the project"
-    return [dict(tab) for tab in DEFAULT_TABS], "default team"
+    return [dict(tab) for tab in SINGLE_ROLE_TABS], "a single role (no team was chosen)"
 
 
 def match_tab_entry(label: str, tabs: list[dict], claimed: set[str]):
@@ -396,11 +401,24 @@ def _interview_prompt(skeleton: list[dict[str, str]], payload: dict,
                       pending: list[str] | None = None) -> str:
     """The project-specific data; the procedure lives in the setup skill."""
     live = {tab.get("name"): tab for tab in payload.get("tabs") or []}
+    space = payload.get("space")
+    where = f"space `{space}`" if space else "no space yet"
     lines = [
         f"# Torcha setup — {project.PROJECT_NAME}",
         "",
-        f"Project: `{project.PROJECT_DIR}` · space `{payload.get('space')}`.",
+        f"Project: `{project.PROJECT_DIR}` · {where}.",
         "",
+    ]
+    if not project.CONFIG_FILE.exists():
+        # Un proyecto sin configuración no tiene esqueleto que rellenar: esta
+        # sesión es la que decide el equipo, y por eso no hay tabla que numerar.
+        lines += [
+            f"`{project.CONFIG_FILE}` does not exist yet: this session decides",
+            "the team and writes it, following the setup skill.",
+            "",
+        ]
+        return "\n".join(lines)
+    lines += [
         f"`{project.CONFIG_FILE}` already exists with these tabs, in this order:",
         "",
         "| key | name | tab_id | terminal | app | state |",
@@ -510,8 +528,9 @@ def start_interview(candidates,
     is stderr, so stdout carries the machine-readable object and nothing else.
     """
     payload, live_tabs = live_payload(candidates)
-    if not payload.get("tabs"):
-        return Interview(pending=tuple(unfilled_roles()))
+    # Sin tabs en pantalla la entrevista sigue teniendo sentido: es la que decide
+    # el equipo de un proyecto nuevo. Devolver aquí en silencio era justo el
+    # agujero que dejaba a `init` escribiendo un equipo de workers por su cuenta.
     # Solo las tabs que son roles. Una tab suelta del space (la que el usuario
     # abre para lanzar init) no lo es, y tratarla como tal impedía renombrarla.
     team_tab_ids = {tab.tab_id for tab in role_tabs(live_tabs) if tab.tab_id}
@@ -531,17 +550,21 @@ def start_interview(candidates,
     if not project.CONFIG_FILE.exists():
         tabs = skeleton_from_live(live_tabs, max_tabs=configured_max_tabs(),
                                   own_tab_id=own_tab_id)
-        if not tabs:
-            return Interview(pending=tuple(unfilled_roles()))
-        # Antes de escribir nada: un agents.json que el loader rechaza solo mueve
-        # el fallo unas líneas más abajo, después de haber dejado el fichero.
-        refusal = _orchestrator_refusal(tabs)
-        if refusal is not None:
-            return Interview(refused=refusal)
-        write_default_config(tabs)
-        say(f"Configuration skeleton created: {project.CONFIG_FILE}")
-    skeleton_tabs = json.loads(
-        project.CONFIG_FILE.read_text(encoding="utf-8")).get("tabs") or []
+        # Sin tabs con rol no hay esqueleto que escribir, pero sí entrevista: la
+        # sesión de setup es la que decide el equipo. Callar aquí es lo que hacía
+        # que `init` materializase un equipo de workers que nadie eligió.
+        if tabs:
+            # Antes de escribir nada: un agents.json que el loader rechaza solo
+            # mueve el fallo unas líneas más abajo, después de dejar el fichero.
+            refusal = _orchestrator_refusal(tabs)
+            if refusal is not None:
+                return Interview(refused=refusal)
+            write_default_config(tabs)
+            say(f"Configuration skeleton created: {project.CONFIG_FILE}")
+    skeleton_tabs = []
+    if project.CONFIG_FILE.exists():
+        skeleton_tabs = json.loads(
+            project.CONFIG_FILE.read_text(encoding="utf-8")).get("tabs") or []
     pending = _pending_keys(skeleton_tabs)
     # Se avisa siempre que este comando ya ha leído el workspace: con la config
     # escrita no lo hacía nadie, y una tab cuyo Pi murió es justo la que el humano
