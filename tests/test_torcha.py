@@ -2861,6 +2861,22 @@ def test_the_greenfield_interview_lists_each_template_with_its_role_count(
     assert '"max_handoffs": 5' in text
 
 
+def test_the_greenfield_interview_offers_one_role_or_several_tabs(project,
+                                                                  monkeypatch):
+    """S6: both shapes are named, with the single one spelled out."""
+    (project.root / ".torcha/agents.json").unlink()
+    monkeypatch.setattr(shutil, "which", lambda exe: f"/usr/bin/{exe}")
+    monkeypatch.setattr(project.module.init_module, "_run_interview",
+                        lambda path, exe: 0)
+
+    project.module.init_module.start_interview([])
+
+    text = (project.root / ".torcha/interview.md").read_text()
+    assert "| several roles | one per role |" in text
+    assert "| one role | `orchestrator` alone |" in text
+    assert "coordination and handoffs, no workers" in text
+
+
 def test_a_failed_interview_refuses_to_apply(project, monkeypatch):
     (project.root / ".torcha/agents.json").unlink()
     monkeypatch.setattr(project.module.init_module.sys.stdin, "isatty", lambda: True)
