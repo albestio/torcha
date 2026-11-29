@@ -129,9 +129,9 @@ again. A run whose stdin or stdout is not a terminal, and one with `--plain`, ne
 asks. The setup marker, a tab Herdr still names after its number and the tab
 running the command are never offered, closed or started.
 
-Before the first tab is created, when the terminal is interactive and
-`pi.bootstrap` is not `none`, `init` asks once whether to open the sessions, so a
-team is never running before its human has said yes:
+Before the first tab is created, when the terminal is interactive, `--plain` is
+not given and `pi.bootstrap` is not `none`, `init` asks once whether to open the
+sessions, so a team is never running before its human has said yes:
 
 ```text
 Five tabs are about to be created: Orchestrator, Worker 1, Worker 2, Worker 3, Worker 4.
@@ -143,9 +143,10 @@ Choose 1 start / 2 leave them for later (default 1 start):
 ```
 
 Enter and `1` create each tab with `tab.new --argv`; `2` creates the tabs empty
-and prints `Run 'torcha start' to open their sessions.` The answer also decides
-what the run waits for, so tabs left without Pi cost no timeout. A run that
-cannot ask keeps what `--plain` documents — materialise, sessions included — and
+and prints `Run 'torcha start' to open their sessions.` A closed terminal (Ctrl-D)
+takes the default. The answer also decides what the run waits for, so tabs left
+without Pi cost no timeout. A run that cannot ask, or one with `--plain`, keeps
+what the flag documents — materialise, sessions included — and
 `pi.bootstrap: "none"` has nothing to start either way.
 
 `.torcha/` is written so a team can commit it: `init` writes `.torcha/.gitignore`

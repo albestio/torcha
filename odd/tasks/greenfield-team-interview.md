@@ -115,3 +115,13 @@ that runs `torcha init --plain` in CI changes what it creates.
 L10 (slice boundary): the branch is 498 authored lines over five commits, so the
 commit — not the branch — is the review slice, and the whole change is meant to
 be reviewed commit by commit. Reported by the harness at `9364806`.
+
+L11 (verification finding, fixed): independent verification found that
+`_start_pi_now` gated on the terminal alone, so `torcha init --plain` on a tty
+opened the start-Pi question — against the flag's own row in `docs/cli.md` and
+against the rule the suite already states at `tests/test_torcha.py:6377` — and a
+Ctrl-D at that new prompt ended the run with exit 1 and an empty `ERROR: `
+message, where the same command exited 0 before. `plain` is now part of the gate
+and EOF takes the default. Both symptoms are pinned by tests that are red without
+the fix; the recovered-space branch was already right and is now pinned too.
+Independent verification of the other four tasks found nothing.

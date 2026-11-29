@@ -2908,6 +2908,50 @@ def test_enter_starts_pi_in_the_tabs_it_creates(project, monkeypatch):
     assert all("argv" in opts for opts in project.options_for("tab.new"))
 
 
+def test_plain_init_never_asks_about_starting_pi(project, monkeypatch, capsys):
+    """S3: `--plain` means "do not ask"; it cannot open the start-Pi question."""
+    monkeypatch.setattr(project.module.init_module.sys.stdin, "isatty", lambda: True)
+    monkeypatch.setattr(project.module.init_module.sys.stdout, "isatty", lambda: True)
+    project.answers[:] = ["2"]
+
+    assert project.module.init(plain=True) == 0
+
+    out = capsys.readouterr().out
+    assert "are about to be created" not in out
+    assert project.answers == ["2"]
+    assert all("argv" in opts for opts in project.options_for("tab.new"))
+
+
+def test_the_start_pi_offer_covers_a_recovered_space(project, monkeypatch, capsys):
+    """S3: in a space `init` recovers, the offer names the tabs it will create."""
+    project.state.write_text(json.dumps({"spaces": [
+        seeded_space("sp01", "proj", str(project.root), str(project.root), "t01")],
+        "calls": []}))
+    monkeypatch.setattr(project.module.init_module.sys.stdin, "isatty", lambda: True)
+    monkeypatch.setattr(project.module.init_module.sys.stdout, "isatty", lambda: True)
+    project.answers[:] = ["2"]
+
+    assert project.module.init() == 0
+
+    out = capsys.readouterr().out
+    assert "Four tabs are about to be created" in out
+    assert [o.get("argv") for o in project.options_for("tab.new")] == [None] * 4
+    assert project.registry()["herdr"]["tabs"]["worker_1"]["session_id"] is None
+
+
+def test_a_closed_stdin_does_not_abort_the_start_offer(project, monkeypatch):
+    """S3: a terminal that answers EOF is not an error; the run keeps exit 0."""
+    monkeypatch.setattr(project.module.init_module.sys.stdin, "isatty", lambda: True)
+    monkeypatch.setattr(project.module.init_module.sys.stdout, "isatty", lambda: True)
+
+    def eof():
+        raise EOFError()
+
+    monkeypatch.setattr(project.module.preflight, "ask", eof)
+
+    assert project.module.init() == 0
+
+
 def test_a_failed_interview_refuses_to_apply(project, monkeypatch):
     (project.root / ".torcha/agents.json").unlink()
     monkeypatch.setattr(project.module.init_module.sys.stdin, "isatty", lambda: True)

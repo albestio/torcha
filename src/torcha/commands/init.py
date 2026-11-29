@@ -379,16 +379,16 @@ def start_offer(names: list[str]) -> str:
     """
     if len(names) == 1:
         subject = f"One tab is about to be created: {names[0]}."
+        options = ["  1) Start Pi in it now (default)",
+                   "  2) Create it without Pi; 'torcha start' opens its session "
+                   "later"]
     else:
         subject = (f"{_count_word(len(names))} tabs are about to be created: "
                    f"{', '.join(names)}.")
-    return "\n".join([
-        subject,
-        "",
-        "  1) Start Pi in them now (default)",
-        "  2) Create them without Pi; 'torcha start' opens their sessions later",
-        "",
-    ])
+        options = ["  1) Start Pi in them now (default)",
+                   "  2) Create them without Pi; 'torcha start' opens their "
+                   "sessions later"]
+    return "\n".join([subject, "", *options, ""])
 
 
 def _planned_tabs(tabs_config: list[dict], current_tabs: list[dict],
@@ -411,19 +411,27 @@ def _planned_tabs(tabs_config: list[dict], current_tabs: list[dict],
     return planned
 
 
-def _start_pi_now(names: list[str], config: dict, say=log) -> bool:
+def _start_pi_now(names: list[str], config: dict, say=log,
+                  plain: bool = False) -> bool:
     """Whether to launch Pi in the tabs about to be created.
 
     An interactive run asks, and Enter starts them: the human has just decided
-    the team, and a tab with no session is a half-built team. A run that cannot
-    ask keeps the documented meaning of `--plain` — materialise, sessions
-    included — and `bootstrap: none` has nothing to start.
+    the team, and a tab with no session is a half-built team. `--plain` means
+    "do not ask" like every other question of this command, so a run that cannot
+    or must not ask keeps the documented meaning of the flag: materialise,
+    sessions included. `bootstrap: none` has nothing to start.
     """
-    if not names or config["pi"]["bootstrap"] == "none" or not _interactive():
+    if (not names or plain or config["pi"]["bootstrap"] == "none"
+            or not _interactive()):
         return True
     say(start_offer(names))
     say(START_PI_PROMPT)
-    answer = preflight.ask().strip().casefold()
+    try:
+        answer = preflight.ask().strip().casefold()
+    except EOFError:
+        # Ctrl-D is not an answer, and it is not an error either: a closed
+        # terminal takes the default nobody had to type.
+        return True
     return answer in _START_CHOICES or not answer
 
 
@@ -834,7 +842,7 @@ def init(plain: bool = False, as_json: bool = False) -> int:
         else:
             # 2. Crear el space con la primera tab (Orquestador).
             start_pi = _start_pi_now([item["name"] for item in tabs_config],
-                                     config, say)
+                                     config, say, plain)
             say("No space is associated with this folder. Creating one...")
             space_args = [
                 "do", "space.new", "--name", project.PROJECT_NAME,
@@ -869,7 +877,7 @@ def init(plain: bool = False, as_json: bool = False) -> int:
         if matches:
             start_pi = _start_pi_now(
                 [item["name"] for item in
-                 _planned_tabs(tabs_config, current_tabs, True)], config, say)
+                 _planned_tabs(tabs_config, current_tabs, True)], config, say, plain)
 
         # 4. Crear solo las tabs ausentes, arrancando Pi en cada una.
         created: list[str] = []
