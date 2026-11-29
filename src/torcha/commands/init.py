@@ -367,6 +367,66 @@ def _maybe_bring_up_agents(candidates, skeleton: list[dict],
     return {}, payload, live_tabs
 
 
+START_PI_PROMPT = "Choose 1 start / 2 leave them for later (default 1 start): "
+
+
+def start_offer(names: list[str]) -> str:
+    """The menu that offers to open the sessions of tabs this run will create.
+
+    Asked before the tabs exist, because the answer decides whether each one is
+    created with its Pi already running. Deferring is a real option and not a
+    retry: `torcha start` opens the session later.
+    """
+    if len(names) == 1:
+        subject = f"One tab is about to be created: {names[0]}."
+    else:
+        subject = (f"{_count_word(len(names))} tabs are about to be created: "
+                   f"{', '.join(names)}.")
+    return "\n".join([
+        subject,
+        "",
+        "  1) Start Pi in them now (default)",
+        "  2) Create them without Pi; 'torcha start' opens their sessions later",
+        "",
+    ])
+
+
+def _planned_tabs(tabs_config: list[dict], current_tabs: list[dict],
+                  has_space: bool) -> list[dict]:
+    """The configured tabs this run will create, mirroring the creation loop.
+
+    The `claimed` set is rebuilt instead of shared with the loop: asking about a
+    count needs a pure answer, and the loop keeps its own.
+    """
+    planned: list[dict] = []
+    claimed: set[str] = set()
+    for index, item in enumerate(tabs_config):
+        found = match_tab_entry(item["name"], current_tabs, claimed)
+        if found is not None:
+            claimed.add(tab_id(found) or "")
+            continue
+        if index == 0 and not has_space:
+            continue
+        planned.append(item)
+    return planned
+
+
+def _start_pi_now(names: list[str], config: dict, say=log) -> bool:
+    """Whether to launch Pi in the tabs about to be created.
+
+    An interactive run asks, and Enter starts them: the human has just decided
+    the team, and a tab with no session is a half-built team. A run that cannot
+    ask keeps the documented meaning of `--plain` — materialise, sessions
+    included — and `bootstrap: none` has nothing to start.
+    """
+    if not names or config["pi"]["bootstrap"] == "none" or not _interactive():
+        return True
+    say(start_offer(names))
+    say(START_PI_PROMPT)
+    answer = preflight.ask().strip().casefold()
+    return answer in _START_CHOICES or not answer
+
+
 @dataclass(frozen=True)
 class Interview:
     """What the setup session did in the pane this run put it in.
@@ -749,6 +809,7 @@ def init(plain: bool = False, as_json: bool = False) -> int:
                 "None was modified; resolve the duplicate by hand."
             )
 
+        start_pi = True
         if matches:
             space = matches[0]
             sid = space_id(space)
@@ -772,6 +833,8 @@ def init(plain: bool = False, as_json: bool = False) -> int:
             _mark_setup_tab(own, team_ids, say)
         else:
             # 2. Crear el space con la primera tab (Orquestador).
+            start_pi = _start_pi_now([item["name"] for item in tabs_config],
+                                     config, say)
             say("No space is associated with this folder. Creating one...")
             space_args = [
                 "do", "space.new", "--name", project.PROJECT_NAME,
@@ -780,7 +843,7 @@ def init(plain: bool = False, as_json: bool = False) -> int:
                 "--focus", "true",
             ]
             session_id = str(uuid.uuid4())
-            argv = pi_argv(config, tabs_config[0], session_id)
+            argv = pi_argv(config, tabs_config[0], session_id) if start_pi else None
             if argv:
                 created_session[tabs_config[0]["key"]] = session_id
                 space_args += ["--argv", json.dumps(argv)]
@@ -803,6 +866,10 @@ def init(plain: bool = False, as_json: bool = False) -> int:
             raise TorchaError(f"Space {sid} does not appear in the second 'ls'.")
         current_tabs = tabs_of(current)
         claimed: set[str] = set()
+        if matches:
+            start_pi = _start_pi_now(
+                [item["name"] for item in
+                 _planned_tabs(tabs_config, current_tabs, True)], config, say)
 
         # 4. Crear solo las tabs ausentes, arrancando Pi en cada una.
         created: list[str] = []
@@ -822,7 +889,7 @@ def init(plain: bool = False, as_json: bool = False) -> int:
                 "--folder", str(project.PROJECT_DIR), "--focus", "false",
             ]
             session_id = str(uuid.uuid4())
-            argv = pi_argv(config, item, session_id)
+            argv = pi_argv(config, item, session_id) if start_pi else None
             if argv:
                 created_session[key] = session_id
                 tab_args += ["--argv", json.dumps(argv)]
@@ -831,9 +898,10 @@ def init(plain: bool = False, as_json: bool = False) -> int:
 
         # 5. Obtener IDs definitivos (tab, terminal y pane) desde ls, esperando
         #    solo a las tabs en las que se acaba de arrancar Pi.
-        started = list(created)
+        created_tabs = list(created)
         if not matches:
-            started.insert(0, tabs_config[0]["key"])
+            created_tabs.insert(0, tabs_config[0]["key"])
+        started = list(created_tabs) if start_pi else []
         expected = [t["name"] for t in tabs_config if t["key"] in started]
         final_space, pending = wait_for_apps(sid, expected)
         final_tabs = tabs_of(final_space)
@@ -897,6 +965,9 @@ def init(plain: bool = False, as_json: bool = False) -> int:
             say("Pi started with no startup prompt (pi.bootstrap=none).")
         elif started:
             say(f"Pi started in {len(started)} tab(s): {', '.join(started)}")
+        elif created_tabs and not start_pi:
+            say(f"Tabs created without Pi: {', '.join(created_tabs)}. "
+                "Run 'torcha start' to open their sessions.")
         else:
             say("No new tab: no Pi session was started.")
 

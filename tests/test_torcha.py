@@ -2877,6 +2877,37 @@ def test_the_greenfield_interview_offers_one_role_or_several_tabs(project,
     assert "coordination and handoffs, no workers" in text
 
 
+def test_init_asks_before_starting_pi_in_the_tabs_it_creates(project, monkeypatch,
+                                                             capsys):
+    """S3: the sessions are an option, not something that happens to the human."""
+    project.answers[:] = ["2"]
+    monkeypatch.setattr(project.module.init_module.sys.stdin, "isatty", lambda: True)
+    monkeypatch.setattr(project.module.init_module.sys.stdout, "isatty", lambda: True)
+
+    assert project.module.init() == 0
+
+    out = capsys.readouterr().out
+    assert "Five tabs are about to be created" in out
+    assert "1) Start Pi in them now (default)" in out
+    assert "Create them without Pi" in out
+    assert "Run 'torcha start' to open their sessions." in out
+    assert project.options_for("space.new")[0].get("argv") is None
+    assert [opts.get("argv") for opts in project.options_for("tab.new")] == [None] * 4
+    assert project.registry()["herdr"]["tabs"]["orchestrator"]["session_id"] is None
+
+
+def test_enter_starts_pi_in_the_tabs_it_creates(project, monkeypatch):
+    """The default answer builds the working team, and it is still an answer."""
+    project.answers.clear()
+    monkeypatch.setattr(project.module.init_module.sys.stdin, "isatty", lambda: True)
+    monkeypatch.setattr(project.module.init_module.sys.stdout, "isatty", lambda: True)
+
+    assert project.module.init() == 0
+
+    assert "argv" in project.options_for("space.new")[0]
+    assert all("argv" in opts for opts in project.options_for("tab.new"))
+
+
 def test_a_failed_interview_refuses_to_apply(project, monkeypatch):
     (project.root / ".torcha/agents.json").unlink()
     monkeypatch.setattr(project.module.init_module.sys.stdin, "isatty", lambda: True)
