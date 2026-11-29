@@ -126,7 +126,8 @@ such failure changes the exit code of a run that otherwise succeeded. Option 2 i
 the default and touches nothing: the roles stay pending and the message that names
 the way forward is printed, `torcha start <role> --recreate` and then `torcha init`
 again. A run whose stdin or stdout is not a terminal, and one with `--plain`, never
-asks. The setup marker, a tab Herdr still names after its number and the tab
+asks; a closed terminal (Ctrl-D) takes the default, exactly like an empty answer.
+The setup marker, a tab Herdr still names after its number and the tab
 running the command are never offered, closed or started.
 
 Before the first tab is created, when the terminal is interactive, `--plain` is

@@ -125,3 +125,11 @@ message, where the same command exited 0 before. `plain` is now part of the gate
 and EOF takes the default. Both symptoms are pinned by tests that are red without
 the fix; the recovered-space branch was already right and is now pinned too.
 Independent verification of the other four tasks found nothing.
+
+L12 (follow-up, asked for by the human: "arregla"): the same Ctrl-D defect existed
+in the four remaining questions — the call-up offer in `init` and the two offers
+in `preflight.py`, each of which asks twice. They now all read the terminal
+through `preflight.read_answer()`, which turns EOF into an empty answer, so every
+site keeps the default it already documented instead of ending the run with an
+empty `ERROR: `. The call-up offer was the one the verification found reachable;
+the memory and install offers had the same shape and the same crash.

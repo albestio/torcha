@@ -2952,6 +2952,49 @@ def test_a_closed_stdin_does_not_abort_the_start_offer(project, monkeypatch):
     assert project.module.init() == 0
 
 
+def test_a_closed_stdin_does_not_abort_the_call_up_offer(project, monkeypatch,
+                                                         capsys):
+    """The offer that restarts agents: Ctrl-D means "later", not an abort."""
+    (project.root / ".torcha/agents.json").write_text(json.dumps({
+        "pi": {"executable": "pi", "bootstrap": "greet"},
+        "tabs": [{"key": "orchestrator", "name": "Orquestador", "role": "",
+                  "instructions": ""}]}))
+    project.state.write_text(json.dumps({"spaces": [
+        seeded_space("sp01", "proj", str(project.root), str(project.root),
+                     "t01", app=None)], "calls": []}))
+    monkeypatch.setattr(project.module.init_module.sys.stdin, "isatty", lambda: True)
+    monkeypatch.setattr(project.module.init_module.sys.stdout, "isatty", lambda: True)
+    monkeypatch.setattr(shutil, "which", lambda exe: f"/usr/bin/{exe}")
+    monkeypatch.setattr(project.module.init_module, "_run_interview",
+                        lambda path, exe: 0)
+
+    def eof():
+        raise EOFError()
+
+    monkeypatch.setattr(project.module.preflight, "ask", eof)
+
+    # La entrevista no rellena la role: el run se niega a aplicar, que es el
+    # camino documentado. Lo que se comprueba es que llega ahí en vez de morir
+    # con la excepción del terminal cerrado.
+    assert project.module.init() == 1
+    assert "One tab is named but has no agent running" in capsys.readouterr().out
+    assert "close" not in project.commands()
+
+
+def test_a_closed_stdin_does_not_abort_the_memory_offer(project, monkeypatch):
+    """The Engram offer: Ctrl-D is Manual, not an empty error and exit 1."""
+    project.mcp_file.unlink()
+    monkeypatch.setattr(project.module.init_module.sys.stdin, "isatty", lambda: True)
+    monkeypatch.setattr(project.module.init_module.sys.stdout, "isatty", lambda: True)
+
+    def eof():
+        raise EOFError()
+
+    monkeypatch.setattr(project.module.preflight, "ask", eof)
+
+    assert project.module.init() == 0
+
+
 def test_a_failed_interview_refuses_to_apply(project, monkeypatch):
     (project.root / ".torcha/agents.json").unlink()
     monkeypatch.setattr(project.module.init_module.sys.stdin, "isatty", lambda: True)

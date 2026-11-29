@@ -81,6 +81,20 @@ def ask() -> str:
     return input()
 
 
+def read_answer() -> str:
+    """What the human typed, with a closed terminal counting as no answer.
+
+    Every question this tool asks has a documented default for an empty answer,
+    and Ctrl-D is that same "nothing typed". Without this a closed stdin ended
+    the run with exit 1 and an empty error message, after the question was
+    already on screen and with nothing left to recover.
+    """
+    try:
+        return ask()
+    except EOFError:
+        return ""
+
+
 def local_settings() -> Path:
     """The settings file `pi install -l` writes in the project being acted on."""
     return project.PROJECT_DIR / LOCAL_SETTINGS_NAME
@@ -265,13 +279,13 @@ def should_offer(credentials: Credentials) -> bool:
 def _chosen_scope(say) -> str | None:
     """Ask once, re-ask once on an unknown answer, then mean Manual."""
     say(PROMPT)
-    answer = ask()
+    answer = read_answer()
     recognised, scope = parse_scope(answer)
     if recognised:
         return scope
     say(f"'{answer.strip()}' is not one of the three options: asking once more.")
     say(PROMPT)
-    answer = ask()
+    answer = read_answer()
     recognised, scope = parse_scope(answer)
     if recognised:
         return scope
@@ -463,13 +477,13 @@ def parse_memory_choice(answer: str) -> tuple[bool, str | None]:
 def _chosen_memory_choice(say) -> str | None:
     """Ask once, re-ask once on an unknown answer, then mean Manual."""
     say(MEMORY_PROMPT)
-    answer = ask()
+    answer = read_answer()
     recognised, choice = parse_memory_choice(answer)
     if recognised:
         return choice
     say(f"'{answer.strip()}' is not one of the three options: asking once more.")
     say(MEMORY_PROMPT)
-    answer = ask()
+    answer = read_answer()
     recognised, choice = parse_memory_choice(answer)
     if recognised:
         return choice

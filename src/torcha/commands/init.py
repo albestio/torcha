@@ -357,7 +357,7 @@ def _maybe_bring_up_agents(candidates, skeleton: list[dict],
         say(call_up_offer([item.get("name") or item["key"]
                            for item, _tab in idle]))
         say(CALL_UP_PROMPT)
-        if preflight.ask().strip().casefold() in _START_CHOICES:
+        if preflight.read_answer().strip().casefold() in _START_CHOICES:
             launched = _start_agents(idle, payload, config, say)
             # Los ids cambiaron con las tabs: `ls` dice a quién preguntar.
             payload, live_tabs = live_payload(candidates)
@@ -426,12 +426,7 @@ def _start_pi_now(names: list[str], config: dict, say=log,
         return True
     say(start_offer(names))
     say(START_PI_PROMPT)
-    try:
-        answer = preflight.ask().strip().casefold()
-    except EOFError:
-        # Ctrl-D is not an answer, and it is not an error either: a closed
-        # terminal takes the default nobody had to type.
-        return True
+    answer = preflight.read_answer().strip().casefold()
     return answer in _START_CHOICES or not answer
 
 
