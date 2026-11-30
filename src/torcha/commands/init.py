@@ -15,8 +15,8 @@ from .. import preflight
 from .. import project
 from .. import templates
 from ..bootstrap import pi_argv, write_bootstrap_files
-from ..config import (MAX_HANDOFFS, MAX_TABS, PI_DEFAULT, SINGLE_ROLE_TABS,
-                      configured_max_tabs, load_config, write_default_config)
+from ..config import (SINGLE_ROLE_TABS, configured_max_tabs, default_config,
+                      load_config, write_default_config)
 from ..discovery import choose, role_name, scan, slug
 from ..errors import TorchaError
 from ..git import ensure_git_repo
@@ -511,9 +511,7 @@ def _interview_prompt(skeleton: list[dict[str, str]], payload: dict,
             "Create it with this header, then fill `tabs` in order:",
             "",
             "```json",
-            json.dumps({"pi": {"executable": PI_DEFAULT, "bootstrap": "greet"},
-                        "max_tabs": MAX_TABS, "max_handoffs": MAX_HANDOFFS,
-                        "tabs": []}, indent=2),
+            json.dumps(default_config([]), indent=2),
             "```",
             "",
         ]

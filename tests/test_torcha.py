@@ -382,6 +382,7 @@ def load_modules():
     import torcha.commands.handoff
     import torcha.commands.init
     import torcha.commands.ls
+    import torcha.commands.migrate
     import torcha.commands.recover
     import torcha.commands.rename
     import torcha.commands.start
@@ -416,6 +417,7 @@ def load_modules():
         config=torcha.config,
         herdr=torcha.herdr,
         init_module=torcha.commands.init,
+        migrate_module=torcha.commands.migrate,
         ls=torcha.commands.ls.ls,
         status=torcha.commands.status.status,
         handoff=torcha.handoff,
@@ -1972,6 +1974,37 @@ def test_a_missing_field_is_reported(project):
 def test_an_unknown_schema_version_is_rejected(project):
     problems = project.module.handoff.validate_handoff(valid_handoff(schema_version=2))
     assert any("schema_version" in problem for problem in problems)
+
+
+def test_a_handoff_schema_version_torcha_does_not_know_is_refused_by_name(project):
+    """S3: the sentence says which version arrived, not only that it is wrong."""
+    problems = project.module.handoff.validate_handoff(valid_handoff(schema_version=3))
+
+    assert problems[0] == ("schema_version 3 is not one this torcha reads: "
+                           "it reads schema 1")
+
+
+def test_the_handoff_validate_command_names_the_version_that_arrived(project):
+    path = project.root / "handoff-v3.json"
+    path.write_text(json.dumps(valid_handoff(schema_version=3)))
+
+    result = run_cli(project, "handoff", "validate", "handoff-v3.json")
+
+    assert result.returncode == 1, result.stdout
+    assert ("schema_version 3 is not one this torcha reads: it reads schema 1"
+            in result.stderr)
+    assert "Traceback" not in result.stderr
+
+
+def test_a_handoff_without_a_schema_version_is_still_refused(project):
+    """PRESERVE: 0.5.0 wrote the field, so an absent one is broken, not older."""
+    data = valid_handoff()
+    del data["schema_version"]
+
+    problems = project.module.handoff.validate_handoff(data)
+
+    assert len(problems) == 1
+    assert "schema_version" in problems[0] and "missing" in problems[0]
 
 
 def test_an_unknown_status_is_rejected(project):
@@ -5761,6 +5794,91 @@ def test_status_still_reports_a_herdr_app_that_fails(project):
     assert "Traceback" not in result.stderr
 
 
+# --- the schema versions the files carry -----------------------------------
+
+
+def test_the_config_is_written_with_the_schema_version_it_is_read_with(project):
+    """S1: agents.json says which shape it is, written by the tool that reads it."""
+    (project.root / ".torcha" / "agents.json").unlink()
+
+    assert project.module.init() == 0
+
+    text = (project.root / ".torcha" / "agents.json").read_text()
+    assert '"schema": 1' in text
+    assert json.loads(text)["schema"] == 1
+    assert project.module.load_config()["schema"] == 1
+
+
+def test_the_interview_header_prints_the_schema_version(project, monkeypatch):
+    """S1: the header the setup session copies carries it too, from the constants."""
+    (project.root / ".torcha" / "agents.json").unlink()
+    monkeypatch.setattr(shutil, "which", lambda exe: f"/usr/bin/{exe}")
+    monkeypatch.setattr(project.module.init_module, "_run_interview",
+                        lambda path, exe: 0)
+
+    project.module.init_module.start_interview([])
+
+    text = (project.root / ".torcha" / "interview.md").read_text()
+    header = json.loads(text.split("```json")[1].split("```")[0])
+    assert header["schema"] == 1
+    # The rest of the header still comes from the same place: nothing typed twice.
+    assert header["max_tabs"] == 10
+    assert header["max_handoffs"] == 5
+    assert header["tabs"] == []
+
+
+def test_a_config_without_a_schema_version_is_read_as_version_one(project):
+    """L3: a file written by 0.5.0 had no field to declare, and it is version 1."""
+    written = json.loads((project.root / ".torcha/agents.json").read_text())
+    assert "schema" not in written
+    write_registry(project)
+
+    assert project.module.load_config()["schema"] == 1
+    # Y el comando que la lee no la rechaza por el campo que no está.
+    result = run_cli(project, "ls")
+    assert "schema" not in result.stderr
+
+
+@pytest.mark.parametrize("value,shown", [(2, "2"), (0, "0"), ("1", "'1'"),
+                                          (True, "True")])
+def test_a_config_schema_version_torcha_does_not_know_is_refused_by_name(
+        project, value, shown):
+    """S3: the refusal says which version arrived, not just that it is wrong."""
+    (project.root / ".torcha" / "agents.json").write_text(json.dumps({
+        "schema": value,
+        "pi": {"executable": "pi", "bootstrap": "greet"}, "tabs": TABS}))
+
+    with pytest.raises(project.module.TorchaError) as refused:
+        project.module.load_config()
+
+    assert str(refused.value) == (
+        f"agents.json declares schema {shown}, and this torcha reads schema 1.")
+
+
+def test_a_command_refuses_the_config_schema_version_it_does_not_know(project):
+    """S3 through the command line: the version that arrived is on stderr."""
+    (project.root / ".torcha" / "agents.json").write_text(json.dumps({
+        "schema": 7,
+        "pi": {"executable": "pi", "bootstrap": "greet"}, "tabs": TABS}))
+
+    result = run_cli(project, "ls")
+
+    assert result.returncode == 1, result.stdout
+    assert "agents.json declares schema 7" in result.stderr
+    assert "Traceback" not in result.stderr
+
+
+def test_the_registry_no_longer_writes_a_version_nobody_reads(project):
+    """L5: a version field torcha never reads claims a compatibility it does not make."""
+    (project.root / ".torcha" / "agents.json").unlink()
+
+    assert project.module.init() == 0
+
+    registry = project.registry()
+    assert "version" not in registry
+    assert registry["status"] == "ready"
+
+
 def snapshot_tree(root):
     return {str(path.relative_to(root)): path.read_bytes()
             for path in sorted(root.rglob("*")) if path.is_file()}
@@ -5824,6 +5942,119 @@ def test_migrate_refuses_to_guess_when_both_directories_exist(project):
     assert str(legacy) in result.stderr and str(current) in result.stderr
     assert snapshot_tree(legacy) == before_legacy
     assert snapshot_tree(current) == before_current
+
+
+def test_migrate_upgrades_the_schema_version_and_verifies_it(project):
+    """S4: version 1 is where a 0.5.0 project already is, and migrate says so."""
+    config_path = project.root / ".torcha" / "agents.json"
+    before = config_path.read_bytes()
+    assert "schema" not in json.loads(before)
+
+    result = run_cli(project, "migrate")
+
+    assert result.returncode == 0, result.stderr
+    assert "Schema 1 -> 1" in result.stdout
+    # L4: the first step of the table writes nothing, so nothing is rewritten.
+    assert config_path.read_bytes() == before
+    assert ("Verified the schema: agents.json read back at schema 1"
+            in result.stdout)
+
+
+def test_migrate_reads_the_handoff_documents_back_through_their_loader(project):
+    """S4: the result is verified with the loader of each file, handoffs included."""
+    write_status_handoff(project, "orchestrator", "a" * 40)
+
+    result = run_cli(project, "migrate")
+
+    assert result.returncode == 0, result.stderr
+    assert "1 handoff document(s) read back" in result.stdout
+
+
+def test_migrate_refuses_a_handoff_version_torcha_does_not_know(project):
+    """S3: the verification names the version the document arrived with."""
+    directory = project.root / ".torcha" / "handoffs" / "orchestrator"
+    directory.mkdir(parents=True)
+    document = valid_handoff(schema_version=9)
+    document["project"] = project.root.name
+    (directory / "handoff-v9.json").write_text(json.dumps(document))
+
+    result = run_cli(project, "migrate")
+
+    assert result.returncode == 1, result.stdout
+    assert ("schema_version 9 is not one this torcha reads: it reads schema 1"
+            in result.stderr)
+    assert "Traceback" not in result.stderr
+
+
+def test_migrate_leaves_a_json_that_is_not_a_handoff_alone(project):
+    """A foreign file under handoffs/ cannot lock the only way out of the old layout."""
+    directory = project.root / ".torcha" / "handoffs" / "orchestrator"
+    directory.mkdir(parents=True)
+    stray = directory / "notes.json"
+    stray.write_text(json.dumps({"note": "not a handoff"}))
+    broken = directory / "broken.json"
+    broken.write_text("{not json")
+
+    result = run_cli(project, "migrate")
+
+    assert result.returncode == 0, result.stderr
+    assert "notes.json: no schema_version, so not a handoff" in result.stdout
+    assert "broken.json: not readable as a handoff document" in result.stdout
+    assert json.loads(stray.read_text()) == {"note": "not a handoff"}
+    assert broken.read_text() == "{not json"
+
+
+def test_migrate_refuses_an_agents_schema_version_torcha_does_not_know(project):
+    """S3: migrate reads the version before it upgrades anything."""
+    config_path = project.root / ".torcha" / "agents.json"
+    config_path.write_text(json.dumps({
+        "schema": 7,
+        "pi": {"executable": "pi", "bootstrap": "greet"}, "tabs": TABS}))
+
+    result = run_cli(project, "migrate")
+
+    assert result.returncode == 1, result.stdout
+    assert "agents.json declares schema 7" in result.stderr
+    assert "Traceback" not in result.stderr
+
+
+def test_migrate_applies_the_step_the_table_names_for_the_version(
+        project, monkeypatch, capsys):
+    """S4: the table drives the upgrade, so the next format change lands there."""
+    config_path = project.root / ".torcha" / "agents.json"
+
+    def step():
+        data = json.loads(config_path.read_text())
+        data["schema"] = 1
+        config_path.write_text(json.dumps(data))
+
+    monkeypatch.setattr(project.module.migrate_module, "MIGRATIONS",
+                        {1: (1, step)})
+
+    assert project.module.migrate_module.migrate() == 0
+
+    out = capsys.readouterr().out
+    assert "Schema 1 -> 1" in out
+    assert "Verified the schema" in out
+    assert json.loads(config_path.read_text())["schema"] == 1
+
+
+def test_migrate_refuses_a_step_whose_result_the_loader_does_not_confirm(
+        project, monkeypatch, capsys):
+    """S4: 'upgraded' is what the loader reads, not what the step claims."""
+
+    def step():
+        """A step that claims version 2 and writes nothing at all."""
+
+    monkeypatch.setattr(project.module.migrate_module, "MIGRATIONS",
+                        {1: (2, step)})
+
+    with pytest.raises(project.module.TorchaError) as refused:
+        project.module.migrate_module.migrate()
+
+    assert str(refused.value) == (
+        "The migration from schema 1 was expected to leave agents.json at "
+        "schema 2, and it reads 1.")
 
 
 @pytest.mark.parametrize("args", [

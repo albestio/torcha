@@ -17,6 +17,10 @@ MAX_TABS = 10
 MAX_HANDOFFS = 5
 """Consumed handoffs kept per role and author, unless 'max_handoffs' says otherwise."""
 
+SCHEMA_VERSION = 1
+"""The agents.json shape this torcha writes and reads. A file without the field
+is this version: 0.5.0 could not write one, and refusing it is a break (L3)."""
+
 
 def _instructions(key: str, value: Any) -> str:
     """Per-role instructions as one text block.
@@ -49,14 +53,25 @@ interactive `torcha init` interviews that role instead of accepting a team that
 was never designed.
 """
 
-def write_default_config(tabs: list[dict[str, str]]) -> None:
-    """Write the initial agents.json with the tabs the caller decided on."""
-    write_json_atomic(project.CONFIG_FILE, {
+def default_config(tabs: list[dict[str, str]]) -> dict[str, Any]:
+    """The configuration this tool writes, header first.
+
+    One function and not two literals: `init` writes this file and the setup
+    interview hands the session the same header to create, so a field one path
+    writes and the other forgets would be a file the loader refuses.
+    """
+    return {
+        "schema": SCHEMA_VERSION,
         "pi": {"executable": PI_DEFAULT, "bootstrap": "greet"},
         "max_tabs": MAX_TABS,
         "max_handoffs": MAX_HANDOFFS,
         "tabs": tabs,
-    })
+    }
+
+
+def write_default_config(tabs: list[dict[str, str]]) -> None:
+    """Write the initial agents.json with the tabs the caller decided on."""
+    write_json_atomic(project.CONFIG_FILE, default_config(tabs))
 
 BOOTSTRAP_MODES = ("none", "greet", "recover")
 
@@ -84,6 +99,22 @@ def parse_max_handoffs(value: Any) -> int:
         raise TorchaError(
             f"'max_handoffs' must be a positive integer "
             f"({MAX_HANDOFFS} by default): {value!r}")
+    return value
+
+
+def parse_schema(value: Any) -> int:
+    """The schema agents.json declares: absent is 1, and anything else is named.
+
+    The field is the question the reader has to answer before it can trust the
+    rest of the file, so an unknown value is refused instead of guessed at, and
+    the message carries the version that arrived (S3).
+    """
+    if value is None:
+        return SCHEMA_VERSION
+    if isinstance(value, bool) or not isinstance(value, int) or value != SCHEMA_VERSION:
+        raise TorchaError(
+            f"agents.json declares schema {value!r}, and this torcha reads "
+            f"schema {SCHEMA_VERSION}.")
     return value
 
 
@@ -115,6 +146,9 @@ def load_config() -> dict[str, Any]:
         raise TorchaError(f"Could not read {project.CONFIG_FILE}: {exc}") from exc
 
     executable, bootstrap = PI_DEFAULT, "greet"
+    schema = SCHEMA_VERSION
+    if isinstance(raw, dict) and "schema" in raw:
+        schema = parse_schema(raw["schema"])
     max_tabs = MAX_TABS
     if isinstance(raw, dict) and "max_tabs" in raw:
         max_tabs = parse_max_tabs(raw["max_tabs"])
@@ -163,5 +197,6 @@ def load_config() -> dict[str, Any]:
 
     if result[0]["key"] != "orchestrator":
         raise TorchaError("The first tab must have key='orchestrator'.")
-    return {"tabs": result, "max_tabs": max_tabs, "max_handoffs": max_handoffs,
+    return {"schema": schema, "tabs": result, "max_tabs": max_tabs,
+            "max_handoffs": max_handoffs,
             "pi": {"executable": executable, "bootstrap": bootstrap}}
