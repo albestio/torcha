@@ -20,9 +20,9 @@ is verified: "migrate → sube de 1 a N, verificado".
 
 | ID | Spec | Route | Commit |
 | --- | --- | --- | --- |
-| T1 | S1, S3 | worker | `feat: agents.json carries the schema version it is read with` |
-| T2 | S2, S3 | worker | `feat: a handoff version torcha does not know is refused by name` |
-| T3 | S4 | worker | `feat: migrate upgrades a project's schema version and verifies it` |
+| T1 | S1, S3 | worker | `9166b25` |
+| T2 | S2, S3 | worker | `9166b25` |
+| T3 | S4 | worker | `9166b25` |
 | T4 | S1-S4 | inline | `docs: describe the schema versions torcha reads and writes` |
 
 ## Log
@@ -69,3 +69,19 @@ different decision, not a version bump.
 L7 (scope): the delivery policy — a fixed install instead of an editable one —
 landed as its own documentation commit on `main` (`44a769b`) and is not part of
 this document.
+
+L8 (decision, what `migrate` may refuse): T1-T3 landed as one commit (`9166b25`)
+because the tests of the three tasks live in one file and splitting them by hunks
+buys nothing a reviewer can use; the slice is 528 authored lines over two
+commits, beyond the ~400 the harness reports, so the review unit here is the
+feature, not a task.
+
+L9 (decision, my review of T3): the worker made `migrate` abort on any `*.json`
+under `handoffs/` it could not read as a handoff. `migrate` is the only command
+allowed on the old layout, so a stray or corrupt file nobody asked torcha to
+manage would have closed the one door out of it. A file without `schema_version`
+is now named and left alone; a file that *declares* a version this torcha does not
+read is still refused by name, because that is a document written against a
+format torcha is pretending to verify. The behaviour is pinned by
+`test_migrate_leaves_a_json_that_is_not_a_handoff_alone`, observed red against
+the previous tree.
