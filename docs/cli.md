@@ -80,15 +80,30 @@ usage: torcha [-h] [--version] [--project PATH] {init,migrate,discover,status,ls
 
 ## `torcha init`
 
-Create or recover the project's Herdr space, write a default `agents.json` when
-there is none, optionally open the setup interview in the current terminal, create
-the configured tabs and start one Pi session per tab.
+Create or recover the project's Herdr space, decide the team and write
+`agents.json` when there is none, create the configured tabs and start one Pi
+session per tab.
 
-The skeleton comes from what is on screen: every tab you renamed, except the setup
-marker `Torcha` and the tab running the command, is a role whether or not a Pi is
-running in it. A tab named and left on a shell is the normal state before the
-first run, so it is adopted instead of ignored, and after its agent is up the
-interview asks it too.
+`init` never invents a team. With no `agents.json`, the run opens the setup
+interview and the team is decided there: the document lists the packaged
+templates with their name and how many tabs carry roles, names the two shapes a
+team can have — several roles with one tab each, or a single `orchestrator` that
+only manages handoffs — and sends that session to read the project before it
+proposes anything. The session writes `.torcha/agents.json` itself, with the
+header the document prints, so `init` reads the file back and refuses to create
+any tab when the loader rejects it.
+
+When the terminal cannot be asked — `--plain`, or stdin or stdout not being a
+terminal — no interview is opened and no worker tab is created: the run writes a
+single `orchestrator` role with an empty `role`, announces it with
+`Configuration created from a single role (no team was chosen): …`, and leaves
+the role pending so the next interactive `torcha init` interviews it.
+
+The skeleton of a workspace that already has tabs comes from what is on screen:
+every tab you renamed, except the setup marker `Torcha` and the tab running the
+command, is a role whether or not a Pi is running in it. A tab named and left on
+a shell is the normal state before the first run, so it is adopted instead of
+ignored, and after its agent is up the interview asks it too.
 
 Before the interview, when the terminal is interactive, `--plain` is not given and
 some of those roles still have no agent, `init` lists them and asks once:
@@ -111,8 +126,29 @@ such failure changes the exit code of a run that otherwise succeeded. Option 2 i
 the default and touches nothing: the roles stay pending and the message that names
 the way forward is printed, `torcha start <role> --recreate` and then `torcha init`
 again. A run whose stdin or stdout is not a terminal, and one with `--plain`, never
-asks. The setup marker, a tab Herdr still names after its number and the tab
+asks; a closed terminal (Ctrl-D) takes the default, exactly like an empty answer.
+The setup marker, a tab Herdr still names after its number and the tab
 running the command are never offered, closed or started.
+
+Before the first tab is created, when the terminal is interactive, `--plain` is
+not given and `pi.bootstrap` is not `none`, `init` asks once whether to open the
+sessions, so a team is never running before its human has said yes:
+
+```text
+Five tabs are about to be created: Orchestrator, Worker 1, Worker 2, Worker 3, Worker 4.
+
+  1) Start Pi in them now (default)
+  2) Create them without Pi; 'torcha start' opens their sessions later
+
+Choose 1 start / 2 leave them for later (default 1 start):
+```
+
+Enter and `1` create each tab with `tab.new --argv`; `2` creates the tabs empty
+and prints `Run 'torcha start' to open their sessions.` A closed terminal (Ctrl-D)
+takes the default. The answer also decides what the run waits for, so tabs left
+without Pi cost no timeout. A run that cannot ask, or one with `--plain`, keeps
+what the flag documents — materialise, sessions included — and
+`pi.bootstrap: "none"` has nothing to start either way.
 
 `.torcha/` is written so a team can commit it: `init` writes `.torcha/.gitignore`
 with the entries that only exist on this machine — `registry.json`, `bootstrap/`,
@@ -200,7 +236,7 @@ usage: torcha init [-h] [--plain] [--json] [--project PATH]
 
 | Name | What it does |
 | --- | --- |
-| `--plain` | Do not open the interview; materialise directly. Without it, an interview is offered when there is no `agents.json` or a role is still empty, and only when both stdin and stdout are a terminal. |
+| `--plain` | Do not open the interview; materialise directly. Without it, an interview is opened when there is no `agents.json` or a role is still empty, and only when both stdin and stdout are a terminal. On a project with no `agents.json` it writes a single `orchestrator` role and no worker tab. |
 | `--json` | Print one JSON object on stdout — `{"space_id": …, "outside_team": […]}` — and move the run's progress lines to stderr, so stdout holds nothing else. Each `outside_team` entry carries the tab's `name`, `tab_id`, `terminal_id` and `app`, plus `suggested_role` with the `key` and `name` `init` would add. The list is empty when every live tab belongs to the team. The exit code does not change. |
 | `--project` | `--project PATH`, the project directory to act on; the current one by default. Shared by every command (see above). |
 

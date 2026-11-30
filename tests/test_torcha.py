@@ -2795,6 +2795,206 @@ def test_init_skips_the_interview_without_a_tty(project, monkeypatch):
     assert "ran" not in called
 
 
+def test_a_new_project_interviews_instead_of_writing_a_team(project, monkeypatch):
+    """S1: no agents.json means an interview, never a team chosen by torcha."""
+    (project.root / ".torcha/agents.json").unlink()
+    monkeypatch.setattr(project.module.init_module.sys.stdin, "isatty", lambda: True)
+    monkeypatch.setattr(project.module.init_module.sys.stdout, "isatty", lambda: True)
+    called = {}
+
+    def fake_interview(candidates, seen=None, say=None):
+        called["ran"] = True
+        return project.module.init_module.Interview(ran=True)
+
+    monkeypatch.setattr(project.module.init_module, "start_interview", fake_interview)
+
+    assert project.module.init() == 0
+    assert called.get("ran") is True
+    # La entrevista no escribió equipo: el run no inventa workers por su cuenta.
+    config = json.loads((project.root / ".torcha/agents.json").read_text())
+    assert [tab["key"] for tab in config["tabs"]] == ["orchestrator"]
+    assert project.options_for("tab.new") == []
+
+
+def test_a_new_project_announces_the_team_nobody_chose(project, capsys):
+    """S1: the fallback is stated, so no team appears without a reason."""
+    (project.root / ".torcha/agents.json").unlink()
+
+    assert project.module.init(plain=True) == 0
+
+    out = capsys.readouterr().out
+    assert "a single role (no team was chosen)" in out
+    assert "Worker" not in out
+
+
+def test_the_greenfield_interview_hands_the_team_to_the_session(project, monkeypatch):
+    """The interview opens with no skeleton at all: that is its whole job here."""
+    (project.root / ".torcha/agents.json").unlink()
+    monkeypatch.setattr(shutil, "which", lambda exe: f"/usr/bin/{exe}")
+    monkeypatch.setattr(project.module.init_module, "_run_interview",
+                        lambda path, exe: 0)
+
+    report = project.module.init_module.start_interview([])
+
+    assert report.ran is True
+    assert not (project.root / ".torcha/agents.json").exists()
+    text = (project.root / ".torcha/interview.md").read_text()
+    assert "does not exist yet: this session decides" in text
+
+
+def test_the_greenfield_interview_lists_each_template_with_its_role_count(
+        project, monkeypatch):
+    """S2: the name and how many tabs carry roles, read from the file itself."""
+    (project.root / ".torcha/agents.json").unlink()
+    monkeypatch.setattr(shutil, "which", lambda exe: f"/usr/bin/{exe}")
+    monkeypatch.setattr(project.module.init_module, "_run_interview",
+                        lambda path, exe: 0)
+
+    project.module.init_module.start_interview([])
+
+    text = (project.root / ".torcha/interview.md").read_text()
+    shipped = project.module.templates.load("software-team")
+    assert f"| software-team | {len(shipped['tabs'])} |" in text
+    assert str(project.module.templates.TEMPLATES_DIR) in text
+    # El header que la sesión escribe sale de la configuración, no de su memoria.
+    assert '"max_tabs": 10' in text
+    assert '"max_handoffs": 5' in text
+
+
+def test_the_greenfield_interview_offers_one_role_or_several_tabs(project,
+                                                                  monkeypatch):
+    """S6: both shapes are named, with the single one spelled out."""
+    (project.root / ".torcha/agents.json").unlink()
+    monkeypatch.setattr(shutil, "which", lambda exe: f"/usr/bin/{exe}")
+    monkeypatch.setattr(project.module.init_module, "_run_interview",
+                        lambda path, exe: 0)
+
+    project.module.init_module.start_interview([])
+
+    text = (project.root / ".torcha/interview.md").read_text()
+    assert "| several roles | one per role |" in text
+    assert "| one role | `orchestrator` alone |" in text
+    assert "coordination and handoffs, no workers" in text
+
+
+def test_init_asks_before_starting_pi_in_the_tabs_it_creates(project, monkeypatch,
+                                                             capsys):
+    """S3: the sessions are an option, not something that happens to the human."""
+    project.answers[:] = ["2"]
+    monkeypatch.setattr(project.module.init_module.sys.stdin, "isatty", lambda: True)
+    monkeypatch.setattr(project.module.init_module.sys.stdout, "isatty", lambda: True)
+
+    assert project.module.init() == 0
+
+    out = capsys.readouterr().out
+    assert "Five tabs are about to be created" in out
+    assert "1) Start Pi in them now (default)" in out
+    assert "Create them without Pi" in out
+    assert "Run 'torcha start' to open their sessions." in out
+    assert project.options_for("space.new")[0].get("argv") is None
+    assert [opts.get("argv") for opts in project.options_for("tab.new")] == [None] * 4
+    assert project.registry()["herdr"]["tabs"]["orchestrator"]["session_id"] is None
+
+
+def test_enter_starts_pi_in_the_tabs_it_creates(project, monkeypatch):
+    """The default answer builds the working team, and it is still an answer."""
+    project.answers.clear()
+    monkeypatch.setattr(project.module.init_module.sys.stdin, "isatty", lambda: True)
+    monkeypatch.setattr(project.module.init_module.sys.stdout, "isatty", lambda: True)
+
+    assert project.module.init() == 0
+
+    assert "argv" in project.options_for("space.new")[0]
+    assert all("argv" in opts for opts in project.options_for("tab.new"))
+
+
+def test_plain_init_never_asks_about_starting_pi(project, monkeypatch, capsys):
+    """S3: `--plain` means "do not ask"; it cannot open the start-Pi question."""
+    monkeypatch.setattr(project.module.init_module.sys.stdin, "isatty", lambda: True)
+    monkeypatch.setattr(project.module.init_module.sys.stdout, "isatty", lambda: True)
+    project.answers[:] = ["2"]
+
+    assert project.module.init(plain=True) == 0
+
+    out = capsys.readouterr().out
+    assert "are about to be created" not in out
+    assert project.answers == ["2"]
+    assert all("argv" in opts for opts in project.options_for("tab.new"))
+
+
+def test_the_start_pi_offer_covers_a_recovered_space(project, monkeypatch, capsys):
+    """S3: in a space `init` recovers, the offer names the tabs it will create."""
+    project.state.write_text(json.dumps({"spaces": [
+        seeded_space("sp01", "proj", str(project.root), str(project.root), "t01")],
+        "calls": []}))
+    monkeypatch.setattr(project.module.init_module.sys.stdin, "isatty", lambda: True)
+    monkeypatch.setattr(project.module.init_module.sys.stdout, "isatty", lambda: True)
+    project.answers[:] = ["2"]
+
+    assert project.module.init() == 0
+
+    out = capsys.readouterr().out
+    assert "Four tabs are about to be created" in out
+    assert [o.get("argv") for o in project.options_for("tab.new")] == [None] * 4
+    assert project.registry()["herdr"]["tabs"]["worker_1"]["session_id"] is None
+
+
+def test_a_closed_stdin_does_not_abort_the_start_offer(project, monkeypatch):
+    """S3: a terminal that answers EOF is not an error; the run keeps exit 0."""
+    monkeypatch.setattr(project.module.init_module.sys.stdin, "isatty", lambda: True)
+    monkeypatch.setattr(project.module.init_module.sys.stdout, "isatty", lambda: True)
+
+    def eof():
+        raise EOFError()
+
+    monkeypatch.setattr(project.module.preflight, "ask", eof)
+
+    assert project.module.init() == 0
+
+
+def test_a_closed_stdin_does_not_abort_the_call_up_offer(project, monkeypatch,
+                                                         capsys):
+    """The offer that restarts agents: Ctrl-D means "later", not an abort."""
+    (project.root / ".torcha/agents.json").write_text(json.dumps({
+        "pi": {"executable": "pi", "bootstrap": "greet"},
+        "tabs": [{"key": "orchestrator", "name": "Orquestador", "role": "",
+                  "instructions": ""}]}))
+    project.state.write_text(json.dumps({"spaces": [
+        seeded_space("sp01", "proj", str(project.root), str(project.root),
+                     "t01", app=None)], "calls": []}))
+    monkeypatch.setattr(project.module.init_module.sys.stdin, "isatty", lambda: True)
+    monkeypatch.setattr(project.module.init_module.sys.stdout, "isatty", lambda: True)
+    monkeypatch.setattr(shutil, "which", lambda exe: f"/usr/bin/{exe}")
+    monkeypatch.setattr(project.module.init_module, "_run_interview",
+                        lambda path, exe: 0)
+
+    def eof():
+        raise EOFError()
+
+    monkeypatch.setattr(project.module.preflight, "ask", eof)
+
+    # La entrevista no rellena la role: el run se niega a aplicar, que es el
+    # camino documentado. Lo que se comprueba es que llega ahí en vez de morir
+    # con la excepción del terminal cerrado.
+    assert project.module.init() == 1
+    assert "One tab is named but has no agent running" in capsys.readouterr().out
+    assert "close" not in project.commands()
+
+
+def test_a_closed_stdin_does_not_abort_the_memory_offer(project, monkeypatch):
+    """The Engram offer: Ctrl-D is Manual, not an empty error and exit 1."""
+    project.mcp_file.unlink()
+    monkeypatch.setattr(project.module.init_module.sys.stdin, "isatty", lambda: True)
+    monkeypatch.setattr(project.module.init_module.sys.stdout, "isatty", lambda: True)
+
+    def eof():
+        raise EOFError()
+
+    monkeypatch.setattr(project.module.preflight, "ask", eof)
+
+    assert project.module.init() == 0
+
+
 def test_a_failed_interview_refuses_to_apply(project, monkeypatch):
     (project.root / ".torcha/agents.json").unlink()
     monkeypatch.setattr(project.module.init_module.sys.stdin, "isatty", lambda: True)
@@ -5017,8 +5217,13 @@ def test_designate_orchestrator_prefers_a_stated_name_over_the_only_agent(projec
     assert module.live.designate_orchestrator(tabs).name == "Orchestrator"
 
 
-def test_default_team_and_orchestrator_are_named_in_english(project):
-    assert project.module.config.DEFAULT_TABS[0]["name"] == "Orchestrator"
+def test_the_only_team_nobody_chose_is_a_single_role(project):
+    """S5: no worker tab is ever the default; one role is the whole fallback."""
+    tabs = project.module.config.SINGLE_ROLE_TABS
+    assert [tab["key"] for tab in tabs] == ["orchestrator"]
+    assert tabs[0]["name"] == "Orchestrator"
+    # An empty role is what makes the next interview report it as pending.
+    assert tabs[0]["role"] == ""
     assert project.module.discovery.DEFAULT_ORCHESTRATOR["name"] == "Orchestrator"
 
 

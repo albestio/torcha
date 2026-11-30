@@ -36,16 +36,18 @@ def _instructions(key: str, value: Any) -> str:
         f"'instructions' for {key!r} must be text or a list of texts, "
         f"not {type(value).__name__}")
 
-DEFAULT_TABS = [
-    {"key": "orchestrator", "name": "Orchestrator",
-     "role": "Coordinates the team, assigns work and verifies results."},
-    {"key": "worker_1", "name": "Worker 1",
-     "role": "Research and code exploration."},
-    {"key": "worker_2", "name": "Worker 2", "role": "Implementation of changes."},
-    {"key": "worker_3", "name": "Worker 3", "role": "Review and quality audit."},
-    {"key": "worker_4", "name": "Worker 4",
-     "role": "Testing and functional verification."},
+SINGLE_ROLE_TABS = [
+    {"key": "orchestrator", "name": "Orchestrator", "role": "",
+     "instructions": ""},
 ]
+"""The team nobody chose: one role, and nothing written about it.
+
+`init` writes it only when it cannot ask an human — `--plain`, or no terminal —
+because a worker tab nobody asked for is worse than no worker tab at all. The
+empty `role` is deliberate: it is what `unfilled_roles()` reports, so the next
+interactive `torcha init` interviews that role instead of accepting a team that
+was never designed.
+"""
 
 def write_default_config(tabs: list[dict[str, str]]) -> None:
     """Write the initial agents.json with the tabs the caller decided on."""
