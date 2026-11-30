@@ -54,9 +54,11 @@ reference from falling behind the code in silence.
 
 ```bash
 uv tool install .
-# or, for development, so edits take effect without reinstalling:
-uv tool install --editable .
 ```
+
+That installs a fixed copy: what you run does not change until you install again.
+To work on torcha itself, do not add `--editable` — run the repository instead
+(`uv run torcha …`). See CONTRIBUTING.md for why.
 
 Then, in any project directory:
 

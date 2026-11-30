@@ -19,19 +19,36 @@ itself.
 
 ## Development setup
 
+The installed `torcha` and the tree you are editing are two different things, on
+purpose:
+
 ```bash
-git clone <this repository> && cd torcha
-uv tool install --editable . --force   # installs the `torcha` command from your tree
-# or, without uv:
-python -m pip install -e ".[test]"
+# The command you use against real projects: a fixed copy, installed from main.
+git switch main && uv tool install --force .
+
+# The code you are editing: run it from the repository, never installed.
+uv run torcha --version
 ```
 
-An editable install means your edits are live: there is no build step while you
-work. Two things do not refresh on their own:
+**Never install the global command with `--editable`.** An editable install makes
+every project on the machine run your working tree: opening a branch changes the
+behaviour of a tool you are not editing, and a half-finished change reaches a real
+workspace the moment you run it. With a fixed install, working on a branch is
+free, and updating what you use is one deliberate command after the merge.
 
-- the recorded and reported version, which is cached by the tool installer
-  (`uv tool install --editable . --force --no-cache` after bumping it);
-- the skill files, only if you installed from a wheel instead of the tree.
+`uv run torcha …` resolves this repository without touching the global command,
+which is also why nothing here has to be reinstalled while you work. That removes
+the old warning about a cached version: there is no cache to invalidate, because
+the copy is rebuilt on every install and never while you edit.
+
+Without `uv`, the equivalent is a virtual environment of your own
+(`python -m pip install -e ".[test]"` inside it) and that venv's `torcha`;
+never the one on your `PATH`.
+
+The skill files travel with the install, so a fixed copy runs the skills of the
+commit it was built from: another reason not to point the global command at a
+branch. `test_the_wheel_carries_the_files_a_launch_depends_on` builds a wheel and
+checks they ship.
 
 ## Tests
 
