@@ -81,6 +81,25 @@ section in `CHANGELOG.md`. Both are checked; a tag without its section fails.
 If the workflow fails half-way, push the tag again after fixing it: the release
 step uploads over an existing release instead of refusing.
 
+### Publishing to PyPI
+
+The distribution name is `torcha-cli`, because `torcha` on PyPI belongs to an
+unrelated project. The command is still `torcha` and the import is still
+`torcha`; only the distribution differs. Nothing is published until somebody
+configures it, and the workflow is written so that its absence cannot fail a
+release:
+
+1. On PyPI, *Your projects → Publishing → Add a pending trusted publisher*, with
+   project `torcha-cli`, owner `albestio`, repository `torcha`, workflow
+   `release.yml` and environment `pypi`. A pending publisher is how a name that
+   does not exist yet gets claimed: the first successful upload creates it.
+2. In the repository, *Settings → Secrets and variables → Actions → Variables*,
+   add `PUBLISH_TO_PYPI` with the value `true`.
+
+Until both exist, the publish step is skipped and the release carries the wheel
+and the sdist from GitHub alone. Once they do, the next tag publishes to PyPI
+with an OIDC token — no password, no token in secrets, nothing to rotate.
+
 ## Tests
 
 ```bash

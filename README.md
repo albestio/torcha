@@ -60,6 +60,16 @@ That installs a fixed copy: what you run does not change until you install again
 To work on torcha itself, do not add `--editable` — run the repository instead
 (`uv run torcha …`). See CONTRIBUTING.md for why.
 
+From a release, without cloning:
+
+```bash
+uv tool install https://github.com/albestio/torcha/releases/download/vX.Y.Z/torcha_cli-X.Y.Z-py3-none-any.whl
+```
+
+The PyPI distribution is `torcha-cli`, because `torcha` there belongs to an
+unrelated project; it is not published yet. Either way the command is `torcha`
+and the import is `torcha` — the distribution name is the only difference.
+
 Then, in any project directory:
 
 ```bash
