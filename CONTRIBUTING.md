@@ -37,9 +37,20 @@ workspace the moment you run it. With a fixed install, working on a branch is
 free, and updating what you use is one deliberate command after the merge.
 
 `uv run torcha …` resolves this repository without touching the global command,
-which is also why nothing here has to be reinstalled while you work. That removes
-the old warning about a cached version: there is no cache to invalidate, because
-the copy is rebuilt on every install and never while you edit.
+which is also why nothing here has to be reinstalled while you work. One trap
+remains, and it bites silently: when the tree you install has a version uv has
+already built, **uv serves the cached build** — the command finishes in
+milliseconds and the installed code is the previous one. Install with `--no-cache`
+whenever the source changed and `__version__` did not:
+
+```bash
+uv tool install --force --no-cache .
+```
+
+That is not a detail. A merged fix can be absent from the command you use, and
+every check you run against it will have exercised the old copy — which is how a
+`handoff run` in a real project appeared to ignore a feature that was already on
+`main`.
 
 Without `uv`, the equivalent is a virtual environment of your own
 (`python -m pip install -e ".[test]"` inside it) and that venv's `torcha`;
