@@ -56,3 +56,11 @@ uses from `support`; nothing reaches into another test module.
 L7 (decision, what is not done here): no test is rewritten while it moves, no
 `parametrize` is collapsed, no slow test is skipped. If a test needs a change to
 move, it does not move in this unit and the reason is recorded.
+
+L8 (the slice boundary, T1): a **move** inflates authored lines — `support.py`
+is 1,531 new lines and the deletions in `test_torcha.py` count too, so the
+harness slice reports ~3,300 authored lines for a change that alters no logic.
+The review unit here is the **shape of the diff**, not its size: every line is
+either deleted, moved verbatim, or an import. A reviewer checks that no `+` line
+sits outside the import block, and the AST comparison the worker ran is the
+mechanical version of the same check.
