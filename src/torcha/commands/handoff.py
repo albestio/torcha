@@ -330,6 +330,52 @@ def _existing_handoff(key: str) -> tuple[Path | None, list[str]]:
     return None, []
 
 
+def _handoff_notice(handed_off: list[tuple[str, Path]]) -> str:
+    """What the orchestrator is told: which role handed off and where the file is.
+
+    A rule, not a report: the role, the document and what to do with it. Nothing
+    the command has not measured goes in here — no sha, no counts, no paragraph.
+    """
+    if len(handed_off) == 1:
+        key, path = handed_off[0]
+        return f"{key} handed off: read {path} and continue from there."
+    documents = ", ".join(f"{key} ({path})" for key, path in handed_off)
+    return (f"These roles handed off: {documents}. Read their handoffs and "
+            "continue from there.")
+
+
+def _end_in_the_orchestrator(entries: dict, config: dict, registry: dict,
+                             handed_off: list[tuple[str, Path]]) -> None:
+    """Tell the orchestrator a handoff happened and leave the focus in its tab.
+
+    The notice is gated on a live Pi in that terminal and never goes to the
+    terminal running this command, the two guards `_prepare` already uses: what
+    must be true is that there is an agent there to read it. The focus is for the
+    human, so it moves whatever the terminal holds. Neither one decides the exit
+    code: a handoff that finished does not become a failed command because a
+    message did not land, so a refusal is said on stderr and nothing else.
+    """
+    orchestrator = entries.get("orchestrator") or {}
+    terminal = orchestrator.get("terminal_id")
+    if terminal and agent_running(terminal, config["pi"]["executable"]) \
+            and not runs_inside(terminal):
+        if not send_text(terminal, _handoff_notice(handed_off)):
+            note("the orchestrator was not told: herdr-core did not accept the "
+                 f"send to terminal {terminal}")
+
+    space = (registry.get("herdr") or {}).get("space_id")
+    tab = orchestrator.get("tab_id")
+    if not space or not tab:
+        note("the focus did not move to the orchestrator: the registry has no "
+             "space_id or tab_id for its tab")
+        return
+    try:
+        run_app(["do", "space.select", "--id", space])
+        run_app(["do", "tab.select", "--id", tab])
+    except TorchaError as exc:
+        note(f"the focus did not move to the orchestrator: {exc}")
+
+
 def run(role: str | None = None, all_roles: bool = False, swap: bool = False,
         timeout: float = 300.0, interval: float = 1.0,
         force: bool = False, use_existing: bool = False) -> int:
@@ -365,6 +411,11 @@ def run(role: str | None = None, all_roles: bool = False, swap: bool = False,
     author = resolve_author()
     stated = False
     failed = 0
+    # Los roles que relevaron en esta ejecución y el documento de cada uno. El
+    # aviso y el foco son uno por ejecución, no por rol, y se dan al final: con
+    # --all el último rol taparía a los demás, y una ejecución que aún trabaja no
+    # tiene por qué mover la vista del humano.
+    handed_off: list[tuple[str, Path]] = []
     for key, entry in targets:
         path: Path | None = None
         if use_existing:
@@ -422,6 +473,8 @@ def run(role: str | None = None, all_roles: bool = False, swap: bool = False,
                     break
                 continue
             log(f"{key}: handoff written and validated ({path.name})")
+        if path is not None:
+            handed_off.append((key, path))
         if not swap:
             continue
         errors = _swap(key, entry, config, registry, timeout, interval, path,
@@ -436,6 +489,9 @@ def run(role: str | None = None, all_roles: bool = False, swap: bool = False,
         else:
             save_registry(registry)
             log(f"{key}: session replaced, pid={entry['pid']}")
+
+    if handed_off:
+        _end_in_the_orchestrator(entries, config, registry, handed_off)
 
     if swap or failed:
         save_registry(registry)

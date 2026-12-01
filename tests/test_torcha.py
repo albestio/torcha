@@ -202,6 +202,11 @@ def main(argv):
         return 0
 
     if command in ("space.select", "tab.select", "space.close"):
+        # Herdr puede negarse a mover el foco: solo cuando un test lo pide.
+        if state.get("select_fails") in (True, command):
+            save(state)
+            print(json.dumps({"error": "cannot move the focus"}))
+            return 1
         save(state)
         print(json.dumps({"ok": True}))
         return 0
@@ -3523,6 +3528,11 @@ def record_sends(project, monkeypatch):
     return sent
 
 
+def handoff_asks(sent):
+    """Los envíos que piden un handoff: el aviso al orquestador no lo es."""
+    return [text for text in sent if "about to be relieved" in text]
+
+
 def force_glob_order(monkeypatch, directory, names):
     """Make `Path.glob` enumerate one directory in this exact order.
 
@@ -3557,7 +3567,9 @@ def test_use_existing_swaps_with_the_document_on_disk_without_asking(
         swap=True) == 0
 
     out = capsys.readouterr().out
-    assert sent == []                                   # no se pide otro handoff
+    assert handoff_asks(sent) == []                     # no se pide otro handoff
+    # El único envío es el aviso al orquestador, que es el rol que relevó aquí.
+    assert len(sent) == 1 and sent[0].startswith("orchestrator handed off: ")
     assert "reusing the handoff written 2h ago" in out  # y se dice su edad
     # El contenido no se reescribe: el agente no vuelve a escribirlo. Pero el
     # documento queda gastado, o un segundo --use-existing relevaría con él otra
@@ -3688,7 +3700,8 @@ def test_reuse_skips_an_ineligible_newer_document_for_a_valid_older_one(
         role="orchestrator", use_existing=True, timeout=0.2, interval=0.01,
         swap=True) == 0
 
-    assert sent == []
+    assert handoff_asks(sent) == []
+    assert len(sent) == 1 and sent[0].startswith("orchestrator handed off: ")
     assert "reusing the handoff written 5h ago" in capsys.readouterr().out
     assert newer.read_text() == newer_before
     assert older.exists()
@@ -3718,7 +3731,8 @@ def test_use_existing_consumes_the_newest_eligible_document(
         swap=True) == 0
 
     out = capsys.readouterr().out
-    assert sent == []
+    assert handoff_asks(sent) == []
+    assert len(sent) == 1 and sent[0].startswith("orchestrator handed off: ")
     assert "reusing the handoff written 5m ago" in out
     assert newer.name in out                 # el que se reutilizó, por su nombre
     assert json.loads(newer.read_text())["status"] == "consumed"
@@ -4009,11 +4023,269 @@ def test_readers_find_a_flat_legacy_document_and_a_nested_new_one(
                                timeout=0.2, interval=0.01, swap=True) == 0
 
     out = capsys.readouterr().out
-    assert sent == []
+    assert handoff_asks(sent) == []
+    assert len(sent) == 1 and sent[0].startswith("orchestrator handed off: ")
     assert "reusing the handoff written 5m ago" in out
     assert nested.name in out
     assert json.loads(nested.read_text())["status"] == "consumed"
     assert legacy.read_text() == legacy_before
+
+
+# --- handoff run ends in the orchestrator -----------------------------------
+
+TEAM_NAMES = {"orchestrator": "Orquestador", "worker_1": "Worker 1",
+              "worker_2": "Worker 2"}
+
+
+def team_registry(project, roles=("orchestrator", "worker_1")):
+    """Un registro y un workspace con un Pi vivo en cada uno de estos roles."""
+    tabs, live = {}, []
+    for index, key in enumerate(roles, start=1):
+        tabs[key] = {"name": TEAM_NAMES[key], "tab_id": f"tb{index}",
+                     "terminal_id": f"t{index}", "pane_id": f"p{index}",
+                     "app": "pi", "pid": 500 + index,
+                     "session_id": f"session-{key}"}
+        live.append(live_tab(f"tb{index}", TEAM_NAMES[key], f"t{index}",
+                             pid=500 + index))
+    write_registry(project, tabs=tabs)
+    seed_live(project, live)
+
+
+def notice_sends(project, monkeypatch, accepted=True):
+    """El agente rellena el handoff que se le pide; lo demás se anota.
+
+    El aviso al orquestador es el único otro texto que manda este comando, así
+    que todo lo que no sea el pedido de RELEVO cae en la lista devuelta, con el
+    terminal al que iba. `accepted` decide qué contesta herdr-core a ese envío.
+    """
+    sent_text = []
+
+    def fake_send(terminal, text):
+        if "You are about to be relieved" not in text:
+            sent_text.append((terminal, text))
+            return accepted
+        path = Path(re.search(r"(/\S+\.json)", text).group(1))
+        data = json.loads(path.read_text())
+        data["objective"] = "Relevar el trabajo en curso."
+        data["current_state"] = "Medido y comprobado."
+        path.write_text(json.dumps(data))
+        return True
+
+    monkeypatch.setattr(project.module.handoff_command, "send_text", fake_send)
+    return sent_text
+
+
+def silence_role(project, tab):
+    """La tab sigue abierta, pero el Pi de dentro se fue: quedaría un shell."""
+    state = project.read_state()
+    for space in state["spaces"]:
+        for entry in space["tabs"]:
+            if entry["id"] != tab:
+                continue
+            for terminal in entry["terminals"]:
+                terminal["app"] = None
+                terminal["pid"] = None
+                terminal["status"] = None
+    project.state.write_text(json.dumps(state))
+
+
+def repo_head_now(project):
+    """El commit en el que está el repositorio, medido como lo mide el comando."""
+    return subprocess.run(["git", "rev-parse", "HEAD"], cwd=project.root,
+                          text=True, capture_output=True,
+                          check=True).stdout.strip()
+
+
+def test_a_finished_handoff_tells_the_orchestrator_which_role_and_document(
+        project):
+    """S1: el orquestador recibe qué rol relevó y dónde está el documento.
+
+    Por la CLI: lo que se comprueba es lo que llega al terminal del orquestador,
+    no cómo llegó ahí.
+    """
+    team_registry(project)
+    document = reusable_handoff(project, role="worker_1",
+                                head=repo_head_now(project))
+
+    result = run_cli(project, "handoff", "run", "worker_1", "--use-existing",
+                     "--swap")
+
+    assert result.returncode == 0, result.stderr
+    assert sent(project) == [["t1", f"worker_1 handed off: read {document} and "
+                                    "continue from there."]]
+    # Lo que no ha medido no lo dice: el sha lo midió, y no aparece.
+    assert repo_head_now(project) not in sent(project)[0][1]
+
+
+def test_all_roles_hands_the_orchestrator_one_notice_naming_each_role(
+        project, monkeypatch):
+    """L5: un solo mensaje al final, para que el último rol no tape a los demás."""
+    team_registry(project, roles=("orchestrator", "worker_1", "worker_2"))
+    pinned_repository(project, monkeypatch)
+    notices = notice_sends(project, monkeypatch)
+
+    assert project.module.handoff_command.run(all_roles=True, timeout=0.2,
+                                              interval=0.01) == 0
+
+    assert len(notices) == 1
+    terminal, text = notices[0]
+    assert terminal == "t1"
+    for key in ("orchestrator", "worker_1", "worker_2"):
+        documents = handoff_documents_on_disk(project, role=key)
+        assert len(documents) == 1
+        assert key in text
+        assert str(documents[0]) in text
+
+
+def test_the_orchestrator_is_not_told_when_no_agent_is_there_to_read_it(
+        project, monkeypatch):
+    """S3: la guarda es un Pi vivo, no una tab que existe."""
+    team_registry(project)
+    silence_role(project, "tb1")
+    pinned_repository(project, monkeypatch)
+    notices = notice_sends(project, monkeypatch)
+
+    assert project.module.handoff_command.run(role="worker_1", timeout=0.2,
+                                              interval=0.01) == 0
+
+    assert notices == []
+    assert len(handoff_documents_on_disk(project, role="worker_1")) == 1
+
+
+def test_the_orchestrator_is_never_told_from_its_own_terminal(project, monkeypatch):
+    """S3: avisar al terminal que ejecuta el comando es hablarle a sí mismo."""
+    team_registry(project)
+    pinned_repository(project, monkeypatch)
+    notices = notice_sends(project, monkeypatch)
+    monkeypatch.setattr(project.module.handoff_command, "runs_inside",
+                        lambda terminal: terminal == "t1")
+
+    assert project.module.handoff_command.run(role="worker_1", timeout=0.2,
+                                              interval=0.01) == 0
+
+    assert notices == []
+
+
+def test_a_run_that_hands_nothing_off_tells_the_orchestrator_nothing(
+        project, monkeypatch):
+    """Un rol que ya tenía handoff válido no relevó: no hay nada que contar."""
+    team_registry(project)
+    pinned_repository(project, monkeypatch)
+    notices = notice_sends(project, monkeypatch)
+
+    assert project.module.handoff_command.run(role="worker_1", timeout=0.2,
+                                              interval=0.01) == 0
+    assert len(notices) == 1                      # el primero sí relevó
+    notices.clear()
+
+    assert project.module.handoff_command.run(role="worker_1", timeout=0.2,
+                                              interval=0.01) == 0
+    assert notices == []
+
+
+def test_a_notice_herdr_refuses_is_a_note_not_a_failure(project, monkeypatch,
+                                                        capsys):
+    """L7: el relevo terminó; que el aviso no llegue no lo vuelve un fallo."""
+    team_registry(project)
+    pinned_repository(project, monkeypatch)
+    notices = notice_sends(project, monkeypatch, accepted=False)
+
+    assert project.module.handoff_command.run(role="worker_1", timeout=0.2,
+                                              interval=0.01) == 0
+
+    assert len(notices) == 1
+    err = capsys.readouterr().err
+    assert "the orchestrator was not told" in err
+    assert "t1" in err
+    assert len(handoff_documents_on_disk(project, role="worker_1")) == 1
+
+
+def test_a_finished_handoff_leaves_the_focus_in_the_orchestrator(project,
+                                                                monkeypatch):
+    """S2: el foco termina en la tab del orquestador, el espacio primero."""
+    team_registry(project)
+    pinned_repository(project, monkeypatch)
+    notice_sends(project, monkeypatch)
+
+    assert project.module.handoff_command.run(role="worker_1", timeout=0.2,
+                                              interval=0.01) == 0
+
+    assert project.options_for("space.select") == [{"id": "sp01"}]
+    assert project.options_for("tab.select") == [{"id": "tb1"}]
+    assert select_calls(project) == ["space.select", "tab.select"]
+
+
+def test_with_all_the_focus_moves_once_after_the_last_role(project, monkeypatch):
+    """L5/S2: un solo salto, al final, a la tab que el orquestador tiene ahora."""
+    team_registry(project, roles=("orchestrator", "worker_1", "worker_2"))
+    pinned_repository(project, monkeypatch)
+    notices = notice_sends(project, monkeypatch)
+
+    assert project.module.handoff_command.run(all_roles=True, swap=True,
+                                              timeout=0.2, interval=0.01) == 0
+
+    assert select_calls(project) == ["space.select", "tab.select"]
+    orchestrator = project.registry()["herdr"]["tabs"]["orchestrator"]
+    assert orchestrator["tab_id"] != "tb1"        # la nueva, la que relevó
+    assert project.options_for("tab.select") == [{"id": orchestrator["tab_id"]}]
+    # El foco se mueve después del último relevo, no entre uno y otro.
+    commands = project.commands()
+    last_new = max(index for index, name in enumerate(commands)
+                   if name == "tab.new")
+    assert commands.index("space.select") > last_new
+    assert commands.index("tab.select") > last_new
+    # Y el aviso va al terminal que el orquestador tiene ahora, no al viejo.
+    assert [terminal for terminal, _ in notices] == [orchestrator["terminal_id"]]
+
+
+def test_a_run_that_hands_nothing_off_moves_no_focus(project, monkeypatch):
+    """S2 habla del final de un relevo: sin relevo no hay salto que dar."""
+    team_registry(project)
+    pinned_repository(project, monkeypatch)
+    notice_sends(project, monkeypatch)
+
+    assert project.module.handoff_command.run(role="worker_1", timeout=0.2,
+                                              interval=0.01) == 0
+    before = len(project.options_for("space.select"))
+    assert before == 1
+
+    assert project.module.handoff_command.run(role="worker_1", timeout=0.2,
+                                              interval=0.01) == 0
+    assert len(project.options_for("space.select")) == before
+    assert len(project.options_for("tab.select")) == before
+
+
+def test_the_focus_moves_even_when_the_orchestrator_has_no_agent_to_tell(
+        project, monkeypatch):
+    """S2 no tiene guarda: la guarda de S3 es del aviso, y el foco es del humano."""
+    team_registry(project)
+    silence_role(project, "tb1")
+    pinned_repository(project, monkeypatch)
+    notices = notice_sends(project, monkeypatch)
+
+    assert project.module.handoff_command.run(role="worker_1", timeout=0.2,
+                                              interval=0.01) == 0
+
+    assert notices == []
+    assert project.options_for("tab.select") == [{"id": "tb1"}]
+
+
+def test_a_focus_herdr_refuses_is_a_note_not_a_failure(project, monkeypatch,
+                                                      capsys):
+    """L7: que Herdr rechace el foco no deshace un relevo que terminó."""
+    team_registry(project)
+    pinned_repository(project, monkeypatch)
+    notice_sends(project, monkeypatch)
+    state = project.read_state()
+    state["select_fails"] = True
+    project.state.write_text(json.dumps(state))
+
+    assert project.module.handoff_command.run(role="worker_1", timeout=0.2,
+                                              interval=0.01) == 0
+
+    err = capsys.readouterr().err
+    assert "the focus did not move to the orchestrator" in err
+    assert len(handoff_documents_on_disk(project, role="worker_1")) == 1
 
 
 # --- retention: five consumed documents per role and author ------------------
