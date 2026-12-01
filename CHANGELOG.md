@@ -7,6 +7,17 @@ uses semantic versioning.
 
 ### Added
 
+- `torcha init` adopts the Pi session that is already open as the orchestrator
+  when the project has no team and exactly one live session has no role: the tab
+  is renamed to the name the configuration declares instead of a second tab being
+  created beside it. With several, the interview lists them with their `tab_id`
+  and the human chooses. A numeric tab is still never a role in a team that
+  already exists, and `--plain` adopts nothing.
+- `torcha handoff run` ends in the orchestrator: one notice per run naming the
+  roles that handed off and their documents — one message for `--all`, not one per
+  role — and the focus moves to its tab. The notice goes only to a terminal where
+  a Pi is running and never to the one that ran the command; a refusal is a note
+  and never changes the exit code.
 - `agents.json` carries `"schema": 1`, and a file without it is read as version
   1, so a project adopted before the field existed keeps working. A schema torcha
   does not read is refused with the version that arrived in the message; a
@@ -30,6 +41,10 @@ uses semantic versioning.
   `torcha start`.
 - `registry.json` no longer records a `version` that nothing read. It is machine
   state and never committed, so nothing published changes shape.
+- `max_tabs` is documented as the ceiling of a team — 10 by default — and a
+  project is one Herdr space. The path that generates a team from roles a project
+  declares in files now names the roles a limit leaves out instead of dropping
+  them in silence, as the live-tabs path already did.
 
 ### Fixed
 
