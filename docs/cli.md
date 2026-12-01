@@ -116,6 +116,16 @@ with their `tab_id` and the human chooses, renaming the one they want. A numeric
 tab is still never a role in a team that already exists, and `--plain` adopts
 nothing.
 
+`max_tabs` is the ceiling of a team and defaults to 10. It applies wherever a team
+is generated — the tabs already on screen and the roles a project declares in
+files — and every role a limit leaves out is named, with the key that raises it: a
+role dropped in silence is a role nobody adopts. A project that needs more than
+that is outside the contract, not a configuration waiting to be discovered.
+
+A project has **one** Herdr space. When several spaces point at the same folder,
+`init` names them and changes nothing rather than picking one: guessing which
+space is current is worse than asking.
+
 Before the interview, when the terminal is interactive, `--plain` is not given and
 some of those roles still have no agent, `init` lists them and asks once:
 

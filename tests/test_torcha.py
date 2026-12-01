@@ -7565,3 +7565,20 @@ def test_a_broken_walk_does_not_freeze_the_terminal_for_the_run(project, monkeyp
     assert herdr.own_terminal() is None      # the walk broke before the match
     assert herdr._ancestors is None          # the walk is not remembered
     assert herdr.own_terminal() == "t-x"     # nor is the answer it produced
+
+
+def test_the_declared_agents_limit_names_what_it_leaves_out(project, capsys):
+    """S1: no cut is silent, whichever way the team was generated."""
+    from types import SimpleNamespace
+    candidates = [SimpleNamespace(name=f"Role {n}", role=f"Does {n}.")
+                  for n in range(1, 13)]
+
+    tabs = project.module.discovery.choose(candidates, max_tabs=10)
+
+    assert len(tabs) == 10
+    err = capsys.readouterr().err
+    # Nadie gana la elección de orquestador con estos nombres, así que el
+    # orquestador es sintético: 9 declarados entran y 3 se quedan fuera.
+    assert ("The limit of 10 tabs leaves out 3 declared role(s): "
+            "Role 10, Role 11, Role 12") in err
+    assert "max_tabs" in err
