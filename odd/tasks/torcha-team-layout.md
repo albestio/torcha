@@ -21,8 +21,8 @@ Observable: after `init`, `git status` shows `.torcha/agents.json` as committabl
 
 | ID | Specs | State | Commit | Task |
 | --- | --- | --- | --- | --- |
-| L1 | S1, S2 | pending | - | Author resolution, nested per-author paths, recursive readers, optional author field. |
-| L2 | S3, S4 | pending | - | Retention of five consumed documents per role and author, and the `.gitignore` written by `init`. |
+| L1 | S1, S2 | done | `9f7ba09` | Author resolution, nested per-author paths, recursive readers, optional author field. |
+| L2 | S3, S4 | done | `16ec9b0` | Retention of five consumed documents per role and author, and the `.gitignore` written by `init`. |
 
 ## Log
 
@@ -31,3 +31,10 @@ Observable: after `init`, `git status` shows `.torcha/agents.json` as committabl
 (b) "5 por rol y autor, poda al escribir" — five consumed documents kept per pair, pruned when a new one is written, announced each time.
 
 Context for both: `.torcha/` mixes shared truth (`agents.json`), history (`handoffs/`) and machine state (`registry.json` with tab ids and pids, the rendered bootstraps, `last-ls.json`), so committing it as it stands guarantees a conflict on every pull even when nobody touches the team.
+
+L2 (reconciled 2026-12-01): the table said `pending` for L1 and L2 while the code
+had carried both for days — author resolution with nested per-author paths and
+recursive readers (`9f7ba09`), retention of five consumed documents per role and
+author, and the `.gitignore` `init` writes (`16ec9b0`). Both states are corrected
+here rather than left as a document that disagrees with its own repository: a
+`pending` line over finished work is how the next reader duplicates it.

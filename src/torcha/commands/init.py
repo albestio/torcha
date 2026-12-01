@@ -111,6 +111,11 @@ IGNORED_ENTRIES = ("registry.json", "bootstrap/", "proposals/", "last-ls.json",
 
 `agents.json` and `handoffs/` are the shared truth and the history: they are not
 here on purpose, because a team commits them.
+
+`state/` is legacy and stays on purpose: 0.2.0 kept its baselines there, nothing
+writes it now, and dropping the entry would make those files committable in a
+project that still has them. It is ignored because it is machine-local, which is
+true whether or not anything writes it today.
 """
 
 
