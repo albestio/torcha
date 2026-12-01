@@ -15,6 +15,8 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from .config import MAX_TABS
+from . import project
+from .output import note
 
 # (relative directory, glob, source label, scope)
 SOURCES = [
@@ -223,6 +225,7 @@ def choose(candidates: list[Candidate], max_tabs: int = MAX_TABS) -> list[dict[s
     ranked = [(orchestrator_score(c), index, c) for index, c in enumerate(candidates)]
     best = max(ranked, key=lambda item: (item[0], -item[1])) if ranked else None
     orchestrator = best[2] if best and best[0] > 0 else None
+    dropped: list[Candidate] = []
 
     tabs = [{
         "key": "orchestrator",
@@ -232,12 +235,22 @@ def choose(candidates: list[Candidate], max_tabs: int = MAX_TABS) -> list[dict[s
     taken = {"orchestrator"}
 
     for candidate in candidates:
-        if len(tabs) >= max_tabs:
-            break
+        # El orquestador ya está en `tabs`: no se descarta, se salta. Comprobarlo
+        # antes del límite evita contarlo como rol que se queda fuera.
         if orchestrator is not None and candidate is orchestrator:
+            continue
+        if len(tabs) >= max_tabs:
+            dropped.append(candidate)
             continue
         label = role_name(candidate.name, namespace)
         key = _unique(slug(label), taken)
         taken.add(key)
         tabs.append({"key": key, "name": label, "role": candidate.role})
+    # Recortar sin decirlo deja fuera un rol que el proyecto declaró y nadie se
+    # entera: el mismo defecto que `live._cut_by_limit` existe para parar, aquí
+    # con los agentes que están en ficheros en vez de en tabs.
+    if dropped:
+        note(f"The limit of {max_tabs} tabs leaves out {len(dropped)} declared "
+             f"role(s): {', '.join(c.name for c in dropped)}. Raise it with "
+             f"'max_tabs' in {project.CONFIG_FILE}.")
     return tabs
