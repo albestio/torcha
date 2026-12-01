@@ -193,14 +193,49 @@ def _parent_pid(pid: int) -> int | None:
         return None
 
 
+# The parent chain of this process, and the terminal it runs in, are one answer
+# about one tree: the pids above us do not change while a command runs, and the
+# terminal is found by looking for one of them. Both used to be bought with a
+# fresh process every time `own_terminal` was asked -- `live.own_tab` and `init`
+# ask it several times in one run -- so the answer is remembered here, in this
+# module's globals.
+#
+# Why that is one run and not longer: the globals are the memory of the process
+# running the command, and a command is exactly one process (`python -m
+# torcha`). Nothing is written to disk, to the environment or to any file the
+# next command could read, so the next run starts with an empty module and asks
+# the tree again: a value that outlived the run would report a workspace that
+# has moved. `test_a_new_run_asks_the_tree_again` holds that boundary.
+#
+# Only an answer is remembered. A question nobody answered -- `ps` failed, or
+# herdr-core did not list its terminals -- is asked again on the next call,
+# because the failure may be the temporary thing the next attempt does not meet.
+_ancestors: frozenset[int] | None = None
+
+_UNKNOWN = object()
+_own_terminal_answer: str | None | object = _UNKNOWN
+
+
 def ancestor_pids() -> set[int]:
-    """This process and every parent up to init."""
+    """This process and every parent up to init.
+
+    Answered once per run: the chain cannot change while the command runs, so a
+    second walk would spend one `ps` per ancestor to reach the same set.
+    """
+    global _ancestors
+    if _ancestors is not None:
+        return set(_ancestors)
     pids: set[int] = set()
     pid = os.getpid()
     while pid and pid > 1 and pid not in pids:
         pids.add(pid)
-        pid = _parent_pid(pid)
-    return pids
+        parent = _parent_pid(pid)
+        if parent is None:
+            # Incomplete: not remembered, so the next call may finish the walk.
+            return pids
+        pid = parent
+    _ancestors = frozenset(pids)
+    return set(pids)
 
 
 def own_terminal() -> str | None:
@@ -208,7 +243,15 @@ def own_terminal() -> str | None:
 
     herdr-core reports no pid in `ls`, so candidates are narrowed by cwd first and
     only those are asked for their foreground pid.
+
+    Answered once per run: same tree, same workspace, so the listing and the
+    foreground pid of every candidate would be bought a process at a time to
+    reach the same answer.
     """
+    global _own_terminal_answer
+    if _own_terminal_answer is not _UNKNOWN:
+        return (_own_terminal_answer
+                if isinstance(_own_terminal_answer, str) else None)
     ancestors = ancestor_pids()
     try:
         result = run_hc(["ls"])
@@ -224,13 +267,17 @@ def own_terminal() -> str | None:
     if not isinstance(terminals, list):
         return None
     here = str(project.PROJECT_DIR)
+    found: str | None = None
     for terminal in terminals:
         if not isinstance(terminal, dict) or terminal.get("cwd") != here:
             continue
         address = terminal.get("address")
         if isinstance(address, str) and terminal_pid(address) in ancestors:
-            return address
-    return None
+            found = address
+            break
+    # An answer, even when it is "none of these": the listing was read.
+    _own_terminal_answer = found
+    return found
 
 
 def tab_of_terminal(terminal_id: str) -> dict[str, Any] | None:

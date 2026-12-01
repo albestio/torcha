@@ -66,7 +66,7 @@ notices the tree being asked twice, because a cache nobody tests is a bug with a
 delay. Nothing may be cached across runs: a command is one process, and a value
 that outlives it would report a workspace that has moved.
 
-L5 (measurement, the answer to S2): taken on this branch before any change.
+L7 (measurement, the detail behind L5): taken on this branch before any change.
 `uv run pytest -q --durations=25`: **350 passed in 86.53 s**. A second run asking
 for every duration (`--durations=0 --durations-min=0`) took 87.82 s and splits
 into 78.1 s of test bodies, 9.5 s of setup and 0.0 s of teardown; the median test
@@ -131,3 +131,32 @@ every `init()`, `status`, `ls` and `start`, many times per run. `own_terminal()`
 (`:206`, called from `live.own_tab`:142 and `commands/init.py:574`) walks the
 parent chain with one `ps` per ancestor — six deep here — for every `hc ls` it
 needs, which is why one `init()` pays 16 `ps` and 18 `hc`.
+
+L8 (T2, the result of L6): the parent chain is asked once per run and the
+terminal lookup once per run, both remembered only as answers — a failed `ps` or
+an unreadable `hc ls` is asked again next time, and nothing survives the process,
+which is the run. Measured with the same throwaway plugin on the same machine,
+one `init()`:
+
+| | total | `ps` | `hc` | `herdr-app` | `git` |
+| --- | --- | --- | --- | --- | --- |
+| before | 42 (40 in the body) | 16 | 18 | 5 | 3 |
+| after | 28 (26 in the body) | 8 | 12 | 5 | 3 |
+
+Whole suite, test bodies only: 4,875 → 3,536 spawns. Wall time with the same
+350 tests: **86.66 s → 71.47 s**. With the three new tests, 353 pass in 73.03 s.
+
+What is deliberately still expensive, and why: `hc get <terminal>` is still asked
+twice per terminal in one `init()` (once by `own_terminal`, once by `init`
+reading each tab's foreground pid, `commands/init.py:926`) — two different
+questions about the same terminal, and the second is outside this unit's
+surfaces. `herdr-app ls` still runs 3 times per `init()` because each re-reads
+the workspace after a mutation, which is exactly the "workspace that has moved"
+case that must not be cached.
+
+L9 (the boundary, and the one place it is thinner than it looks): the memo is a
+module global, so it is one run because a command is one process. The suite's
+fixtures reload the module per test, which is why 353 tests share it without
+diverging; two commands in one interpreter would reuse the first's answers, and
+an entry point that ever does that needs an explicit reset. `test_a_new_run_asks_
+the_tree_again` runs two real processes and holds today's boundary.
