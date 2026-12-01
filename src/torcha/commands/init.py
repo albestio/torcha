@@ -17,7 +17,7 @@ from .. import templates
 from ..bootstrap import pi_argv, write_bootstrap_files
 from ..config import (SINGLE_ROLE_TABS, configured_max_tabs, default_config,
                       load_config, write_default_config)
-from ..discovery import choose, role_name, scan, slug
+from ..discovery import choose, scan
 from ..errors import TorchaError
 from ..git import ensure_git_repo
 from ..herdr import (extract_tab_ids, first_string, get_spaces,
@@ -26,7 +26,7 @@ from ..herdr import (extract_tab_ids, first_string, get_spaces,
                      terminal_pid, wait_for_apps)
 # La tab que ejecuta el comando. `discover` necesita la misma búsqueda, así que
 # vive en `live`; el nombre se queda local porque es el que la suite intercepta.
-from ..live import (inspect_space, names_the_role, outside_team,
+from ..live import (inspect_space, outside_team,
                     own_tab as _own_tab, proposal_from_live,
                     report_tabs_without_agent, role_tabs, skeleton_from_live)
 from ..commands.discover import live_payload
@@ -40,6 +40,12 @@ from .init_launch import (_count_word, _maybe_bring_up_agents, _planned_tabs,
 # el mismo nombre y en el mismo punto que cuando vivía aquí.
 from .init_adoption import (_adopt_open_session, _own_tab_id_from,
                             _tab_role_cell)
+# Los ayudantes del equipo viven en el suyo: este comando los pide por el mismo
+# nombre y en el mismo punto que cuando vivían aquí.
+from .init_team import (IGNORED_ENTRIES, _missing_fields,
+                        _orchestrator_refusal, _pending_keys,
+                        load_config_default_executable, match_tab_entry,
+                        proposed_sessions, write_ignore_file)
 
 def initial_tabs(candidates,
                  seen: set[tuple[str, str | None]] | None = None
@@ -82,114 +88,15 @@ def initial_tabs(candidates,
     return [dict(tab) for tab in SINGLE_ROLE_TABS], "a single role (no team was chosen)"
 
 
-def match_tab_entry(label: str, tabs: list[dict], claimed: set[str]):
-    """Find the Herdr tab for a configured label: by name first, then by role.
-
-    Without the second step, a config seeded from the live workspace with role
-    names would not recognise a tab called "Lead" and would create a duplicate,
-    losing the session the human wanted to keep.
-    """
-    for candidate in tabs:
-        if (tab_id(candidate) or "") in claimed:
-            continue
-        if (tab_name(candidate) or "").casefold() == label.casefold():
-            return candidate
-    wanted = slug(role_name(label))
-    for candidate in tabs:
-        if (tab_id(candidate) or "") in claimed:
-            continue
-        tab_label = tab_name(candidate) or ""
-        if wanted == "orchestrator" and names_the_role(tab_label):
-            return candidate
-        if slug(role_name(tab_label)) == wanted:
-            return candidate
-    return None
-
-
 SETUP_SKILL = Path(__file__).resolve().parent.parent / "skills" / "setup" / "SKILL.md"
-
-IGNORED_ENTRIES = ("registry.json", "bootstrap/", "proposals/", "last-ls.json",
-                   "state/", "local.json")
-"""What lives in `.torcha/` only on this machine, and must never be committed.
-
-`agents.json` and `handoffs/` are the shared truth and the history: they are not
-here on purpose, because a team commits them.
-
-`state/` is legacy and stays on purpose: 0.2.0 kept its baselines there, nothing
-writes it now, and dropping the entry would make those files committable in a
-project that still has them. It is ignored because it is machine-local, which is
-true whether or not anything writes it today.
-"""
-
 
 def ignore_file_content() -> str:
     """The exact body of `.torcha/.gitignore`: one machine-local entry per line."""
     return "".join(f"{entry}\n" for entry in IGNORED_ENTRIES)
 
 
-def write_ignore_file() -> Path | None:
-    """Write `.torcha/.gitignore`, and leave it alone when it is already right.
-
-    The rule travels with the directory instead of depending on the project's own
-    ignore file, and rewriting an identical file on every run would show up as a
-    change that never happened. Returns the path only when it wrote something.
-    """
-    path = project.TORCHA_DIR / ".gitignore"
-    content = ignore_file_content()
-    if path.exists():
-        try:
-            if path.read_text(encoding="utf-8") == content:
-                return None
-        except OSError:
-            pass
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(content, encoding="utf-8")
-    return path
-
-
-def proposed_sessions() -> dict[str, str]:
-    """Session ids the interview collected. Ignored if absent; validated if not."""
-    path = project.TORCHA_DIR / "proposals" / "sessions.json"
-    if not path.exists():
-        return {}
-    try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
-        note(f"Could not read {path}: it is ignored and the sessions will "
-             "not be resumed.")
-        return {}
-    if not isinstance(data, dict):
-        return {}
-    result = {}
-    for key, value in data.items():
-        try:
-            uuid.UUID(str(value))
-        except ValueError:
-            note(f"invalid session_id for {key!r}: it is ignored.")
-            continue
-        result[str(key)] = str(value)
-    return result
-
-
 # The fields a role carries prose in: either one being empty leaves it pending.
 ROLE_FIELDS = ("role", "instructions")
-
-
-def _missing_fields(tab: dict) -> list[str]:
-    """The fields of a role that still carry no text.
-
-    The test is emptiness, not the wording: `initial_tabs` and `discover` write
-    a `role` nobody chose and leave `instructions` empty, and such a role is as
-    unfinished as one with no `role` at all.
-    """
-    return [field for field in ROLE_FIELDS
-            if not str(tab.get(field) or "").strip()]
-
-
-def _pending_keys(tabs: list) -> list[str]:
-    """Keys with an empty `role` or an empty `instructions`: still to be written."""
-    return [str(tab.get("key")) for tab in tabs
-            if isinstance(tab, dict) and _missing_fields(tab)]
 
 
 def unfilled_roles() -> list[str]:
@@ -208,24 +115,6 @@ def unfilled_roles() -> list[str]:
     if not isinstance(tabs, list):
         return []
     return _pending_keys(tabs)
-
-
-def _orchestrator_refusal(tabs: list[dict]) -> str | None:
-    """Why this skeleton cannot be written, or None.
-
-    The loader rejects a configuration whose first tab is not the orchestrator,
-    so writing one only moves the failure further away. The role cannot be
-    synthesised here: the only live tab that names it may be the one running
-    this command, and that tab is never a role.
-    """
-    first = str(tabs[0].get("key")) if tabs else ""
-    if first == "orchestrator":
-        return None
-    return (f"The configuration skeleton would start with '{first}', and a "
-            "configuration whose first tab is not 'orchestrator' is rejected "
-            "when it is read. The tab running this command cannot be a role, so "
-            "no live tab names the coordinating role: run 'torcha init' from a "
-            "tab that is not part of the team. Nothing was written.")
 
 
 @dataclass(frozen=True)
@@ -521,15 +410,6 @@ def start_interview(candidates,
              f"{', '.join(pending)}")
     return Interview(ran=True, pending=tuple(pending),
                      launched=tuple(launched.items()))
-
-
-def load_config_default_executable() -> str:
-    """The configured pi executable without requiring a full config."""
-    try:
-        return json.loads(project.CONFIG_FILE.read_text(encoding="utf-8")) \
-            .get("pi", {}).get("executable", "pi")
-    except (OSError, json.JSONDecodeError, AttributeError):
-        return "pi"
 
 
 def init(plain: bool = False, as_json: bool = False) -> int:

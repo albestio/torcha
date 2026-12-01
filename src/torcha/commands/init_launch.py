@@ -12,6 +12,7 @@ from ..commands.discover import live_payload
 # operación, no una por comando. Se importa en vez de copiarse para que las dos
 # rutas cierren, creen y resuelvan los ids de la misma manera.
 from ..commands.start import BOOTSTRAP_DISABLED, _close_tab, _create_tab
+from ..commands.init_team import match_tab_entry
 from ..config import load_config
 from ..errors import TorchaError
 from ..herdr import tab_id, wait_for_agent
@@ -197,10 +198,6 @@ def _planned_tabs(tabs_config: list[dict], current_tabs: list[dict],
     The `claimed` set is rebuilt instead of shared with the loop: asking about a
     count needs a pure answer, and the loop keeps its own.
     """
-    # `match_tab_entry` es un ayudante del equipo y se queda en `init` hasta su
-    # propia rebanada; se importa aquí porque `init` importa este módulo.
-    from .init import match_tab_entry
-
     planned: list[dict] = []
     claimed: set[str] = set()
     for index, item in enumerate(tabs_config):
