@@ -3,6 +3,24 @@
 Notable changes to torcha. The format follows Keep a Changelog and the project
 uses semantic versioning.
 
+## [0.6.1] - 2026-12-02
+
+### Changed
+
+- The PyPI distribution is `torcha-cli`: `torcha` there belongs to an unrelated
+  module published in 2022. The command is still `torcha` and the import is still
+  `torcha` — the distribution name is the only difference.
+- `commands/init.py` is split into the jobs it does — the team, the adoption of
+  the session already open, and the launches — 1,106 → 714 lines. No message, no
+  option and no behaviour changed.
+- A tag now publishes the wheel and the sdist on its GitHub release, built from
+  that revision, with the changelog section as the release notes.
+
+### Added
+
+- PyPI publishing, wired and off. An OIDC trusted publisher plus one repository
+  variable turn it on; until then a release skips the step instead of failing.
+
 ## [0.6.0] - 2026-12-01
 
 ### Added
