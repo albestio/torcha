@@ -3,7 +3,7 @@ requires = ["hatchling"]
 build-backend = "hatchling.build"
 
 [project]
-name = "torcha"
+name = "torcha-cli"
 description = "Bootstrap a team of Pi coding agents in Herdr workspaces"
 readme = "README.md"
 requires-python = ">=3.10"

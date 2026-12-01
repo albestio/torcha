@@ -10,10 +10,12 @@ on:
   push:
     tags: ["v*"]
 
-# Escribir en el repositorio es exactamente lo que un release necesita: crear el
-# release y adjuntar ficheros. Nada más.
+# Escribir en el repositorio es lo que un release necesita: crear el release y
+# adjuntar ficheros. `id-token` es lo que permite publicar en PyPI sin token: el
+# workflow se identifica ante PyPI con un token OIDC de vida corta.
 permissions:
   contents: write
+  id-token: write
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -24,6 +26,9 @@ jobs:
   release:
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    # El entorno es el que PyPI exige para confiar en el workflow: la identidad se
+    # demuestra con un token OIDC, no con una contraseña guardada en secrets.
+    environment: pypi
 
     steps:
       - uses: actions/checkout@v7
@@ -109,3 +114,12 @@ jobs:
           fi
           gh release view "$tag" --json url,assets \
             --jq '.url, (.assets[] | .name)'
+
+      - name: Publish to PyPI
+        # Apagado a propósito. Publicar exige que exista un *pending trusted
+        # publisher* en PyPI para este repositorio y este workflow, y eso lo crea
+        # una persona con su cuenta y su 2FA. Mientras la variable del repositorio
+        # no diga `true`, este paso no se ejecuta y el release no puede fallar por
+        # una configuración que no está.
+        if: vars.PUBLISH_TO_PYPI == 'true'
+        run: uv publish --trusted-publishing always dist/*
