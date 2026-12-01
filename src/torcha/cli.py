@@ -84,7 +84,9 @@ def main() -> int:
                                 help="Project directory (the current one by default).")
     handoff_sub = handoff_parser.add_subparsers(dest="handoff_command")
     run_parser = handoff_sub.add_parser(
-        "run", help="Ask an agent for its handoff and validate it.")
+        "run", help="Ask an agent for its handoff and validate it. A run that "
+                    "wrote a document tells the orchestrator and leaves the "
+                    "focus in its tab.")
     run_parser.add_argument("role", nargs="?", help="Role in the registry.")
     run_parser.add_argument("--all", action="store_true",
                             help="Every role, in sequence.")
