@@ -76,6 +76,10 @@ RELEVO = (
     "- `objective` and `current_state`: one sentence each.\n"
     "- `completed`, `in_progress`, `next_actions`, `decisions`, `blockers`: "
     "lists of strings.\n"
+    "- If this session keeps a TODO list, `next_actions` is where it goes: "
+    "every item still open, in the order you would do them, and "
+    "`in_progress` holds the one you are on. A list that lives only in this "
+    "session dies with it.\n"
     "- `files_touched`: list of OBJECTS, one per file: "
     '{{"path": "relative/path", "reason": "why you touched it"}}.\n'
     "- `engram_refs`: list of STRINGS, the Engram keys you cite.\n"

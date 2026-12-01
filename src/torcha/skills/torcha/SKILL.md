@@ -78,6 +78,12 @@ measured its `git` block. Fill it in place, in the documented shape:
 | `validation` | object with two lists of strings: `commands_run` and `results` |
 | `git` | measured by torcha; never edit it |
 
+**Your TODO list belongs in `next_actions`.** If this session keeps one, every
+item still open goes there, in the order you would do them, and `in_progress`
+holds the one you were on. Nothing outside this session can read your list: a
+successor that is not handed it cannot resume it, and the document is the only
+thing that crosses.
+
 Then validate it yourself:
 
 ```bash
