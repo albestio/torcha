@@ -1088,3 +1088,18 @@ def test_the_declared_agents_limit_names_what_it_leaves_out(project, capsys):
     assert ("The limit of 10 tabs leaves out 3 declared role(s): "
             "Role 10, Role 11, Role 12") in err
     assert "max_tabs" in err
+
+
+def test_the_readme_installs_the_version_the_tree_declares():
+    """Un enlace de instalación a otra versión es un 404 con buena prosa."""
+    import re
+    from support import REPO_ROOT
+
+    readme = (REPO_ROOT / "README.md").read_text()
+    urls = re.findall(r"releases/download/v(\d+\.\d+\.\d+)/(\S+\.whl)", readme)
+    assert urls, "the README no longer offers a release to install"
+    version = REPO_ROOT.joinpath("src/torcha/__init__.py").read_text()
+    version = re.search(r'__version__ = "(\d+\.\d+\.\d+)"', version).group(1)
+    for tagged, asset in urls:
+        assert tagged == version, f"README installs v{tagged}, the tree is {version}"
+        assert asset == f"torcha_cli-{version}-py3-none-any.whl", asset
