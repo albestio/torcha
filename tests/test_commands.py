@@ -1064,6 +1064,14 @@ def test_the_relevo_message_pins_the_git_block(project):
     assert "`git` is measured by torcha and must not be edited" in text
 
 
+def test_the_relevo_message_says_where_the_todo_list_goes(project):
+    """Una lista que solo vive en la sesión muere con ella: hay que pedirla."""
+    text = project.module.handoff_command.RELEVO.format(path="/tmp/h.json")
+    assert "TODO list" in text
+    assert "`next_actions` is where it goes" in text
+    assert "dies with it" in text
+
+
 def test_handoff_run_writes_and_validates_a_handoff(project, monkeypatch):
     handoff_registry(project)
     seed_live(project, [live_tab("tb1", "Orquestador", "t1", pid=500)])
