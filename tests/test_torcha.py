@@ -5217,6 +5217,91 @@ def test_a_workspace_inside_the_team_says_nothing_extra(project, capsys):
     assert "outside the team" not in capsys.readouterr().out
 
 
+# --- one run, one answer about the process tree -----------------------------
+
+
+def what_one_init_asks(project, monkeypatch):
+    """One `init()`, and every question it asks about the tree it runs in.
+
+    A parent pid is counted where the walk asks `ps` for it and a herdr-core
+    question where the lookup asks `hc`, so asking the same thing twice shows up
+    as the same pid or the same argv twice. Both wrappers answer for real.
+    """
+    herdr = project.module.herdr
+    parents: list[int] = []
+    asked_parent = herdr._parent_pid
+
+    def counting_parent_pid(pid):
+        parents.append(pid)
+        return asked_parent(pid)
+
+    monkeypatch.setattr(herdr, "_parent_pid", counting_parent_pid)
+    asks: list[list[str]] = []
+    answered = herdr.run_hc
+
+    def counting_run_hc(args):
+        asks.append(list(args))
+        return answered(args)
+
+    monkeypatch.setattr(herdr, "run_hc", counting_run_hc)
+    space = team_space(str(project.root))
+    project.state.write_text(json.dumps({"spaces": [space], "calls": []}))
+
+    assert project.module.init() == 0
+    return parents, asks
+
+
+def test_one_run_asks_each_parent_pid_once(project, monkeypatch):
+    """A ppid cannot change while the command runs, so asking it twice buys nothing.
+
+    One `init()` identifies its own terminal several times -- the proposal, the
+    interview and the report at the end -- and each of those walked the chain
+    with one `ps` per ancestor: the same pids, the same answers, one process a
+    piece. The walk is not cached across runs (a command is one process), so
+    this asserts it is not repeated inside one.
+    """
+    parents, _ = what_one_init_asks(project, monkeypatch)
+
+    assert parents, "the run did not walk its parent chain at all"
+    assert len(parents) == len(set(parents)), parents
+
+
+def test_one_run_looks_its_own_terminal_up_once(project, monkeypatch):
+    """The listing behind that lookup is a process too, and it answers the same."""
+    _, asks = what_one_init_asks(project, monkeypatch)
+
+    assert [ask for ask in asks if ask == ["ls"]]
+    assert len([ask for ask in asks if ask == ["ls"]]) == 1
+
+
+def test_a_new_run_asks_the_tree_again(project, tmp_path, monkeypatch):
+    """A command is one process, and the next one inherits no answer from it.
+
+    A workspace can move between runs: a terminal recorded in one would make the
+    next command report a window that is no longer there. Two real commands, two
+    processes of their own, each walking the chain: `ps` counts the walks here
+    instead of the suite's own parent tree, so the count is what the runs asked.
+    """
+    counting = tmp_path / "counting-ps"
+    counting.mkdir()
+    walked = tmp_path / "ps.log"
+    fake = counting / "ps"
+    fake.write_text('#!/bin/sh\nprintf "%s\\n" "$*" >> "$PS_LOG"\necho 1\n')
+    fake.chmod(0o755)
+    monkeypatch.setenv("PS_LOG", str(walked))
+
+    space = team_space(str(project.root))
+    project.state.write_text(json.dumps({"spaces": [space], "calls": []}))
+    write_registry(project)
+    path = os.pathsep.join([str(counting), str(project.bin_dir),
+                            os.environ["PATH"]])
+
+    for _ in range(2):
+        assert run_cli(project, "ls", path=path).returncode == 0
+
+    assert len(walked.read_text().splitlines()) == 2
+
+
 # --- the main session -------------------------------------------------------
 
 
@@ -6952,3 +7037,31 @@ def test_the_memory_check_and_the_offer_are_documented(project):
     assert "engram setup pi" in readme
     assert "brew install gentleman-programming/tap/engram" in readme
     assert ENGRAM_GO in readme
+
+
+def _fixed_hc(monkeypatch, herdr, cwd, pid):
+    """Answer `hc ls`/`hc get` from a fixed listing, without a process."""
+    def fake(args):
+        if args == ["ls"]:
+            payload = {"terminals": [{"address": "t-x", "cwd": cwd}]}
+        else:
+            payload = {"foreground": {"pid": pid}}
+        return subprocess.CompletedProcess(["hc", *args], 0, json.dumps(payload), "")
+    monkeypatch.setattr(herdr, "run_hc", fake)
+
+
+def test_a_broken_walk_does_not_freeze_the_terminal_for_the_run(project, monkeypatch):
+    """L8: a failed ps is asked again, so one bad pid cannot decide the run."""
+    herdr = project.module.herdr
+    _fixed_hc(monkeypatch, herdr, str(project.root), os.getppid())
+    real, seen = herdr._parent_pid, []
+
+    def flaky(pid):
+        seen.append(pid)
+        return None if len(seen) == 1 else real(pid)
+
+    monkeypatch.setattr(herdr, "_parent_pid", flaky)
+
+    assert herdr.own_terminal() is None      # the walk broke before the match
+    assert herdr._ancestors is None          # the walk is not remembered
+    assert herdr.own_terminal() == "t-x"     # nor is the answer it produced
