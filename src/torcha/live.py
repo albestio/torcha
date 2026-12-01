@@ -152,9 +152,29 @@ def role_tabs(tabs: list[LiveTab], own_tab_id: str | None = None) -> list[LiveTa
     orchestrator all have to ignore the same tabs, or they disagree about who
     the team is; the tab running the command is excluded because it is the setup
     terminal, not a role.
+
+    A tab Herdr still names after its number is not a role here, and that stays
+    true for a team that exists: `career-ops` must not gain a role called "7".
+    The one exception is named below, in `orchestrator_candidates`, and the
+    caller decides when it applies.
     """
     return [tab for tab in tabs
             if tab.renamed and not is_setup_tab(tab)
+            and (own_tab_id is None or tab.tab_id != own_tab_id)]
+
+
+def orchestrator_candidates(tabs: list[LiveTab], own_tab_id: str | None = None
+                            ) -> list[LiveTab]:
+    """Live sessions with no role that could take the orchestrator slot.
+
+    The narrow exception to `role_tabs`: a tab Herdr still names after its number
+    carries no role, but on a project with no `agents.json` and no role tab it is
+    the only session that can hold context about the project, and the human is
+    already sitting in it. Nothing here decides: with one candidate the caller
+    adopts it, with several the human chooses, and a bare shell is not a session.
+    """
+    return [tab for tab in tabs
+            if not tab.renamed and tab.has_agent
             and (own_tab_id is None or tab.tab_id != own_tab_id)]
 
 

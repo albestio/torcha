@@ -30,6 +30,15 @@ S6. The interview offers the choice between several roles in several tabs and a
 single role that only manages handoffs: "dar la opción al usuario de si quiere
 varios roles con tabs o solo gestión de handoff en único rol".
 
+S7. A project with no team adopts the Pi session that is already open instead of
+creating a new tab beside it: "Se debería haber integrado esa sesión abierta como
+orquestador, ya que es la única que podía tener cierto contexto inicial sobre el
+proyecto en su sesión".
+
+S8. With more than one live session and no role, the interview lists them and the
+human decides: "Una sola sesión viva: se adopta como orquestador sin preguntar.
+Varias: la entrevista las lista con su tab_id y decide el humano."
+
 ## Tasks
 
 | ID | Spec | Route | Commit |
@@ -39,6 +48,8 @@ varios roles con tabs o solo gestión de handoff en único rol".
 | T3 | S6 | inline | `f49d47b` |
 | T4 | S3 | inline | `9364806` |
 | T5 | S1-S6 | inline | `docs: describe what init does on a new project` |
+| T6 | S7, S8 | worker | `fix: a new project adopts the session that is already open` |
+| T7 | S1-S8 | inline | `docs: describe what init does with a session that is already open` |
 
 ## Log
 
@@ -133,3 +144,37 @@ through `preflight.read_answer()`, which turns EOF into an empty answer, so ever
 site keeps the default it already documented instead of ending the run with an
 empty `ERROR: `. The call-up offer was the one the verification found reachable;
 the memory and install offers had the same shape and the same crash.
+
+L13 (the human, reporting the defect in a real run, verbatim):
+
+> Tenía en una carpeta un proyecto sin iniciar Torcha. Tenía abierta una sesión
+> en Pi vacía, y abrí otra tab para lanzar el torcha init. La entrevista ocurrió
+> en la tab de Torcha, pero al decidir los roles, no se aprovechó la sesión que
+> estaba abierta (no se le asignó el rol de orquestador), y se abrieron varios
+> tabs, dejando una tab con pi abierto y vacío.
+> Se debería haber integrado esa sesión abierta como orquestador, ya que es la
+> única que podía tener cierto contexto inicial sobre el proyecto en su sesión
+
+L14 (the human, choosing how the session is picked, verbatim): "Automático si
+hay una; si hay varias, pregunta" — "Una sola sesión viva: se adopta como
+orquestador sin preguntar. Varias: la entrevista las lista con su tab_id y decide
+el humano. Cero adivinación."
+
+L15 (evidence, two separate faults): (1) `role_tabs` (`live.py:120`) is
+`tab.renamed and tab.has_agent`, and `is_renamed` (`live.py:52-56`) is false for
+Herdr's numeric default name, so a live session nobody renamed is never a
+candidate — the rule that keeps Herdr's default tab out of a team also throws away
+the one session that has context. (2) Even with the predicate relaxed the
+interview could not use it: the greenfield branch of `_interview_prompt` prints no
+tab table at all, although `live_payload` (`commands/discover.py:44-50`) already
+carries `tab_id`, `terminal_id`, `renamed` and `app` for every tab. Both must be
+fixed in the same unit: relaxing the predicate without showing the session leaves
+the interview unable to assign it a role.
+
+L16 (decision, scope of the relaxed rule): `role_tabs` keeps its meaning for
+teams that already exist — a numeric tab must not become a role in `career-ops`
+again. The exception is narrow and named: when there is no `agents.json` and no
+role tab, a live session with no role is a candidate for the orchestrator slot,
+and the tab is renamed to `Orchestrator` so the config and the tab agree, exactly
+as `init` renames its own setup tab. A session that was never renamed is not
+promoted to any other role, and nothing about `discover` changes.

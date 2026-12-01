@@ -30,9 +30,10 @@ from ..herdr import (extract_tab_ids, first_string, get_spaces, own_terminal,
 from ..commands.start import BOOTSTRAP_DISABLED, _close_tab, _create_tab
 # La tab que ejecuta el comando. `discover` necesita la misma búsqueda, así que
 # vive en `live`; el nombre se queda local porque es el que la suite intercepta.
-from ..live import (LiveTab, inspect_space, names_the_role, outside_team,
-                    own_tab as _own_tab, proposal_from_live,
-                    report_tabs_without_agent, role_tabs, skeleton_from_live)
+from ..live import (LiveTab, inspect_space, names_the_role,
+                    orchestrator_candidates, outside_team, own_tab as _own_tab,
+                    proposal_from_live, report_tabs_without_agent, role_tabs,
+                    skeleton_from_live)
 from ..commands.discover import live_payload
 from ..output import error, log, note
 from ..registry import registry_template, save_registry, timestamp, write_json_atomic
@@ -461,8 +462,16 @@ def _empty_fields_line(key: str, tab: dict) -> str:
             "be rewritten.")
 
 
+def _tab_role_cell(entry: dict, own_tab_id: str | None) -> str:
+    """What the listing says about one tab: its role, or why it carries none."""
+    if own_tab_id and entry.get("tab_id") == own_tab_id:
+        return "this command's tab"
+    return str(entry.get("role") or "no role")
+
+
 def _interview_prompt(skeleton: list[dict[str, str]], payload: dict,
-                      pending: list[str] | None = None) -> str:
+                      pending: list[str] | None = None,
+                      own_tab_id: str | None = None) -> str:
     """The project-specific data; the procedure lives in the setup skill."""
     live = {tab.get("name"): tab for tab in payload.get("tabs") or []}
     space = payload.get("space")
@@ -475,11 +484,49 @@ def _interview_prompt(skeleton: list[dict[str, str]], payload: dict,
     ]
     if not project.CONFIG_FILE.exists():
         # Un proyecto sin configuración no tiene esqueleto que rellenar: esta
-        # sesión es la que decide el equipo, y por eso no hay tabla que numerar.
+        # sesión es la que decide el equipo, y por eso no hay tabla de roles que
+        # numerar. Las tabs que ya están abiertas sí se listan: una sesión sin
+        # rol es la que puede tener contexto del proyecto, y con varias el humano
+        # es quien elige cuál coordina.
         lines += [
             f"`{project.CONFIG_FILE}` does not exist yet: this session decides",
             "the team and writes it, following the setup skill.",
             "",
+        ]
+        sessions = list(payload.get("tabs") or [])
+        if sessions:
+            lines += [
+                "## The sessions already open in this space",
+                "",
+                "| tab_id | terminal | tab | app | role |",
+                "| --- | --- | --- | --- | --- |",
+            ]
+            for entry in sessions:
+                lines.append(
+                    f"| `{entry.get('tab_id') or '?'}` | "
+                    f"`{entry.get('terminal_id') or '?'}` | "
+                    f"{entry.get('name') or '?'} | "
+                    f"{entry.get('app') or '—'} | "
+                    f"{_tab_role_cell(entry, own_tab_id)} |")
+            lines.append("")
+            candidates = [entry for entry in sessions
+                          if not entry.get("renamed") and entry.get("app")
+                          and entry.get("tab_id") != own_tab_id]
+            if len(candidates) > 1:
+                listed = ", ".join(f"`{entry.get('tab_id')}`"
+                                   for entry in candidates)
+                lines += [
+                    f"{_count_word(len(candidates))} sessions are open with no "
+                    f"role: {listed}.",
+                    "The human decides which one becomes the orchestrator. Ask, "
+                    "then rename",
+                    "the chosen tab so the next run adopts it instead of "
+                    "opening another:",
+                    f"`herdr-app do tab.rename --id <tab_id> --name "
+                    f"{SINGLE_ROLE_TABS[0]['name']}`.",
+                    "",
+                ]
+        lines += [
             "## The two shapes a team can have",
             "",
             "| shape | tabs | what it is for |",
@@ -604,6 +651,41 @@ def _mark_setup_tab(tab: dict | None, team_tab_ids: set[str], say=log) -> None:
         note(f"Could not rename the interview tab: {exc}")
 
 
+def _adopt_open_session(live_tabs: list[LiveTab], own_tab_id: str | None,
+                        say=log) -> list[dict[str, str]]:
+    """The skeleton of a project whose only open session becomes the orchestrator.
+
+    `role_tabs` keeps its meaning for a team that exists: a tab Herdr still names
+    after its number is not a role. A project with no `agents.json` and no role
+    tab is the named exception -- that session is the only thing that can hold
+    context about the project -- and it takes the coordinating slot only.
+
+    The tab is renamed to the name the configuration declares, so the config and
+    the tab agree, this run recovers that tab instead of opening another, and the
+    next `init` adopts it by name like any other role. One candidate is adopted
+    without asking; with several the interview puts them in front of the human,
+    and nothing is adopted here.
+    """
+    candidates = orchestrator_candidates(live_tabs, own_tab_id)
+    if len(candidates) != 1:
+        return []
+    tab = candidates[0]
+    if not tab.tab_id:
+        return []
+    adopted = dict(SINGLE_ROLE_TABS[0])
+    try:
+        run_app(["do", "tab.rename", "--id", tab.tab_id,
+                 "--name", adopted["name"]])
+    except TorchaError as exc:
+        # Sin el renombrado la configuración y la tab no dirían lo mismo, y el
+        # siguiente `init` abriría otra: mejor dejar el equipo a la entrevista.
+        note(f"Could not rename the open session in tab {tab.tab_id}: {exc}. "
+             "It stays out of the team.")
+        return []
+    say(f"Adopted the open session in {tab.tab_id} as the orchestrator.")
+    return [adopted]
+
+
 def _run_interview(path: Path, executable: str) -> int:
     """Run the setup session in this same terminal, as a child.
 
@@ -648,6 +730,15 @@ def start_interview(candidates,
     if not project.CONFIG_FILE.exists():
         tabs = skeleton_from_live(live_tabs, max_tabs=configured_max_tabs(),
                                   own_tab_id=own_tab_id)
+        if not tabs:
+            # Sin tabs con rol y con una sola sesión abierta sin rol, esa sesión
+            # es el orquestador: es la única que puede tener contexto del
+            # proyecto, y abrir otra al lado la deja huérfana.
+            tabs = _adopt_open_session(live_tabs, own_tab_id, say)
+            if tabs:
+                # El nombre y el estado de la tab cambiaron: la entrevista
+                # necesita el listado de ahora para escribir su tab_id.
+                payload, live_tabs = live_payload(candidates)
         # Sin tabs con rol no hay esqueleto que escribir, pero sí entrevista: la
         # sesión de setup es la que decide el equipo. Callar aquí es lo que hacía
         # que `init` materializase un equipo de workers que nadie eligió.
@@ -671,7 +762,8 @@ def start_interview(candidates,
     launched, payload, live_tabs = _maybe_bring_up_agents(
         candidates, skeleton_tabs, live_tabs, payload, own_tab_id, seen, say)
     path = directory / "interview.md"
-    path.write_text(_interview_prompt(skeleton_tabs, payload, pending),
+    path.write_text(_interview_prompt(skeleton_tabs, payload, pending,
+                                      own_tab_id),
                     encoding="utf-8")
     executable = "pi"
     try:
