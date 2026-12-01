@@ -79,3 +79,18 @@ L8 (decision, the message): English, a rule and not a report. It names the role
 key, the document path and what to do with it (read it, continue), and says
 nothing about state the command has not measured. No sha, no counts, no
 paragraph.
+
+L9 (the verifier's advisory, fixed): the notice was gated on `agent_running`
+alone, and that predicate compares the foreground program with the configured
+`pi.executable`. Configure torcha with a shell as its executable and a bash looks
+like an agent, so the notice would have been typed into it — the one thing `hc
+send` does not forgive. `is_shell` is now the second question, and
+`test_the_notice_is_never_typed_into_a_shell` fails without it.
+
+L10 (the verifier's advisory, accepted and documented): when herdr-core reports no
+foreground pid for a terminal, `runs_inside` cannot tell whether the command is
+running there, so the self-guard is off for that terminal and the notice may be
+injected into the session that launched the command. There is nothing to measure
+in that state, and refusing to notify whenever a pid is missing would silence the
+notice on every terminal whose agent does not report one. Recorded as a known
+limit, not fixed.

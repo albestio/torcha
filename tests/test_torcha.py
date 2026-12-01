@@ -7582,3 +7582,23 @@ def test_the_declared_agents_limit_names_what_it_leaves_out(project, capsys):
     assert ("The limit of 10 tabs leaves out 3 declared role(s): "
             "Role 10, Role 11, Role 12") in err
     assert "max_tabs" in err
+
+
+def test_the_notice_is_never_typed_into_a_shell(project, monkeypatch):
+    """S3: an executable that is a shell must not become a typing target."""
+    command = project.module.handoff_command
+    sent = []
+    monkeypatch.setattr(command, "agent_running", lambda terminal, exe: True)
+    monkeypatch.setattr(command, "is_shell", lambda terminal: True)
+    monkeypatch.setattr(command, "send_text",
+                        lambda terminal, text: sent.append(text))
+    monkeypatch.setattr(command, "run_app", lambda args: "")
+
+    command._end_in_the_orchestrator(
+        {"orchestrator": {"terminal_id": "t1", "tab_id": "tb1"}},
+        {"pi": {"executable": "bash", "bootstrap": "greet"}},
+        {"herdr": {"space_id": "sp1"}},
+        [("worker_1", Path("/tmp/handoff.json"))],
+    )
+
+    assert sent == []

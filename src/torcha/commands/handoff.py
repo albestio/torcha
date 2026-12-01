@@ -16,9 +16,9 @@ from ..handoff import (AUTHOR_ENV, GIT_AUTHOR_SOURCE, LOCAL_AUTHOR_SOURCE,
                        author_slug, handoff_documents, handoff_path,
                        handoff_recency, load_handoff, new_handoff, prune_consumed,
                        resolve_author, validate_handoff)
-from ..herdr import (agent_running, agent_state, extract_tab_ids, runs_inside,
-                     send_text, tab_id, tab_name, tabs_of, terminal_pid,
-                     run_app, wait_for_agent, wait_for_apps)
+from ..herdr import (agent_running, agent_state, extract_tab_ids, is_shell,
+                     runs_inside, send_text, tab_id, tab_name, tabs_of,
+                     terminal_pid, run_app, wait_for_agent, wait_for_apps)
 from ..output import log, note
 from ..registry import load_registry, save_registry
 # La edad de un handoff se dice igual aquí y en `status`: una sola redacción.
@@ -357,8 +357,12 @@ def _end_in_the_orchestrator(entries: dict, config: dict, registry: dict,
     """
     orchestrator = entries.get("orchestrator") or {}
     terminal = orchestrator.get("terminal_id")
+    # `agent_running` compara el programa en primer plano con el ejecutable
+    # configurado: si alguien configura un shell como `pi.executable`, un bash
+    # pasaría por agente y el aviso se escribiría dentro, que es justo lo que
+    # `hc send` no perdona. `is_shell` es la segunda pregunta.
     if terminal and agent_running(terminal, config["pi"]["executable"]) \
-            and not runs_inside(terminal):
+            and not runs_inside(terminal) and not is_shell(terminal):
         if not send_text(terminal, _handoff_notice(handed_off)):
             note("the orchestrator was not told: herdr-core did not accept the "
                  f"send to terminal {terminal}")
