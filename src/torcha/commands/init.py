@@ -20,16 +20,15 @@ from ..config import (SINGLE_ROLE_TABS, configured_max_tabs, default_config,
 from ..discovery import choose, role_name, scan, slug
 from ..errors import TorchaError
 from ..git import ensure_git_repo
-from ..herdr import (extract_tab_ids, first_string, get_spaces, own_terminal,
+from ..herdr import (extract_tab_ids, first_string, get_spaces,
                      parse_json_output, run_app, space_id, spaces_for_project,
                      tab_app, tab_id, tab_name, tabs_of, terminal_folders,
                      terminal_pid, wait_for_apps)
 # La tab que ejecuta el comando. `discover` necesita la misma búsqueda, así que
 # vive en `live`; el nombre se queda local porque es el que la suite intercepta.
-from ..live import (LiveTab, inspect_space, names_the_role,
-                    orchestrator_candidates, outside_team, own_tab as _own_tab,
-                    proposal_from_live, report_tabs_without_agent, role_tabs,
-                    skeleton_from_live)
+from ..live import (inspect_space, names_the_role, outside_team,
+                    own_tab as _own_tab, proposal_from_live,
+                    report_tabs_without_agent, role_tabs, skeleton_from_live)
 from ..commands.discover import live_payload
 from ..output import error, log, note
 from ..registry import registry_template, save_registry, timestamp, write_json_atomic
@@ -37,6 +36,10 @@ from ..registry import registry_template, save_registry, timestamp, write_json_a
 # por el mismo nombre y en el mismo punto que cuando vivían aquí.
 from .init_launch import (_count_word, _maybe_bring_up_agents, _planned_tabs,
                           _start_pi_now)
+# La adopción de la sesión ya abierta vive en el suyo: este comando la pide por
+# el mismo nombre y en el mismo punto que cuando vivía aquí.
+from .init_adoption import (_adopt_open_session, _own_tab_id_from,
+                            _tab_role_cell)
 
 def initial_tabs(candidates,
                  seen: set[tuple[str, str | None]] | None = None
@@ -256,13 +259,6 @@ def _empty_fields_line(key: str, tab: dict) -> str:
             "be rewritten.")
 
 
-def _tab_role_cell(entry: dict, own_tab_id: str | None) -> str:
-    """What the listing says about one tab: its role, or why it carries none."""
-    if own_tab_id and entry.get("tab_id") == own_tab_id:
-        return "this command's tab"
-    return str(entry.get("role") or "no role")
-
-
 def _interview_prompt(skeleton: list[dict[str, str]], payload: dict,
                       pending: list[str] | None = None,
                       own_tab_id: str | None = None) -> str:
@@ -403,28 +399,6 @@ def _interview_prompt(skeleton: list[dict[str, str]], payload: dict,
     return "\n".join(lines)
 
 
-def _own_tab_id_from(tabs: list[dict]) -> str | None:
-    """The tab this command runs in, resolved against the listing already read.
-
-    Asking Herdr for another listing here would be a poll, not a measurement: the
-    run has just reconciled the workspace, and this is that same state. The
-    terminal is the identity; a run outside Herdr has none and nothing is
-    excluded.
-    """
-    try:
-        terminal = own_terminal()
-    except OSError:
-        # A report never gets to fail a run that has already finished.
-        return None
-    if not terminal:
-        return None
-    for tab in tabs:
-        for item in tab.get("terminals") or []:
-            if isinstance(item, dict) and item.get("terminal") == terminal:
-                return tab_id(tab)
-    return None
-
-
 def _mark_setup_tab(tab: dict | None, team_tab_ids: set[str], say=log) -> None:
     """Name the tab running the interview, so it is findable while debugging.
 
@@ -443,41 +417,6 @@ def _mark_setup_tab(tab: dict | None, team_tab_ids: set[str], say=log) -> None:
         say("Tab renamed to 'Torcha' so it can be identified while debugging.")
     except TorchaError as exc:
         note(f"Could not rename the interview tab: {exc}")
-
-
-def _adopt_open_session(live_tabs: list[LiveTab], own_tab_id: str | None,
-                        say=log) -> list[dict[str, str]]:
-    """The skeleton of a project whose only open session becomes the orchestrator.
-
-    `role_tabs` keeps its meaning for a team that exists: a tab Herdr still names
-    after its number is not a role. A project with no `agents.json` and no role
-    tab is the named exception -- that session is the only thing that can hold
-    context about the project -- and it takes the coordinating slot only.
-
-    The tab is renamed to the name the configuration declares, so the config and
-    the tab agree, this run recovers that tab instead of opening another, and the
-    next `init` adopts it by name like any other role. One candidate is adopted
-    without asking; with several the interview puts them in front of the human,
-    and nothing is adopted here.
-    """
-    candidates = orchestrator_candidates(live_tabs, own_tab_id)
-    if len(candidates) != 1:
-        return []
-    tab = candidates[0]
-    if not tab.tab_id:
-        return []
-    adopted = dict(SINGLE_ROLE_TABS[0])
-    try:
-        run_app(["do", "tab.rename", "--id", tab.tab_id,
-                 "--name", adopted["name"]])
-    except TorchaError as exc:
-        # Sin el renombrado la configuración y la tab no dirían lo mismo, y el
-        # siguiente `init` abriría otra: mejor dejar el equipo a la entrevista.
-        note(f"Could not rename the open session in tab {tab.tab_id}: {exc}. "
-             "It stays out of the team.")
-        return []
-    say(f"Adopted the open session in {tab.tab_id} as the orchestrator.")
-    return [adopted]
 
 
 def _run_interview(path: Path, executable: str) -> int:
