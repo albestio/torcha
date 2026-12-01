@@ -57,10 +57,24 @@ python -m pytest -q
 ```
 
 The suite is hermetic. It runs every command against a fake `herdr-app` and `hc`
-built inside `tests/test_torcha.py`, so it needs no workspace, no terminal and
+built inside `tests/support.py`, so it needs no workspace, no terminal and
 no network. A test that needs a real binary must **skip** when it is missing,
 never fail: someone cloning this repository on a fresh machine must get a green
 run.
+
+Where a test goes is decided by its **subject**, not by the command it happens to
+call:
+
+| File | What it holds |
+| --- | --- |
+| `tests/support.py` | The fake binaries, the module loader, the `Project` class and every helper. Nothing here is a test. |
+| `tests/conftest.py` | The fixtures, and only the fixtures. |
+| `tests/test_init.py` | What `init` and the setup interview do. |
+| `tests/test_commands.py` | What the other commands do: `status`, `start`, `recover`, `rename`, `ls`, `discover`, `templates`, `doctor`, `migrate`, `handoff run\|validate`. |
+| `tests/test_torcha.py` | The formats and modules themselves: config, registry, bootstrap, handoff documents, `herdr`, `live`, `discovery`, the JSON payloads, the docs drift, the packaging. |
+
+So a test that runs `init` to produce a registry and then asserts the registry's
+shape belongs in `test_torcha.py`, because the registry is its subject.
 
 Two exceptions worth knowing:
 
