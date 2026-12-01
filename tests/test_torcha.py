@@ -4673,6 +4673,234 @@ def test_init_refuses_a_skeleton_with_no_orchestrator_first(project, monkeypatch
     assert not (project.root / ".torcha" / "agents.json").exists()
 
 
+# --- the session that is already open (S7, S8) ------------------------------
+
+def open_sessions_space(folder: str, names: list[str], apps=None) -> dict:
+    """The measured greenfield shape: Herdr's numeric tabs, no role on any.
+
+    `apps` says what runs in each one, positionally: `None` is a bare shell,
+    which is a tab and not a session.
+    """
+    running = list(apps or ["pi"] * len(names))
+    return {"id": "sp01", "name": "proj", "folder": "/wrong", "active": True,
+            "tabs": [role_tab(number, name, folder, app=running[number - 1])
+                     for number, name in enumerate(names, 1)]}
+
+
+def fill_the_only_role(project, role="Coordinates from the open session."):
+    """What the setup interview does with the skeleton of an adopted session."""
+    def run(path, exe):
+        config = json.loads((project.root / ".torcha/agents.json").read_text())
+        config["tabs"][0]["role"] = role
+        config["tabs"][0]["instructions"] = "- Keeps the context."
+        (project.root / ".torcha/agents.json").write_text(json.dumps(config))
+        return 0
+    return run
+
+
+def test_a_new_project_adopts_the_only_open_session_as_the_orchestrator(
+        project, monkeypatch):
+    """S7: the empty Pi session the human already had becomes the orchestrator."""
+    (project.root / ".torcha/agents.json").unlink()
+    folder = str(project.root)
+    project.state.write_text(json.dumps({"spaces": [
+        open_sessions_space(folder, ["1", "2"])], "calls": []}))
+    # La tab desde la que se lanza init y la sesión vacía que ya estaba abierta.
+    monkeypatch.setattr(project.module.init_module, "_own_tab",
+                        lambda: {"id": "tb-01", "name": "1"})
+    monkeypatch.setattr(project.module.init_module.sys.stdin, "isatty",
+                        lambda: True)
+    monkeypatch.setattr(project.module.init_module.sys.stdout, "isatty",
+                        lambda: True)
+    monkeypatch.setattr(shutil, "which", lambda exe: f"/usr/bin/{exe}")
+    monkeypatch.setattr(project.module.init_module, "_run_interview",
+                        fill_the_only_role(project))
+
+    assert project.module.init() == 0
+
+    renames = {(opts["id"], opts["name"])
+               for opts in project.options_for("tab.rename")}
+    # La sesión abierta adoptó el nombre que la configuración declara, y la tab
+    # desde la que se lanzó init sigue siendo la del setup.
+    assert ("tb-02", "Orchestrator") in renames
+    assert ("tb-01", "Orchestrator") not in renames
+    # Y no se abrió ninguna tab al lado: la sesión abierta ya era el orquestador.
+    assert project.options_for("tab.new") == []
+    assert project.options_for("space.new") == []
+    config = json.loads((project.root / ".torcha/agents.json").read_text())
+    assert [tab["key"] for tab in config["tabs"]] == ["orchestrator"]
+    assert config["tabs"][0]["name"] == "Orchestrator"
+    assert config["tabs"][0]["role"] == "Coordinates from the open session."
+    # La entrevista recibió la tab adoptada con el id que tiene ya renombrada.
+    text = (project.root / ".torcha/interview.md").read_text()
+    assert "| `orchestrator` | Orchestrator | `tb-02` |" in text
+
+
+def test_a_session_with_no_role_only_ever_becomes_the_orchestrator(
+        project, monkeypatch):
+    """S7 is narrow: the open session is not promoted to a declared role either."""
+    (project.root / ".torcha/agents.json").unlink()
+    write_agent(project.root / ".pi/agents/scout.md", "job-scout",
+                "Indexes sources.")
+    folder = str(project.root)
+    project.state.write_text(json.dumps({"spaces": [
+        open_sessions_space(folder, ["1"])], "calls": []}))
+    monkeypatch.setattr(project.module.init_module.sys.stdin, "isatty",
+                        lambda: True)
+    monkeypatch.setattr(project.module.init_module.sys.stdout, "isatty",
+                        lambda: True)
+    monkeypatch.setattr(shutil, "which", lambda exe: f"/usr/bin/{exe}")
+    monkeypatch.setattr(project.module.init_module, "_run_interview",
+                        fill_the_only_role(project))
+
+    assert project.module.init() == 0
+
+    assert [opts["name"] for opts in project.options_for("tab.rename")] == \
+        ["Orchestrator"]
+    config = json.loads((project.root / ".torcha/agents.json").read_text())
+    # Ni `job_scout` ni `worker_1`: la única role que la sesión abierta puede
+    # ocupar es la que coordina.
+    assert [tab["key"] for tab in config["tabs"]] == ["orchestrator"]
+    assert project.options_for("tab.new") == []
+
+
+def test_an_open_session_that_cannot_be_renamed_stays_out_of_the_team(
+        project, monkeypatch, capsys):
+    """Sin renombrar, la configuración y la tab no dirían lo mismo: no se adopta."""
+    (project.root / ".torcha/agents.json").unlink()
+    folder = str(project.root)
+    project.state.write_text(json.dumps({"spaces": [
+        open_sessions_space(folder, ["1"])], "calls": []}))
+    monkeypatch.setattr(shutil, "which", lambda exe: f"/usr/bin/{exe}")
+    real = project.module.init_module.run_app
+
+    def failing(argv):
+        if argv[:2] == ["do", "tab.rename"]:
+            raise project.module.TorchaError("herdr-app failed")
+        return real(argv)
+
+    monkeypatch.setattr(project.module.init_module, "run_app", failing)
+    monkeypatch.setattr(project.module.init_module, "_run_interview",
+                        lambda path, exe: 0)
+
+    report = project.module.init_module.start_interview([])
+
+    # La entrevista sigue decidiendo el equipo; nadie se adopta a medias.
+    assert report.ran is True
+    assert not (project.root / ".torcha/agents.json").exists()
+    err = capsys.readouterr().err
+    assert "Could not rename the open session in tab tb-01" in err
+    assert "stays out of the team" in err
+    assert "does not exist yet: this session decides" in \
+        (project.root / ".torcha/interview.md").read_text()
+
+
+def test_several_open_sessions_are_listed_and_the_human_decides(project, monkeypatch,
+                                                                capsys):
+    """S8: more than one session and no role means the human chooses, torcha not."""
+    (project.root / ".torcha/agents.json").unlink()
+    folder = str(project.root)
+    project.state.write_text(json.dumps({"spaces": [
+        open_sessions_space(folder, ["1", "2", "3"])], "calls": []}))
+    monkeypatch.setattr(project.module.init_module, "_own_tab",
+                        lambda: {"id": "tb-01", "name": "1"})
+    monkeypatch.setattr(project.module.init_module.sys.stdin, "isatty",
+                        lambda: True)
+    monkeypatch.setattr(project.module.init_module.sys.stdout, "isatty",
+                        lambda: True)
+    monkeypatch.setattr(shutil, "which", lambda exe: f"/usr/bin/{exe}")
+    monkeypatch.setattr(project.module.init_module, "_run_interview",
+                        lambda path, exe: 0)
+
+    assert project.module.init() == 0
+
+    # Ninguna se adopta en silencio: la entrevista es la que decide.
+    renames = {(opts["id"], opts["name"])
+               for opts in project.options_for("tab.rename")}
+    assert "Orchestrator" not in {name for _id, name in renames}
+    assert "Adopted the open session" not in capsys.readouterr().out
+    text = (project.root / ".torcha/interview.md").read_text()
+    # Las dos candidatas, con su tab_id, y la decisión en manos del humano.
+    assert "Two sessions are open with no role: `tb-02`, `tb-03`." in text
+    assert "The human decides which one becomes the orchestrator." in text
+    # La tab que ejecuta el comando no es una candidata y se dice cuál es.
+    assert "this command's tab" in text
+    assert "`tb-01`, `tb-02`" not in text
+
+
+def test_a_project_with_no_open_session_adopts_nothing(project, monkeypatch, capsys):
+    """Zero candidates: a bare shell is a tab, not a session to adopt."""
+    (project.root / ".torcha/agents.json").unlink()
+    folder = str(project.root)
+    project.state.write_text(json.dumps({"spaces": [
+        open_sessions_space(folder, ["1"], apps=[None])], "calls": []}))
+    monkeypatch.setattr(project.module.init_module, "_own_tab",
+                        lambda: {"id": "tb-01", "name": "1"})
+    monkeypatch.setattr(project.module.init_module.sys.stdin, "isatty",
+                        lambda: True)
+    monkeypatch.setattr(project.module.init_module.sys.stdout, "isatty",
+                        lambda: True)
+    monkeypatch.setattr(shutil, "which", lambda exe: f"/usr/bin/{exe}")
+    monkeypatch.setattr(project.module.init_module, "_run_interview",
+                        lambda path, exe: 0)
+
+    assert project.module.init() == 0
+
+    assert "Orchestrator" not in {opts["name"]
+                                  for opts in project.options_for("tab.rename")}
+    assert "Adopted the open session" not in capsys.readouterr().out
+    text = (project.root / ".torcha/interview.md").read_text()
+    # Sigue siendo la sesión de la entrevista la que decide el equipo entero.
+    assert "does not exist yet: this session decides" in text
+    assert "sessions are open with no role" not in text
+
+
+def test_a_numeric_tab_is_not_a_role_in_a_team_that_already_exists(
+        project, monkeypatch, capsys):
+    """S1/S7 stay narrow: Herdr's own "2" is not a role in an existing team."""
+    folder = str(project.root)
+    project.state.write_text(json.dumps({"spaces": [{
+        "id": "sp01", "name": "proj", "folder": folder, "active": True,
+        "tabs": [role_tab(1, "Orquestador", folder),
+                 role_tab(2, "Worker 1", folder),
+                 role_tab(3, "2", folder)]}], "calls": []}))
+
+    assert project.module.init(plain=True) == 0
+
+    # No se renombró ni se añadió: la tab sin nombre se queda fuera del equipo.
+    assert project.options_for("tab.rename") == []
+    config = json.loads((project.root / ".torcha/agents.json").read_text())
+    assert [tab["key"] for tab in config["tabs"]] == \
+        [tab["key"] for tab in TABS]
+    assert "tb-03" not in json.dumps(project.registry())
+    # Y `discover` tampoco empieza a proponerla.
+    capsys.readouterr()
+    assert project.module.discover(live=True) == 0
+    proposed = json.loads(capsys.readouterr().out)["tabs"]
+    assert "2" not in [tab["name"] for tab in proposed]
+
+
+def test_plain_init_never_adopts_the_open_session(project, monkeypatch):
+    """L9: a run that cannot ask keeps what `--plain` documents."""
+    (project.root / ".torcha/agents.json").unlink()
+    folder = str(project.root)
+    project.state.write_text(json.dumps({"spaces": [
+        open_sessions_space(folder, ["1"])], "calls": []}))
+    monkeypatch.setattr(project.module.init_module.sys.stdin, "isatty",
+                        lambda: True)
+    monkeypatch.setattr(project.module.init_module.sys.stdout, "isatty",
+                        lambda: True)
+
+    assert project.module.init(plain=True) == 0
+
+    assert project.options_for("tab.rename") == []
+    assert [opts["name"] for opts in project.options_for("tab.new")] == \
+        ["Orchestrator"]
+    config = json.loads((project.root / ".torcha/agents.json").read_text())
+    assert [tab["key"] for tab in config["tabs"]] == ["orchestrator"]
+    assert config["tabs"][0]["role"] == ""
+
+
 # --- a named tab whose agent died is not lost in silence --------------------
 
 def career_ops_space_with_a_dead_agent(folder: str) -> dict:
