@@ -55,8 +55,9 @@ def _adopt_open_session(live_tabs: list[LiveTab], own_tab_id: str | None,
     """
     # `run_app` es un nombre que la suite intercepta en `init`, y `init` lo tiene
     # que seguir exponiendo: se pide al usarlo, porque una copia de arriba no
-    # vería ese parche y además el import de arriba sería un ciclo. Se levanta en
-    # cuanto la rebanada que lo expone pueda prestarlo sin ciclo.
+    # vería ese parche. No se levanta nunca: `run_app` se queda en `init` (es una
+    # de las costuras que los tests parchean) y un import de arriba sería además
+    # un ciclo, porque `init` importa este módulo.
     from .init import run_app
 
     candidates = orchestrator_candidates(live_tabs, own_tab_id)

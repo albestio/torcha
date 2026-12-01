@@ -1,4 +1,15 @@
-"""The init command: prepare the workspace and start the Pi sessions."""
+"""The init command: prepare the workspace and start the Pi sessions.
+
+Five jobs used to live in this file. Three of them now live beside it:
+`init_team` decides who is in the team, what the data directory holds and which
+skeleton a configuration yields; `init_adoption` adopts the Pi session that is
+already open; `init_launch` owns the offers and the launches. What stays here is
+the sequence that composes them, the setup interview, and the names the suite
+patches on this module. Those names are the reason the file is not shorter: a
+`monkeypatch.setattr(init_module, …)` aimed at a name that moved would write to
+something nothing calls, and every test touching it would pass while asserting
+nothing.
+"""
 
 from __future__ import annotations
 

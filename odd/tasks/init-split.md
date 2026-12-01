@@ -68,3 +68,29 @@ still holds the interview, the command sequence and the seams the suite patches,
 so it does not become small — it becomes navigable, and no file is the whole
 feature any more. A further split would mean changing test seams, which is a
 different decision and not this one.
+
+L7 (the result): three modules beside the command. `init_launch.py` 231 lines
+(the offers and the launches), `init_adoption.py` 79 (the session already open),
+`init_team.py` 148 (the team, the data directory, the skeleton), and
+`commands/init.py` **1,106 → 714**: the sequence, the interview and the seams the
+suite patches. `init.py` gained a module docstring that says which job lives
+where and why the leftovers are not a mistake.
+
+L8 (the seams that stay, and why they are documented where they bite): three
+call-time imports remain, each with the reason in the code beside it.
+`init_adoption` reads `run_app` through `init`'s namespace because the suite
+patches `init_module.run_app` to make the rename fail; a top-level import would
+leave that patch writing to a name nothing calls, and the worker proved it by
+lifting it and watching the test go red. `init_team` asks `init` for
+`ignore_file_content` and `ROLE_FIELDS` for the same cycle reason. None of them
+can be tidied away without changing what the suite can intercept, which is a
+different decision and not this unit.
+
+L9 (what was verified, since no slice had a failing test to offer): every slice
+was a movement, so the evidence is structural and was run by the parent as well
+as the worker — an AST comparison of each moved definition against the pre-slice
+file (only the declared call-time imports differ), 375 tests passing with the
+same count before and after, and a dead-knob check that caught the one real
+defect: `AGENT_TIMEOUT` and `AGENT_INTERVAL` were still being patched on
+`init_module` after moving to `init_launch`, which left the suite green and the
+knob inert.
