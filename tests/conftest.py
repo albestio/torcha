@@ -28,6 +28,14 @@ def project(tmp_path, monkeypatch):
     core = bin_dir / "hc"
     core.write_text(FAKE_HC)
     core.chmod(0o755)
+    # `pi` también es un binario del entorno, y su ausencia en un runner cambiaba
+    # el camino: `init` no abre la entrevista si no lo encuentra, así que ocho
+    # tests de las ofertas pasaban solo en una máquina con Pi instalado. Un fichero
+    # aquí los hace herméticos; el que necesite «no hay Pi» lo quita o stubea
+    # `which` explícitamente.
+    agent = bin_dir / "pi"
+    agent.write_text("#!/bin/sh\nexit 0\n")
+    agent.chmod(0o755)
 
     state = tmp_path / "herdr-state.json"
     state.write_text(json.dumps({"spaces": [], "calls": []}))
