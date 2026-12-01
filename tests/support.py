@@ -384,6 +384,7 @@ def load_modules():
     import torcha.commands.doctor
     import torcha.commands.handoff
     import torcha.commands.init
+    import torcha.commands.init_launch
     import torcha.commands.ls
     import torcha.commands.migrate
     import torcha.commands.recover
@@ -420,6 +421,7 @@ def load_modules():
         config=torcha.config,
         herdr=torcha.herdr,
         init_module=torcha.commands.init,
+        init_launch=torcha.commands.init_launch,
         migrate_module=torcha.commands.migrate,
         ls=torcha.commands.ls.ls,
         status=torcha.commands.status.status,
@@ -1229,12 +1231,11 @@ def start_offer_run(project, monkeypatch, answer=None, caller=True):
                         lambda: True)
     monkeypatch.setattr(project.module.init_module, "_run_interview",
                         lambda path, exe: fill_the_roles(project) or 0)
-    # `raising=False`: the knobs exist in the implementation, and a test that
-    # pins their behaviour must still name them before they do.
-    monkeypatch.setattr(project.module.init_module, "AGENT_TIMEOUT", 0.2,
-                        raising=False)
-    monkeypatch.setattr(project.module.init_module, "AGENT_INTERVAL", 0.01,
-                        raising=False)
+    # Los dos mandos viven con el código que los usa (`init_launch`): parchearlos
+    # en `init.py` escribiría en un nombre que nadie lee, y el test pasaría sin
+    # afirmar nada.
+    monkeypatch.setattr(project.module.init_launch, "AGENT_TIMEOUT", 0.2)
+    monkeypatch.setattr(project.module.init_launch, "AGENT_INTERVAL", 0.01)
     if answer is not None:
         project.answers = [answer]
 
