@@ -9,7 +9,6 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from . import __version__ as VERSION
 from . import project
 from .errors import TorchaError
 
@@ -34,7 +33,6 @@ def write_json_atomic(path: Path, data: dict[str, Any]) -> None:
 
 def registry_template(tabs: list[dict[str, str]]) -> dict[str, Any]:
     return {
-        "version": VERSION,
         "status": "initializing",
         "project": {"name": project.PROJECT_NAME, "path": str(project.PROJECT_DIR)},
         "herdr": {"space_id": None, "tabs": {

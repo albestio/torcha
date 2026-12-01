@@ -14,7 +14,10 @@ them and only restates what a JSON consumer needs.
 
 Everything here was read from the source at 0.5.0. No payload is described from
 memory, and none of these shapes is enforced by a schema, a version field or a
-test that would notice a rename.
+test that would notice a rename. What the *files* torcha writes is a different
+matter: `agents.json` and a handoff document carry a schema version and are
+refused by name when this torcha does not read it (see `cli.md`). This file
+covers only what a command prints.
 
 ## Framing rules
 
@@ -743,7 +746,9 @@ What a consumer can rely on is narrower than the document above:
   versioning). No test enforces that entry, and nothing here may be read as a
   promise that a shape survives a minor release.
 - There is no deprecation window, no schema version and no version field in any
-  payload — a consumer cannot detect a shape change from the object itself.
+  payload — a consumer cannot detect a shape change from the object itself. (The
+  files are not payloads: `agents.json` carries `schema` and a handoff carries
+  `schema_version`, both read and refused by name when unknown.)
 - New fields may appear in a minor version without notice beyond the changelog;
   ignore unknown keys rather than rejecting the object.
 - No field here is covered by a test that would fail on a rename. `docs/cli.md`

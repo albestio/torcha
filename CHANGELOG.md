@@ -5,6 +5,16 @@ uses semantic versioning.
 
 ## [Unreleased]
 
+### Added
+
+- `agents.json` carries `"schema": 1`, and a file without it is read as version
+  1, so a project adopted before the field existed keeps working. A schema torcha
+  does not read is refused with the version that arrived in the message; a
+  handoff version torcha does not read is refused the same way.
+- `torcha migrate` raises a project's schema, one version at a time, and reads
+  the result back through the loaders of the files it touched. It now also runs
+  on a project already on `.torcha/`, which is what makes it the upgrade path.
+
 ### Changed
 
 - `torcha init` on a project with no `agents.json` opens the setup interview
@@ -18,6 +28,8 @@ uses semantic versioning.
 - `init` asks once before creating tabs whether to start Pi in them. Enter starts
   the sessions; the other answer creates the tabs empty and points at
   `torcha start`.
+- `registry.json` no longer records a `version` that nothing read. It is machine
+  state and never committed, so nothing published changes shape.
 
 ### Fixed
 

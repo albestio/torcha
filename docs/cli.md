@@ -265,7 +265,27 @@ the project works against `.torcha/`.
 
 A project with both directories is refused, naming both paths, because guessing
 which one is current is worse than asking. A project that already has `.torcha/`
-and no `.agentorch/` has nothing to migrate: the command says so and exits 0.
+and no `.agentorch/` has nothing to copy: the command says so, still raises the
+schema and exits 0.
+
+Then it raises the project's schema, one version at a time. The version is read
+first, through the same loader, so a value this torcha does not know is refused
+with the version that arrived in the message, before anything is written. What it
+leaves is read back the same way: `agents.json` through its loader and every
+handoff document that declares a version through the handoff loader. A migration
+may rewrite schema fields and nothing else — no role text, no handoff content, no
+paths.
+
+Version 1 is the shape this torcha writes, so the only step in the table rewrites
+nothing and says so (`Schema 1 -> 1: the shape this torcha writes, nothing to
+rewrite.`). The step exists so the next change to the format has a version to
+arrive from, a place to land and a test that runs it.
+
+A `*.json` under `.torcha/handoffs/` that is not a handoff document — no
+`schema_version`, or not readable as one — is named and left alone, because
+`migrate` is the only command allowed on the old layout and junk it did not write
+cannot be allowed to close that door. A document that *does* declare a version
+this torcha does not read stops the command, with the version in the message.
 
 ```text
 usage: torcha migrate [-h] [--project PATH]

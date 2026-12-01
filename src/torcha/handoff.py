@@ -240,6 +240,32 @@ def _iso(value: str) -> bool:
         return False
 
 
+def schema_version_problem(data: Any) -> str | None:
+    """The sentence for a document whose version this torcha does not read.
+
+    The field is required and has been since 0.5.0 wrote it, so a document
+    without one is broken rather than older, and absence is named as absence. An
+    unknown value is named by what arrived, which is the only thing its author
+    can act on (S3).
+    """
+    value = data.get("schema_version") if isinstance(data, dict) else None
+    if isinstance(value, int) and not isinstance(value, bool) and value == SCHEMA_VERSION:
+        return None
+    if value is None:
+        return (f"schema_version is missing: this torcha reads "
+                f"schema {SCHEMA_VERSION}")
+    return (f"schema_version {value!r} is not one this torcha reads: "
+            f"it reads schema {SCHEMA_VERSION}")
+
+
+def schema_version_of(data: dict[str, Any]) -> int:
+    """The version a document declares, or a refusal that names what arrived."""
+    problem = schema_version_problem(data)
+    if problem is not None:
+        raise TorchaError(problem)
+    return SCHEMA_VERSION
+
+
 def validate_handoff(data: Any, *, project_name: str | None = None,
                      agent_id: str | None = None) -> list[str]:
     """Everything wrong with a handoff document. An empty list means valid."""
@@ -248,9 +274,9 @@ def validate_handoff(data: Any, *, project_name: str | None = None,
 
     problems: list[str] = []
 
-    if data.get("schema_version") != SCHEMA_VERSION:
-        problems.append(f"schema_version must be {SCHEMA_VERSION}, "
-                        f"is {data.get('schema_version')!r}")
+    problem = schema_version_problem(data)
+    if problem is not None:
+        problems.append(problem)
 
     for field in REQUIRED_STRINGS:
         value = data.get(field)
