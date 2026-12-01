@@ -64,3 +64,15 @@ The review unit here is the **shape of the diff**, not its size: every line is
 either deleted, moved verbatim, or an import. A reviewer checks that no `+` line
 sits outside the import block, and the AST comparison the worker ran is the
 mechanical version of the same check.
+
+L9 (the result): the suite is five files. `support.py` 1,531 (harness),
+`conftest.py` 69 (fixtures), `test_init.py` 2,422 (116 tests), `test_commands.py`
+2,702 (152 tests), `test_torcha.py` 1,090 (76 tests, the formats and modules).
+7,604 lines in one file before; 1,090 in the one every change used to hit.
+`CONTRIBUTING.md` now says which file a new test belongs to, decided by its
+subject and not by the command it calls.
+
+Verified at every slice by the same two mechanical checks, run by the parent as
+well as the worker: `pytest --collect-only` prints 374 before and after, and an
+AST comparison of the 344 test bodies shows none missing, none invented and none
+altered, with zero non-test definitions left in a test file.
