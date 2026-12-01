@@ -105,6 +105,17 @@ command, is a role whether or not a Pi is running in it. A tab named and left on
 a shell is the normal state before the first run, so it is adopted instead of
 ignored, and after its agent is up the interview asks it too.
 
+A project with no `agents.json` and no role tab is a different case: the session
+you already have open is the only thing that can carry context about the project,
+so it is not thrown away beside a team designed from scratch. When exactly one
+live Pi session is open in the space and it is not the tab running the command,
+it is adopted as the orchestrator and its tab is renamed to the name the
+configuration declares, so the config and the tab agree and no second tab is
+created for it. With more than one, none is adopted: the interview lists them
+with their `tab_id` and the human chooses, renaming the one they want. A numeric
+tab is still never a role in a team that already exists, and `--plain` adopts
+nothing.
+
 Before the interview, when the terminal is interactive, `--plain` is not given and
 some of those roles still have no agent, `init` lists them and asks once:
 
@@ -585,6 +596,16 @@ usage: torcha handoff [-h] [--project PATH] {run,validate} ...
 
 Ask a running agent to write its handoff, validate the result against the schema
 and the repository, and optionally replace the session with it.
+
+A run that wrote at least one document ends in the orchestrator. It is told which
+roles handed off and where their documents are — one message per run, so `--all`
+names every role in a single message rather than one per role — and the focus
+moves to its tab. The notice is sent only when a Pi is running in that terminal
+and never into the terminal that ran the command; the focus moves whatever that
+tab holds, because it is for the human. A send or a focus that herdr-core refuses
+is a note on stderr: the handoff already happened, and a message that did not
+land does not change the exit code. A run that wrote no document — every role
+skipped or failed — tells nothing and moves nothing.
 
 Every document says who wrote it. The author is resolved in this order:
 `TORCHA_AUTHOR`, then `"author"` in `.torcha/local.json` (machine-local, never
