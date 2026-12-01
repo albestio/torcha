@@ -61,6 +61,26 @@ commit it was built from: another reason not to point the global command at a
 branch. `test_the_wheel_carries_the_files_a_launch_depends_on` builds a wheel and
 checks they ship.
 
+## Releasing
+
+A release is a tag, and the tag is what publishes: pushing `vX.Y.Z` runs
+`.github/workflows/release.yml`, which checks that the tag matches
+`__version__`, runs the suite on that revision, builds the wheel and the sdist,
+asserts the wheel carries the packaged skills and templates, and attaches both
+to the GitHub release with the `CHANGELOG.md` section of that version as its
+notes. Nothing is published to an index: no name to claim, no credential to
+keep, and what anyone installs comes from the release.
+
+The three steps, in order:
+
+1. `__version__` in `src/torcha/__init__.py`, and a `## [X.Y.Z] - YYYY-MM-DD`
+section in `CHANGELOG.md`. Both are checked; a tag without its section fails.
+2. Merge to `main` and push it. `ci.yml` runs on every push and PR.
+3. `git tag -a vX.Y.Z -m "torcha X.Y.Z" && git push origin vX.Y.Z`.
+
+If the workflow fails half-way, push the tag again after fixing it: the release
+step uploads over an existing release instead of refusing.
+
 ## Tests
 
 ```bash

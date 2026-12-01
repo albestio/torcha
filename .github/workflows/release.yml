@@ -1,0 +1,111 @@
+name: release
+
+# Un tag es una promesa: lo que se publica tiene que ser exactamente la revisión
+# que pasó los tests, no lo que hubiera en `main` cuando alguien miró. Este
+# workflow construye el wheel y el sdist de ese tag y los adjunta a su release.
+# No publica en ningún índice: no hay nombre que reclamar ni credencial que
+# guardar, y lo que se instala sale de aquí.
+
+on:
+  push:
+    tags: ["v*"]
+
+# Escribir en el repositorio es exactamente lo que un release necesita: crear el
+# release y adjuntar ficheros. Nada más.
+permissions:
+  contents: write
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  # Un release empezado no se cancela: a medias dejaría un release sin artefactos.
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          # Un solo intérprete: el artefacto que se construye es el mismo para
+          # todos, y la matriz de compatibilidad ya la cubre `ci.yml` en cada PR.
+          python-version: "3.13"
+
+      - uses: astral-sh/setup-uv@v7
+
+      - name: The tag and the source agree
+        # El fallo que esto impide es publicar `v0.7.0` con el código de 0.6.0:
+        # el número del tag no lo lee nadie en tiempo de ejecución, así que sin
+        # esta comprobación la única prueba está en el ojo de quien lo creó.
+        run: |
+          tagged="${GITHUB_REF_NAME#v}"
+          expected="$(grep -oE '"[0-9]+\.[0-9]+\.[0-9]+"' src/torcha/__init__.py | tr -d '"')"
+          echo "tag: $tagged | source: $expected"
+          test "$tagged" = "$expected"
+
+      - name: Test the tagged revision
+        # No se publica lo que no ha pasado su propia suite, aunque el commit ya
+        # estuviera verde en `ci.yml`: aquí se comprueba la revisión del tag.
+        run: |
+          set -o pipefail
+          python -m pip install --upgrade pip
+          pip install -e ".[test]"
+          python -m pytest -q -rs | tail -5
+
+      - name: Build
+        run: uv build --out-dir dist
+
+      - name: The wheel carries what a launch needs
+        # Cada lanzamiento pasa `--skill <paquete>/skills/…`: un wheel sin las
+        # skills se instala sin error y falla al arrancar el primer agente.
+        run: |
+          ls -l dist
+          python - <<'PY'
+          import glob, zipfile
+          wheel = glob.glob("dist/*.whl")[0]
+          names = zipfile.ZipFile(wheel).namelist()
+          for needed in ("torcha/skills/torcha/SKILL.md",
+                         "torcha/skills/setup/SKILL.md",
+                         "torcha/templates/software-team.json"):
+              assert needed in names, f"{needed} is not in {wheel}"
+          print("wheel ok:", wheel)
+          PY
+
+      - name: The release notes are the changelog's section
+        # Las notas generadas por GitHub salen de los commits; la sección del
+        # CHANGELOG es la que está escrita para leerse. Si el tag no tiene
+        # sección, el paso falla: es un tag sin notas, no unas notas vacías.
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          awk -v ver="$version" '
+            $0 ~ "^## \\[" ver "\\]" { inside = 1; next }
+            inside && /^## \[/ { exit }
+            inside { print }
+          ' CHANGELOG.md > release-notes.md
+          test -s release-notes.md || {
+            echo "::error::CHANGELOG.md has no section for ${version}"
+            exit 1
+          }
+          head -5 release-notes.md
+
+      - name: Attach the artefacts to the release
+        # Idempotente a propósito: volver a lanzar un workflow que falló a medias
+        # tiene que terminar el release, no morir porque ya existe.
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          tag="$GITHUB_REF_NAME"
+          if gh release view "$tag" > /dev/null 2>&1; then
+            gh release upload "$tag" dist/* --clobber
+          else
+            gh release create "$tag" dist/* \
+              --title "torcha ${tag#v}" \
+              --notes-file release-notes.md \
+              --verify-tag
+          fi
+          gh release view "$tag" --json url,assets \
+            --jq '.url, (.assets[] | .name)'
