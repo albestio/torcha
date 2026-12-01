@@ -39,6 +39,28 @@ what each flag and positional does and the exit codes it can return. This README
 is the other half — when and why to reach for each command — and a test keeps the
 reference from falling behind the code in silence.
 
+## Quickstart
+
+```bash
+git clone https://github.com/albestio/torcha && cd torcha
+uv tool install .          # the `torcha` command, a fixed copy
+torcha --version
+```
+
+Then, with Herdr open and Pi authenticated:
+
+```bash
+cd /path/to/your/project
+torcha init                # opens the setup interview and creates the team
+torcha ls                  # the team you declared, against the tabs that exist
+```
+
+Three things must already be true, and each one fails with its own message
+instead of a stack trace: **`herdr-app` on `PATH` with Herdr running**, **`hc`
+on `PATH`**, and **`pi` on `PATH` with a provider `pi auth check` answers as
+ready**. `torcha doctor` checks all three and says what is missing. The rest of
+the requirements are below.
+
 ## Requirements
 
 - Python 3.10 or newer
@@ -52,7 +74,21 @@ reference from falling behind the code in silence.
 
 ## Install
 
+From a release, without cloning — this is the one line, and it needs no Python
+toolchain beyond `uv`:
+
 ```bash
+uv tool install https://github.com/albestio/torcha/releases/download/v0.6.1/torcha_cli-0.6.1-py3-none-any.whl
+```
+
+The distribution is `torcha-cli` and the command it installs is `torcha`. Bump the
+version in that URL to the release you want; every tag publishes the wheel and
+the sdist on its release page.
+
+From a clone, which is what you want if you intend to read or change the code:
+
+```bash
+git clone https://github.com/albestio/torcha && cd torcha
 uv tool install .
 ```
 
@@ -60,15 +96,9 @@ That installs a fixed copy: what you run does not change until you install again
 To work on torcha itself, do not add `--editable` — run the repository instead
 (`uv run torcha …`). See CONTRIBUTING.md for why.
 
-From a release, without cloning:
-
-```bash
-uv tool install https://github.com/albestio/torcha/releases/download/vX.Y.Z/torcha_cli-X.Y.Z-py3-none-any.whl
-```
-
 The PyPI distribution is `torcha-cli`, because `torcha` there belongs to an
-unrelated project; it is not published yet. Either way the command is `torcha`
-and the import is `torcha` — the distribution name is the only difference.
+unrelated project; it is not published yet, so `uv tool install torcha-cli` does
+not work today. Either way the command is `torcha` and the import is `torcha`.
 
 Then, in any project directory:
 
