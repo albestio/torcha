@@ -7037,3 +7037,31 @@ def test_the_memory_check_and_the_offer_are_documented(project):
     assert "engram setup pi" in readme
     assert "brew install gentleman-programming/tap/engram" in readme
     assert ENGRAM_GO in readme
+
+
+def _fixed_hc(monkeypatch, herdr, cwd, pid):
+    """Answer `hc ls`/`hc get` from a fixed listing, without a process."""
+    def fake(args):
+        if args == ["ls"]:
+            payload = {"terminals": [{"address": "t-x", "cwd": cwd}]}
+        else:
+            payload = {"foreground": {"pid": pid}}
+        return subprocess.CompletedProcess(["hc", *args], 0, json.dumps(payload), "")
+    monkeypatch.setattr(herdr, "run_hc", fake)
+
+
+def test_a_broken_walk_does_not_freeze_the_terminal_for_the_run(project, monkeypatch):
+    """L8: a failed ps is asked again, so one bad pid cannot decide the run."""
+    herdr = project.module.herdr
+    _fixed_hc(monkeypatch, herdr, str(project.root), os.getppid())
+    real, seen = herdr._parent_pid, []
+
+    def flaky(pid):
+        seen.append(pid)
+        return None if len(seen) == 1 else real(pid)
+
+    monkeypatch.setattr(herdr, "_parent_pid", flaky)
+
+    assert herdr.own_terminal() is None      # the walk broke before the match
+    assert herdr._ancestors is None          # the walk is not remembered
+    assert herdr.own_terminal() == "t-x"     # nor is the answer it produced

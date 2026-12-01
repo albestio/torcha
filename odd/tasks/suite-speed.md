@@ -160,3 +160,15 @@ fixtures reload the module per test, which is why 353 tests share it without
 diverging; two commands in one interpreter would reuse the first's answers, and
 an entry point that ever does that needs an explicit reset. `test_a_new_run_asks_
 the_tree_again` runs two real processes and holds today's boundary.
+
+L10 (the verifier's finding, fixed): the memo claimed "only an answer is
+remembered", and that was true of the walk but not of the answer built on it.
+`ancestor_pids` correctly refused to remember an incomplete walk, but
+`own_terminal` still stored the `None` that walk produced, so one failed `ps`
+mid-walk made the process conclude for the rest of the run that it was outside
+Herdr — and the setup tab stopped being excluded and labelled. The answer is now
+remembered only when the walk finished; `_ancestors_broken` carries that, and
+`test_a_broken_walk_does_not_freeze_the_terminal_for_the_run` was observed red
+before the fix. The verifier also showed the absolute wall times in L8 are
+machine-dependent (94.84 s → 79.82 s on its run): the ~15 s delta is what holds,
+not the absolutes.

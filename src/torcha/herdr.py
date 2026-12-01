@@ -211,6 +211,7 @@ def _parent_pid(pid: int) -> int | None:
 # herdr-core did not list its terminals -- is asked again on the next call,
 # because the failure may be the temporary thing the next attempt does not meet.
 _ancestors: frozenset[int] | None = None
+_ancestors_broken = False
 
 _UNKNOWN = object()
 _own_terminal_answer: str | None | object = _UNKNOWN
@@ -222,7 +223,7 @@ def ancestor_pids() -> set[int]:
     Answered once per run: the chain cannot change while the command runs, so a
     second walk would spend one `ps` per ancestor to reach the same set.
     """
-    global _ancestors
+    global _ancestors, _ancestors_broken
     if _ancestors is not None:
         return set(_ancestors)
     pids: set[int] = set()
@@ -232,9 +233,11 @@ def ancestor_pids() -> set[int]:
         parent = _parent_pid(pid)
         if parent is None:
             # Incomplete: not remembered, so the next call may finish the walk.
+            _ancestors_broken = True
             return pids
         pid = parent
     _ancestors = frozenset(pids)
+    _ancestors_broken = False
     return set(pids)
 
 
@@ -275,8 +278,12 @@ def own_terminal() -> str | None:
         if isinstance(address, str) and terminal_pid(address) in ancestors:
             found = address
             break
-    # An answer, even when it is "none of these": the listing was read.
-    _own_terminal_answer = found
+    # An answer, even when it is "none of these": the listing was read. Unless
+    # the walk that narrowed the candidates broke part-way — then the "none" is
+    # a consequence of the failure, and remembering it would freeze one bad `ps`
+    # into the whole run (L8).
+    if not _ancestors_broken:
+        _own_terminal_answer = found
     return found
 
 
