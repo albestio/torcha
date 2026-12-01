@@ -12,7 +12,7 @@ fails.
 Options and exit codes per command are in [`cli.md`](cli.md); this file assumes
 them and only restates what a JSON consumer needs.
 
-Everything here was read from the source at 0.5.0. No payload is described from
+Everything here was read from the source at 0.6.0. No payload is described from
 memory, and none of these shapes is enforced by a schema, a version field or a
 test that would notice a rename. What the *files* torcha writes is a different
 matter: `agents.json` and a handoff document carry a schema version and are
@@ -193,7 +193,7 @@ Two behaviours a driver should know:
   unfilled role. `--json --plain` is therefore the deterministic combination.
   With `--json` on an interactive terminal and no `--plain`, the setup interview
   can still open and the child `pi` inherits stdout.
-- `--json` alone does not silence stderr; this run's narration (`Torcha v0.5.0`,
+- `--json` alone does not silence stderr; this run's narration (`Torcha v0.6.0`,
   `Creating tab: …`, `Initialisation and reconciliation complete.`) is there.
 
 ## `torcha discover --json`
