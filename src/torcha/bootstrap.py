@@ -78,6 +78,12 @@ def bootstrap_text(item: dict[str, str], mode: str) -> str:
 # writes a file and there is nothing to compare.
 RENDERED_MODES = ("greet", "recover")
 
+# What a launch tells the human when `bootstrap: none` leaves no argv: a tab
+# opened without one is a bare shell, never a session. It lives here, with the
+# modes, because this is its one home; the commands that print it import it and
+# add their own full stop.
+BOOTSTRAP_DISABLED_REFUSAL = "bootstrap is disabled in agents.json"
+
 
 def _shown_path(path: Path) -> str:
     try:

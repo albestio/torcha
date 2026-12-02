@@ -6,7 +6,8 @@ import sys
 import uuid
 
 from .. import preflight
-from ..bootstrap import pi_argv, write_bootstrap_files
+from ..bootstrap import (BOOTSTRAP_DISABLED_REFUSAL, pi_argv,
+                         write_bootstrap_files)
 from ..commands.discover import live_payload
 from ..commands.init_team import match_tab_entry
 from ..config import load_config
@@ -17,13 +18,6 @@ from ..errors import TorchaError
 from ..herdr import create_tab, tab_id, wait_for_agent
 from ..live import LiveTab, report_tabs_without_agent, role_tabs
 from ..output import log, note
-
-# La misma frase que dicen los otros caminos de lanzamiento (`start` y
-# `handoff`): `bootstrap: none` no deja argv, y una tab sin argv es un shell.
-# Vive donde se usa porque su único hogar es la capa del bootstrap, y unificarla
-# es T4 (siete lectores de `pi.bootstrap` → `bootstrap_mode`/`launch_plan`);
-# hasta entonces, copiarla cuesta menos que importarla de otro comando.
-BOOTSTRAP_DISABLED = "bootstrap is disabled in agents.json"
 
 # --- bringing the named tabs to life --------------------------------------
 
@@ -116,7 +110,7 @@ def _start_agents(idle: list[tuple[dict, LiveTab]], payload: dict,
         argv = pi_argv(config, item, session_id)
         if argv is None:
             # Cerrar la tab sin nada que abrir la dejaría perdida.
-            note(f"{name}: {BOOTSTRAP_DISABLED}.")
+            note(f"{name}: {BOOTSTRAP_DISABLED_REFUSAL}.")
             continue
         # `pi` reads the file, not the mode: the launch needs it on disk now.
         write_bootstrap_files([item], mode)

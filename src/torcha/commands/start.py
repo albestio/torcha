@@ -8,6 +8,7 @@ renew, never for an accident.
 
 from __future__ import annotations
 
+from ..bootstrap import BOOTSTRAP_DISABLED_REFUSAL
 from ..config import load_config
 from ..errors import TorchaError
 from ..herdr import (create_tab, get_spaces, parse_json_output, run_app,
@@ -17,11 +18,6 @@ from ..live import own_tab
 from ..output import log, note
 from ..registry import load_registry, save_registry
 from ..team import Snapshot, launch_plan
-
-
-# The same sentence in both launch paths: `bootstrap: none` means no argv, and a
-# tab opened without one is a bare shell, never a session.
-BOOTSTRAP_DISABLED = "bootstrap is disabled in agents.json"
 
 
 def _park_and_focus(wanted: str | None, entries: dict) -> None:
@@ -170,7 +166,7 @@ def start(role: str | None = None, fresh: bool = False, timeout: float = 60.0,
                 # Con `bootstrap: none` no hay argv, y una tab sin uno es un
                 # shell vacío que `wait_for_agent` solo puede reportar como un
                 # agente que nunca apareció.
-                note(f"{key}: {BOOTSTRAP_DISABLED}.")
+                note(f"{key}: {BOOTSTRAP_DISABLED_REFUSAL}.")
                 failed += 1
                 continue
             rebuilt = create_tab(entry.get("name") or key, wanted, plan.argv,
@@ -209,7 +205,7 @@ def start(role: str | None = None, fresh: bool = False, timeout: float = 60.0,
         # `handoff` tienen que contestar lo mismo sobre una sesión.
         plan = launch_plan(key, config, snapshot, fresh=fresh)
         if plan.argv is None:
-            note(f"{key}: {BOOTSTRAP_DISABLED}.")
+            note(f"{key}: {BOOTSTRAP_DISABLED_REFUSAL}.")
             skipped += 1
             continue
         if plan.stale is not None:

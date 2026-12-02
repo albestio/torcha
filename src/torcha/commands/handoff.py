@@ -8,7 +8,8 @@ import uuid
 from pathlib import Path
 
 from .. import project
-from ..bootstrap import pi_argv, write_bootstrap_files
+from ..bootstrap import (BOOTSTRAP_DISABLED_REFUSAL, pi_argv,
+                         write_bootstrap_files)
 from ..config import load_config
 from ..errors import TorchaError
 from ..git import repo_head, repo_state
@@ -227,14 +228,14 @@ def _swap(key: str, entry: dict, config: dict, registry: dict, timeout: float,
     if item is None:
         return [f"{key} is no longer in agents.json"]
     if config["pi"]["bootstrap"] == "none":
-        return ["bootstrap is disabled in agents.json"]
+        return [BOOTSTRAP_DISABLED_REFUSAL]
     # Un relevo arranca siempre en `recover`: el handoff recién validado es el
     # estado que la sesión nueva hereda, y con `greet` no llegaría a leerlo.
     write_bootstrap_files([item], "recover")
     session_id = str(uuid.uuid4())
     argv = pi_argv(config, item, session_id)
     if argv is None:
-        return ["bootstrap is disabled in agents.json"]
+        return [BOOTSTRAP_DISABLED_REFUSAL]
 
     # El relevo no teclea nada en un shell: cierra la tab y abre otra con
     # `--argv`. `hc send` envuelve el texto que escribe en `<hc from="…">…</hc>`,

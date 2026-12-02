@@ -1561,6 +1561,28 @@ def test_swap_never_closes_a_working_agent(project, monkeypatch, capsys):
     assert "the agent is still working" in capsys.readouterr().err
 
 
+def test_a_swap_with_the_bootstrap_disabled_refuses_and_touches_nothing(
+        project, monkeypatch, capsys):
+    """T4a: la negativa del relevo se sigue diciendo igual, y sin tocar nada."""
+    (project.root / ".torcha" / "agents.json").write_text(
+        json.dumps({"pi": {"executable": "pi", "bootstrap": "none"},
+                    "tabs": TABS}))
+    handoff_registry(project)
+    seed_live(project, [live_tab("tb1", "Orquestador", "t1", pid=500)])
+    fill_on_send(project, monkeypatch)
+    pinned_repository(project, monkeypatch)
+    registry_before = project.registry()
+
+    assert project.module.handoff_command.run(role="orchestrator", timeout=0.2,
+                                              interval=0.01, swap=True) == 1
+
+    # La frase vive en una sola casa, y aquí se dice con las mismas palabras.
+    assert ("orchestrator: valid handoff, but the swap failed — bootstrap is "
+            "disabled in agents.json" in capsys.readouterr().err)
+    assert project.options_for("tab.close") == []    # no se cierra nada
+    assert project.registry()["herdr"]["tabs"] == registry_before["herdr"]["tabs"]
+
+
 def test_the_swap_creates_the_tab_through_the_one_primitive(project):
     """T3c: el relevo cierra y abre con `herdr.create_tab`, no con una copia.
 
@@ -3165,3 +3187,31 @@ def test_the_notice_is_never_typed_into_a_shell(project, monkeypatch):
     )
 
     assert sent == []
+
+
+# --- the bootstrap refusal: one sentence, one home --------------------------
+
+
+def test_the_bootstrap_refusal_has_one_home(project):
+    """T4a: one sentence, one object, and no command module keeps a copy.
+
+    `bootstrap: none` leaves no argv, and a tab opened without one is a bare
+    shell, never a session, so every launch path refuses with the same sentence.
+    The refusal belongs to the layer that owns what a launcher knows about the
+    modes (`torcha.bootstrap`), and the paths that print it import it: three
+    modules carried their own copy, and a copy is how one of them drifts.
+
+    Fails on the tree before the consolidation, in both halves: the constant did
+    not exist in `bootstrap` and the literal lived in the commands' own source.
+    """
+    source = sys.modules["torcha.bootstrap"]
+    refusal = source.BOOTSTRAP_DISABLED_REFUSAL
+    assert refusal == "bootstrap is disabled in agents.json"
+
+    # Ni una copia escondida en un módulo de `commands`, en el camino que sea.
+    for path in sorted((SRC_DIR / "torcha" / "commands").glob("*.py")):
+        assert refusal not in path.read_text(encoding="utf-8"), path.name
+
+    for name in ("torcha.commands.start", "torcha.commands.init_launch",
+                 "torcha.commands.handoff"):
+        assert sys.modules[name].BOOTSTRAP_DISABLED_REFUSAL is refusal, name
