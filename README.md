@@ -79,7 +79,7 @@ From a release, without cloning — this is the one line, and it needs no Python
 toolchain beyond `uv`:
 
 ```bash
-uv tool install https://github.com/albestio/torcha/releases/download/v0.6.1/torcha_cli-0.6.1-py3-none-any.whl
+uv tool install https://github.com/albestio/torcha/releases/download/v0.6.2/torcha_cli-0.6.2-py3-none-any.whl
 ```
 
 The distribution is `torcha-cli` and the command it installs is `torcha`. Bump the

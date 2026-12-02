@@ -3,6 +3,61 @@
 Notable changes to torcha. The format follows Keep a Changelog and the project
 uses semantic versioning.
 
+## [0.6.2] - 2026-12-02
+
+### Changed
+
+- CI runs the whole Python matrix (3.10–3.14) on every execution. It used to
+  pick the list by event —the two extremes on a push, all five on a pull
+  request— and this repository merges into `main` without opening pull requests,
+  so 3.11, 3.12 and 3.13 were never exercised. The only version-specific failure
+  it has had (run `45701189385`) failed on exactly 3.11 and 3.12.
+- The repository no longer ships its development diary. `odd/` left the index and
+  is ignored: those documents stay with their author, and `git log -- odd/` is
+  where the published history keeps them.
+- `Torcha-Specification-v2.md` became `docs/design/specification-v2.md`, with a
+  banner that marks it a historical record and names the two ways it disagrees
+  with the code (`herdr workspace create`/`herdr agent start`, and the never
+  built `torcha resume`, `stop`, `destroy`).
+- `release.yml` runs only in `albestio/torcha`: a fork pushing a `v*` tag no
+  longer executes the publish flow with its own token.
+- The history of this repository was rewritten to drop `odd/pypi-name-request.md`,
+  which named a third party's email address. The trees of `v0.5.0` and `v0.6.0`
+  are untouched; `v0.6.1` now names a commit whose tree is identical except for
+  that removed document, and nothing inside the published wheel or sdist changed.
+
+### Added
+
+- Two tests that compare the documentation with the code instead of trusting it:
+  the `doctor --json` check list and `total` are read from `docs/json.md` and
+  compared with the payload, and every subcommand the parser defines must appear,
+  in order, in the README's Status section.
+
+### Fixed
+
+- `docs/json.md` described 12 `doctor` checks and printed an example with
+  `"total": 12`; the command prints 13. `memory` was missing from the list, from
+  the example and from the paragraph that explains the findings it can raise.
+- The README's Status section did not name `migrate`.
+- The README and `docs/cli.md` said a non-interactive `init` writes a single
+  `orchestrator` role with an empty `role`. That is its third tier of evidence:
+  named live tabs come first, then the roles the project declares in files, and
+  only when neither names anyone does the single role happen.
+- `CONTRIBUTING.md` told the maintainer to push a tag again after a failed
+  release, which is how `v0.6.1` came to name two different commits. A published
+  tag is never moved; a failed release gets a new patch version.
+- `CONTRIBUTING.md` and the header of `release.yml` said nothing is published to
+  an index, while the workflow publishes `torcha-cli` through OIDC trusted
+  publishing once `PUBLISH_TO_PYPI` is set. Both now state the default and the
+  switch.
+- The release workflow piped its suite through `tail -5`, which threw away the
+  traceback of the failure it exists to report. The suite prints in full, and
+  `pipefail` still keeps a red suite red.
+- `astral-sh/setup-uv` was resolved through a major alias that does not exist
+  (`v10` answers 404), which killed every job in `Set up job`. It is pinned to the
+  commit `v10.4.1` names, so it cannot stop resolving and a re-pointed tag cannot
+  change what CI runs.
+
 ## [0.6.1] - 2026-12-02
 
 ### Changed
