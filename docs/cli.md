@@ -94,9 +94,12 @@ header the document prints, so `init` reads the file back and refuses to create
 any tab when the loader rejects it.
 
 When the terminal cannot be asked — `--plain`, or stdin or stdout not being a
-terminal — no interview is opened and no worker tab is created: the run writes a
-single `orchestrator` role with an empty `role`, announces it with
-`Configuration created from a single role (no team was chosen): …`, and leaves
+terminal — no interview is opened, no worker tab is invented and nothing is
+fetched from the network to decide the team: the run takes the evidence it
+already has, the named live tabs first and then the roles the project declares in
+files, and only when neither names anyone does it write a single `orchestrator`
+role with an empty `role`. That fallback announces itself with
+`Configuration created from a single role (no team was chosen): …` and leaves
 the role pending so the next interactive `torcha init` interviews it.
 
 The skeleton of a workspace that already has tabs comes from what is on screen:

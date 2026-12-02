@@ -12,9 +12,10 @@ fails.
 Options and exit codes per command are in [`cli.md`](cli.md); this file assumes
 them and only restates what a JSON consumer needs.
 
-Everything here was read from the source at 0.6.1. No payload is described from
-memory, and none of these shapes is enforced by a schema, a version field or a
-test that would notice a rename. What the *files* torcha writes is a different
+Everything here was read from the source at the version this document ships
+with. No payload is described from memory. None of these shapes is enforced by a
+schema or a version field, and only `doctor` has a test that compares this file
+with the payload it prints; the rest are kept true by reading them. What the *files* torcha writes is a different
 matter: `agents.json` and a handoff document carry a schema version and are
 refused by name when this torcha does not read it (see `cli.md`). This file
 covers only what a command prints.
@@ -193,7 +194,7 @@ Two behaviours a driver should know:
   unfilled role. `--json --plain` is therefore the deterministic combination.
   With `--json` on an interactive terminal and no `--plain`, the setup interview
   can still open and the child `pi` inherits stdout.
-- `--json` alone does not silence stderr; this run's narration (`Torcha v0.6.1`,
+- `--json` alone does not silence stderr; this run's narration (`Torcha <version>`,
   `Creating tab: …`, `Initialisation and reconciliation complete.`) is there.
 
 ## `torcha discover --json`
@@ -535,8 +536,8 @@ and the exit code is 1.
 
 | Field | Type | Meaning |
 | --- | --- | --- |
-| `checks` | array of object | Exactly 12 entries, always in this order and always all present: `python`, `git`, `repository`, `herdr-app`, `hc`, `herdr-core`, `config`, `pi`, `credentials`, `bootstrap`, `registry`, `permissions`. |
-| `summary` | object | 3 fields: `total` (integer, always 12), `failures` (array of string — the **names** of the checks whose state is `fail`) and `warnings` (array of string — the names whose state is `warn`). |
+| `checks` | array of object | Exactly 13 entries, always in this order and always all present: `python`, `git`, `repository`, `herdr-app`, `hc`, `herdr-core`, `config`, `pi`, `credentials`, `memory`, `bootstrap`, `registry`, `permissions`. |
+| `summary` | object | 3 fields: `total` (integer, always 13), `failures` (array of string — the **names** of the checks whose state is `fail`) and `warnings` (array of string — the names whose state is `warn`). |
 
 Each `checks` entry has 3 fields:
 
@@ -556,6 +557,9 @@ The states that matter to a driver:
   and its `detail` is then the loader's message.
 - `credentials` is `warn` when no stored provider answers as ready, and
   `permissions` is `fail` when the runtime directory is not writable.
+- `memory` is a finding, never a failure: it reports whether the MCP file Pi
+  reads declares the memory tools the team's prompts ask for, not whether the
+  daemon answers.
 - `bootstrap` is a finding, never a failure: it compares the files `pi` reads
   against `pi.bootstrap` and lists the disagreements.
 
@@ -571,12 +575,13 @@ The states that matter to a driver:
     { "name": "config", "state": "ok", "detail": "4 tab(s), bootstrap=greet, pi=pi" },
     { "name": "pi", "state": "ok", "detail": "/usr/local/bin/pi" },
     { "name": "credentials", "state": "warn", "detail": "no stored credential in /home/ana/.pi/agent/auth.json: run 'pi auth login <provider>'" },
+    { "name": "memory", "state": "ok", "detail": "Pi has the memory tools: /home/ana/.pi/agent/mcp.json names 'engram'" },
     { "name": "bootstrap", "state": "ok", "detail": "4 file(s) match bootstrap=greet" },
     { "name": "registry", "state": "ok", "detail": "ready, space sp01" },
     { "name": "permissions", "state": "ok", "detail": "/home/ana/projects/career-ops/.torcha" }
   ],
   "summary": {
-    "total": 12,
+    "total": 13,
     "failures": [],
     "warnings": ["credentials"]
   }

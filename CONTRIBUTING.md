@@ -68,8 +68,12 @@ A release is a tag, and the tag is what publishes: pushing `vX.Y.Z` runs
 `__version__`, runs the suite on that revision, builds the wheel and the sdist,
 asserts the wheel carries the packaged skills and templates, and attaches both
 to the GitHub release with the `CHANGELOG.md` section of that version as its
-notes. Nothing is published to an index: no name to claim, no credential to
-keep, and what anyone installs comes from the release.
+notes. By default nothing goes to an index: the release carries the wheel and
+the sdist alone, and what anyone installs comes from it. With the repository
+variable `PUBLISH_TO_PYPI` set to `true` the same tag also publishes
+`torcha-cli` to PyPI through OIDC trusted publishing — a name claimed once with
+a pending trusted publisher and no token to store — as *Publishing to PyPI*
+below describes.
 
 The three steps, in order:
 
@@ -78,8 +82,15 @@ section in `CHANGELOG.md`. Both are checked; a tag without its section fails.
 2. Merge to `main` and push it. `ci.yml` runs on every push and PR.
 3. `git tag -a vX.Y.Z -m "torcha X.Y.Z" && git push origin vX.Y.Z`.
 
-If the workflow fails half-way, push the tag again after fixing it: the release
-step uploads over an existing release instead of refusing.
+If the workflow fails half-way, fix the problem and tag a new patch version. A
+published tag is never moved: re-pointing `vX.Y.Z` at another commit leaves two
+different trees answering to a name people have already installed. It does not
+fail `release.yml` either — every step there reads the commit the tag now names,
+so a re-point that keeps the same `__version__`, a green suite and its
+`CHANGELOG.md` section passes — and that is exactly the problem: what a moved tag
+defeats is the guarantee that what people installed is what was tested.
+Uploading artefacts over an existing release is allowed; moving the commit the
+tag names is not.
 
 ### Publishing to PyPI
 
@@ -155,9 +166,10 @@ Two exceptions worth knowing:
 | --- | --- |
 | `src/torcha/` | the package; one module per concern, `commands/` per command |
 | `src/torcha/skills/` | the two prompts packaged with the tool: the setup interview and the team skill every agent loads |
-| `tests/test_torcha.py` | the whole suite, including the fake Herdr |
+| `tests/test_torcha.py` | the formats and modules: config, registry, bootstrap, handoff documents, the JSON payloads, the docs drift, the packaging |
 | `docs/cli.md` | every command, option and exit code |
-| `odd/tasks/torcha-improvements.md` | the feature document: specs, tasks with the commit that holds each, and a log of decisions and field bugs |
+| `docs/json.md` | every `--json` payload, field by field |
+| `docs/design/` | design records kept for the reasoning they carry, never as a statement of what the code does today |
 
 ## Proposing something bigger
 
