@@ -92,6 +92,13 @@ defeats is the guarantee that what people installed is what was tested.
 Uploading artefacts over an existing release is allowed; moving the commit the
 tag names is not.
 
+Re-pushing a tag is a release, whatever the intention behind it. `release.yml`
+triggers on `push: tags: ["v*"]`, so force-updating a tag that already exists
+starts a new release run for it — and with `PUBLISH_TO_PYPI` set, that run also
+publishes whatever version the tagged revision carries, which may not be the one
+you meant to ship. If a tag re-push happens by accident, cancel the run: the
+publish condition is read when the step runs, not when the workflow starts.
+
 ### Publishing to PyPI
 
 The distribution name is `torcha-cli`, because `torcha` on PyPI belongs to an
