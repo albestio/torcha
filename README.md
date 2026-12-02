@@ -29,11 +29,11 @@ that the provider works, which only `/claude-code-status` inside Pi can say.
 
 ## Status
 
-Early prototype: `init`, `migrate`, `discover`, `ls`, `status`, `doctor`, `start`,
-`recover`, `rename`, `handoff` and `templates` exist, in the order `torcha --help`
-lists them. There is no memory of its
-own: durable knowledge belongs to Engram, `doctor` reports whether Pi is wired to
-it and `init` offers to do it. Do not expect stability.
+Early prototype: `init`, `migrate`, `discover`, `status`, `ls`, `doctor`,
+`start`, `recover`, `rename`, `templates` and `handoff` exist, in the order
+`torcha --help` lists them. There is no memory of its own: durable knowledge
+belongs to Engram, `doctor` reports whether Pi is wired to it and `init` offers
+to do it. Do not expect stability.
 
 [`docs/cli.md`](docs/cli.md) is the reference: every command, its exact usage,
 what each flag and positional does and the exit codes it can return. This README
@@ -133,7 +133,10 @@ file is not rewritten when it already holds exactly that content.
 
 With no `agents.json`, `init` opens the setup interview and the team is decided
 there. When it cannot ask — `--plain`, or stdin or stdout not being a terminal —
-it writes a single `orchestrator` role with an empty `role` and leaves it pending
+no interview is opened and nothing is fetched from the network to decide the
+team: it writes what the evidence already names, the named live tabs first and
+then the roles the project declares in files, and only when neither names anyone
+does it write a single `orchestrator` role with an empty `role`, left pending
 for the next interactive run. Editing `agents.json` afterwards is how the tabs,
 their names and their roles change.
 

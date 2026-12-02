@@ -898,6 +898,19 @@ def test_the_readme_status_names_every_command_the_parser_has():
         + ", ".join(missing))
 
 
+def test_the_readme_status_lists_the_commands_in_help_order():
+    """S4.2 (order): the Status list follows `torcha --help`, not a memory of it."""
+    order = []
+    for path, _parser in parsers_from_the_cli():
+        parts = path.split()
+        if len(parts) > 1 and parts[1] not in order:
+            order.append(parts[1])
+    readme = (REPO_ROOT / "README.md").read_text(encoding="utf-8")
+    section = readme.split("## Status", 1)[1].split("\n## ", 1)[0]
+    listed = re.findall(r"`([a-z]+)`", section.split("exist", 1)[0])
+    assert listed == order, (listed, order)
+
+
 # --- el paquete -------------------------------------------------------------
 
 

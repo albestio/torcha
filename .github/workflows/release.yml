@@ -3,8 +3,10 @@ name: release
 # Un tag es una promesa: lo que se publica tiene que ser exactamente la revisión
 # que pasó los tests, no lo que hubiera en `main` cuando alguien miró. Este
 # workflow construye el wheel y el sdist de ese tag y los adjunta a su release.
-# No publica en ningún índice: no hay nombre que reclamar ni credencial que
-# guardar, y lo que se instala sale de aquí.
+# Por defecto no publica en ningún índice: lo que se instala sale de aquí. Con la
+# variable del repositorio `PUBLISH_TO_PYPI` a `true` publica además `torcha-cli`
+# en PyPI con un token OIDC de vida corta: no se guarda ningún secreto que rotar,
+# pero sí hay un nombre que reclamar y una credencial que configurar.
 
 on:
   push:
