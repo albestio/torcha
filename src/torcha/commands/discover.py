@@ -13,47 +13,10 @@ import json
 from .. import project
 from ..config import configured_max_tabs
 from ..discovery import choose, scan
-from ..herdr import (get_spaces, parse_json_output, run_app, space_id,
-                     spaces_for_project, tab_id, terminal_folders)
-from ..live import (designate_orchestrator, inspect_space, normalize, own_tab,
-                    proposal_from_live, report_tabs_without_agent)
+from ..herdr import tab_id
+from ..live import (live_payload, own_tab, proposal_from_live,
+                    report_tabs_without_agent)
 from ..output import note
-
-
-def live_payload(candidates) -> tuple[dict, list]:
-    data = parse_json_output(run_app(["ls"]), "herdr-app ls")
-    spaces = spaces_for_project(get_spaces(data), str(project.PROJECT_DIR),
-                                terminal_folders())
-    if not spaces:
-        wanted = normalize(project.PROJECT_NAME)
-        alike = [s for s in get_spaces(data)
-                 if normalize(str(s.get("name") or "")) == wanted]
-        return {"space": None, "space_id": None, "tabs": [],
-                "main_session": None,
-                "hint": (f"there is a space named {alike[0].get('name')!r} that "
-                         f"points to {alike[0].get('folder')}" if alike else None)}, []
-
-    space = spaces[0]
-    tabs = inspect_space(space, candidates)
-    main = designate_orchestrator(tabs)
-    return {
-        "space": space.get("name"),
-        "space_id": space_id(space),
-        "main_session": main.name if main else None,
-        "hint": None,
-        "tabs": [{
-            "tab_id": tab.tab_id,
-            "terminal_id": tab.terminal_id,
-            "name": tab.name,
-            "renamed": tab.renamed,
-            "active": tab.active,
-            "app": tab.app,
-            "status": tab.status,
-            "role": tab.candidate.key if tab.candidate else None,
-            "is_main": main is not None and tab is main,
-        } for tab in tabs],
-    }, tabs
-
 
 def _report(payload: dict) -> None:
     if payload["space"] is None:

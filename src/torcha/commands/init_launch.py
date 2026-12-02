@@ -7,7 +7,6 @@ import uuid
 
 from .. import preflight
 from ..bootstrap import bootstrap_mode, pi_argv, write_bootstrap_files
-from ..commands.discover import live_payload
 from ..commands.init_team import match_tab_entry
 from ..config import load_config
 from ..errors import TorchaError
@@ -15,7 +14,7 @@ from ..errors import TorchaError
 # (`herdr.create_tab`), no en otro comando: un comando que pidiera prestados los
 # ayudantes de `start` ataba las dos rutas a que una no cambiara nunca.
 from ..herdr import create_tab, tab_id, wait_for_agent
-from ..live import LiveTab, report_tabs_without_agent, role_tabs
+from ..live import LiveTab, live_payload, report_tabs_without_agent, role_tabs
 from ..output import log, note
 
 # --- bringing the named tabs to life --------------------------------------

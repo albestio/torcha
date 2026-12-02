@@ -15,8 +15,9 @@ from . import project
 from .config import MAX_TABS
 from .discovery import (DEFAULT_ORCHESTRATOR, ORCHESTRATOR_NAMES, Candidate,
                         is_orchestrator, repeated_prefixes, role_name, slug)
-from .herdr import (own_terminal, tab_app, tab_id, tab_name, tab_of_terminal,
-                    tabs_of)
+from .herdr import (get_spaces, own_terminal, parse_json_output, run_app,
+                    space_id, spaces_for_project, tab_app, tab_id, tab_name,
+                    tab_of_terminal, tabs_of, terminal_folders)
 from .output import note
 
 # `app` is what the program reports about itself over OSC 7501.
@@ -355,6 +356,49 @@ def skeleton_from_live(tabs: list[LiveTab], max_tabs: int = MAX_TABS,
         result.append({"key": key, "name": tab.name,
                        "role": "", "instructions": ""})
     return result
+
+
+def live_payload(candidates) -> tuple[dict, list]:
+    """The `discover --live` payload: one workspace read, one answer per tab.
+
+    This builds a report out of a live read (`herdr-app ls`, `terminal_folders`,
+    one `hc get` per terminal), so it lives beside the reading it describes and
+    not in a command: `discover`, `init` and `init_launch` all need it, and a
+    command that imported it from another command bound the two surfaces to
+    never change independently.
+    """
+    data = parse_json_output(run_app(["ls"]), "herdr-app ls")
+    spaces = spaces_for_project(get_spaces(data), str(project.PROJECT_DIR),
+                                terminal_folders())
+    if not spaces:
+        wanted = normalize(project.PROJECT_NAME)
+        alike = [s for s in get_spaces(data)
+                 if normalize(str(s.get("name") or "")) == wanted]
+        return {"space": None, "space_id": None, "tabs": [],
+                "main_session": None,
+                "hint": (f"there is a space named {alike[0].get('name')!r} that "
+                         f"points to {alike[0].get('folder')}" if alike else None)}, []
+
+    space = spaces[0]
+    tabs = inspect_space(space, candidates)
+    main = designate_orchestrator(tabs)
+    return {
+        "space": space.get("name"),
+        "space_id": space_id(space),
+        "main_session": main.name if main else None,
+        "hint": None,
+        "tabs": [{
+            "tab_id": tab.tab_id,
+            "terminal_id": tab.terminal_id,
+            "name": tab.name,
+            "renamed": tab.renamed,
+            "active": tab.active,
+            "app": tab.app,
+            "status": tab.status,
+            "role": tab.candidate.key if tab.candidate else None,
+            "is_main": main is not None and tab is main,
+        } for tab in tabs],
+    }, tabs
 
 
 def inspect_space(space: dict, candidates: list[Candidate]) -> list[LiveTab]:

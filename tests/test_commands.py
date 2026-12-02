@@ -3255,3 +3255,38 @@ def test_the_bootstrap_mode_is_read_in_one_place(project):
                  "torcha.commands.handoff", "torcha.commands.init_launch",
                  "torcha.team"):
         assert sys.modules[name].bootstrap_mode is mode, name
+
+
+# --- the live payload: built where the workspace is read ---------------------
+
+
+def test_the_live_payload_is_built_outside_the_commands(project):
+    """T4c: `live_payload` lives with the module that reads the workspace.
+
+    The payload is a report of a live read -- `herdr-app ls`, `terminal_folders`
+    and one `hc get` per terminal -- so it belongs to `torcha.live`, which owns
+    `LiveTab` and that read. Three commands need it, and a command that imports
+    it from another command binds the two surfaces to never change
+    independently: `discover` was the middleman nobody could move.
+
+    The scan is over the whole package and not just the borrowers, because a
+    third command could reach it tomorrow through the same door; `init` and
+    `init_launch` are asserted by identity, which is what makes the scan
+    meaningful rather than a spelling check.
+
+    Fails on the tree before the move, both halves: `torcha.live` has no
+    `live_payload` at all, and two command modules import it from a sibling
+    command (`from ..commands.discover import live_payload`).
+    """
+    borrowers = [(path.relative_to(SRC_DIR).as_posix(), number, line.strip())
+                 for path in sorted((SRC_DIR / "torcha").rglob("*.py"))
+                 for number, line in enumerate(path.read_text(encoding="utf-8")
+                                               .splitlines(), 1)
+                 if "live_payload" in line
+                 and "commands" in line.split("live_payload")[0]]
+    assert borrowers == [], borrowers
+
+    payload = sys.modules["torcha.live"].live_payload
+    for name in ("torcha.commands.discover", "torcha.commands.init",
+                 "torcha.commands.init_launch"):
+        assert sys.modules[name].live_payload is payload, name

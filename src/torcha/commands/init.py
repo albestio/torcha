@@ -37,10 +37,9 @@ from ..herdr import (extract_tab_ids, first_string, get_spaces,
                      terminal_pid, wait_for_apps)
 # La tab que ejecuta el comando. `discover` necesita la misma búsqueda, así que
 # vive en `live`; el nombre se queda local porque es el que la suite intercepta.
-from ..live import (inspect_space, outside_team,
+from ..live import (inspect_space, live_payload, outside_team,
                     own_tab as _own_tab, proposal_from_live,
                     report_tabs_without_agent, role_tabs, skeleton_from_live)
-from ..commands.discover import live_payload
 from ..output import error, log, note
 from ..registry import registry_template, save_registry, timestamp, write_json_atomic
 # Las ofertas de lanzamiento viven en su propio módulo: este comando las pide
