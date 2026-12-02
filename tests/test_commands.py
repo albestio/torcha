@@ -107,6 +107,32 @@ def test_status_reports_a_down_role_without_failing(project, capsys):
     assert payload["summary"]["alive"] == 0
 
 
+def test_a_registry_that_still_carries_the_app_claim_is_used_as_before(project,
+                                                                      capsys):
+    """No migration: an older registry loads and rules exactly like a new one.
+
+    `app` left the schema, and nothing reads it, so a file that still carries it
+    -- written by the torcha that recorded the claim -- is not a different kind
+    of registry. The two runs below differ only in that key, and the second one
+    carries a claim that would be wrong if anything believed it: same verdict,
+    same detail, same exit code.
+    """
+    entry = {"name": "Orquestador", "tab_id": "tb1", "terminal_id": "t1",
+             "pane_id": "p1", "pid": 500}
+    write_registry(project, tabs={"orchestrator": dict(entry)})
+    seed_live(project, [live_tab("tb1", "Orquestador", "t1", pid=500)])
+
+    assert project.module.status(as_json=True) == 0
+    without_the_claim = json.loads(capsys.readouterr().out)
+
+    write_registry(project, tabs={"orchestrator": {**entry, "app": "claude"}})
+    assert project.module.status(as_json=True) == 0
+    with_the_claim = json.loads(capsys.readouterr().out)
+
+    assert with_the_claim == without_the_claim
+    assert with_the_claim["roles"][0]["state"] == "alive"
+
+
 def test_status_does_not_trust_the_app_the_workspace_claims(project, capsys):
     """tabcabin, 2026-12-02: `ls` claimed `app: pi` over a bash, and it read alive.
 
@@ -1687,7 +1713,7 @@ def test_a_swap_that_cannot_open_the_tab_clears_the_entry_and_names_the_reason(
     assert entry["tab_id"] is None
     assert entry["terminal_id"] is None
     assert entry["pid"] is None
-    assert entry["app"] is None
+    assert "app" not in entry
     assert entry["session_id"] is None
 
 

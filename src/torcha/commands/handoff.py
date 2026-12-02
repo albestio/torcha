@@ -256,12 +256,12 @@ def _swap(key: str, entry: dict, config: dict, registry: dict, timeout: float,
         return [f"could not close tab {previous_tab}: {exc}"]
     if created["error"]:
         entry.update({"tab_id": None, "terminal_id": None, "pane_id": None,
-                      "pid": None, "app": None, "session_id": None})
+                      "pid": None, "session_id": None})
         return ["the tab was closed and the new one could not be created: "
                 f"{created['error']}"]
     if not created["listed"]:
         entry.update({"tab_id": None, "terminal_id": None, "pane_id": None,
-                      "pid": None, "app": None, "session_id": None})
+                      "pid": None, "session_id": None})
         return [f"tab '{name}' does not appear after the swap"
                 + (f" (no application: {', '.join(created['pending'])})"
                    if created["pending"] else "")]
@@ -275,16 +275,10 @@ def _swap(key: str, entry: dict, config: dict, registry: dict, timeout: float,
         return [f"tab '{name}' declares no terminal"]
 
     if not wait_for_agent(new_terminal, config["pi"]["executable"], timeout, interval):
-        entry.update({"pid": None, "app": None, "session_id": None})
+        entry.update({"pid": None, "session_id": None})
         return [f"the agent did not appear in the new tab '{name}'"]
 
-    # `app` es la afirmación con la que se arrancó (el ejecutable configurado),
-    # registrada en el lanzamiento, y ya no decide nada: desde S6 el veredicto
-    # pregunta por el proceso en primer plano del terminal, no por esta clave. Se
-    # sigue escribiendo porque quitarla del registro es un cambio de esquema y
-    # tiene su propia tarea; aquí solo se deja dicho qué es.
-    entry.update({"pid": terminal_pid(new_terminal), "session_id": session_id,
-                  "app": config["pi"]["executable"]})
+    entry.update({"pid": terminal_pid(new_terminal), "session_id": session_id})
     # Un documento reutilizado se deja tal cual: la sesión nueva lee el que se le
     # dio, y reescribirlo —aunque solo fuese el estado— es lo que `--use-existing`
     # existe para evitar.

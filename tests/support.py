@@ -874,9 +874,11 @@ def select_calls(project):
 
 
 def handoff_registry(project, session_id="11111111-1111-4111-8111-111111111111"):
+    # The shape torcha writes: no `app`. A registry that still carries it is an
+    # older file, and the tests that need one say so by adding the key.
     write_registry(project, tabs={"orchestrator": {
         "name": "Orquestador", "tab_id": "tb1", "terminal_id": "t1",
-        "pane_id": "p1", "app": "pi", "pid": 500, "session_id": session_id}})
+        "pane_id": "p1", "pid": 500, "session_id": session_id}})
 
 
 def fill_on_send(project, monkeypatch, fill=True):

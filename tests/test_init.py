@@ -104,7 +104,7 @@ def test_init_focuses_only_the_first_configured_tab(project):
     assert spaces == [state["spaces"][0]["id"]]
 
 
-def test_init_records_ids_and_application_in_the_registry(project):
+def test_init_records_ids_in_the_registry(project):
     assert project.module.init() == 0
 
     registry = project.registry()
@@ -115,16 +115,24 @@ def test_init_records_ids_and_application_in_the_registry(project):
         assert entry["tab_id"]
         assert entry["terminal_id"]
         assert entry["pane_id"]
-        assert entry["app"] == "pi"
+        # `app` no longer belongs to the registry's shape: it is the claim the
+        # workspace makes, and the verdict reads the foreground (S6).
+        assert "app" not in entry
 
 
-def test_init_waits_for_the_application_to_report_itself(project):
+def test_init_waits_for_the_application_to_report_itself(project, capsys):
     project.state.write_text(json.dumps(
         {"spaces": [], "calls": [], "app_delay_default": 1}))
     project.module.time.sleep = lambda _seconds: None
 
     assert project.module.init() == 0
-    assert project.registry()["herdr"]["tabs"]["orchestrator"]["app"] == "pi"
+
+    # The report is the run's own line, not a registry entry: the registry no
+    # longer records the claim. `app=pi` on stdout is `tab_app` reading the
+    # listing after the wait, which is what the wait is for.
+    out = capsys.readouterr().out
+    assert "app=pi, pid=" in out
+    assert "No application detected yet" not in out
 
 
 def test_an_interview_keeps_the_focus_and_the_logs_in_this_tab(project, monkeypatch,
@@ -400,7 +408,31 @@ def test_a_tab_without_an_agent_records_no_pid(project):
     assert project.module.init() == 0
 
     entry = project.registry()["herdr"]["tabs"]["orchestrator"]
-    assert entry["app"] is None
+    assert "app" not in entry
+    assert entry["pid"] is None
+
+
+def test_a_pid_is_recorded_only_when_the_foreground_runs_the_executable(project):
+    """T2's rule, not the claim: the recorded pid follows the foreground.
+
+    A tab can report `app: pi` over a shell, which is exactly what tabcabin
+    showed. The claim used to decide whether a pid was worth recording; now the
+    predicate the verdict uses decides, so a claim with no agent behind it
+    records no pid.
+    """
+    project.state.write_text(json.dumps({"spaces": [{
+        "id": "sp01", "name": "proj", "folder": str(project.root), "active": True,
+        "tabs": [{"id": "tb1", "name": "Orquestador", "active": True,
+                  "terminals": [{"terminal": "t1", "pane": "p1",
+                                 "cwd": str(project.root), "app": "pi",
+                                 "status": None, "pid": 4242,
+                                 "fg_argv": ["/usr/bin/bash"]}]}],
+    }], "calls": []}))
+
+    assert project.module.init() == 0
+
+    entry = project.registry()["herdr"]["tabs"]["orchestrator"]
+    assert entry["terminal_id"] == "t1"
     assert entry["pid"] is None
 
 

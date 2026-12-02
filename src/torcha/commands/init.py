@@ -33,7 +33,7 @@ from ..git import ensure_git_repo
 from ..herdr import (extract_tab_ids, first_string, get_spaces,
                      parse_json_output, run_app, space_id, spaces_for_project,
                      tab_app, tab_id, tab_name, tabs_of, terminal_folders,
-                     terminal_pid, wait_for_apps)
+                     wait_for_apps)
 # La tab que ejecuta el comando. `discover` necesita la misma búsqueda, así que
 # vive en `live`; el nombre se queda local porque es el que la suite intercepta.
 from ..live import (inspect_space, live_payload, match_tab_entry,
@@ -42,7 +42,7 @@ from ..live import (inspect_space, live_payload, match_tab_entry,
                     report_tabs_without_agent, role_tabs, skeleton_from_live)
 from ..output import error, log, note
 from ..registry import registry_template, save_registry, timestamp, write_json_atomic
-from ..team import session_to_launch
+from ..team import Foregrounds, session_to_launch
 # Las ofertas de lanzamiento viven en su propio módulo: este comando las pide
 # por el mismo nombre y en el mismo punto que cuando vivían aquí.
 from .init_launch import (_count_word, _maybe_bring_up_agents, _planned_tabs,
@@ -638,6 +638,12 @@ def init(plain: bool = False, as_json: bool = False,
             say(f"No application detected yet in: {', '.join(pending)}")
 
         claimed = set()
+        # La regla del veredicto (T2), aplicada al pid que este run escribe: un
+        # pid se registra cuando el primer plano del terminal ejecuta el binario
+        # configurado, no cuando `ls` afirma que hay una aplicación. En un shell
+        # desnudo el pid del primer plano es el del propio shell y no identifica
+        # ningún rol.
+        foregrounds = Foregrounds(config["pi"]["executable"])
         for item in tabs_config:
             name, key = item["name"], item["key"]
             tab = match_tab_entry(name, final_tabs, claimed)
@@ -649,14 +655,12 @@ def init(plain: bool = False, as_json: bool = False,
             if not tid:
                 raise TorchaError(f"Could not recover tab_id for '{name}'.")
             app = tab_app(tab)
-            # Only an agent has a pid worth recording: on a bare shell the
-            # foreground pid is the shell itself and identifies no role.
-            pid = terminal_pid(ids["terminal_id"]) if app and ids["terminal_id"] else None
+            terminal = ids["terminal_id"]
+            pid = foregrounds.pid(terminal) if foregrounds.runs_agent(terminal) else None
             registry["herdr"]["tabs"][key].update({
                 "tab_id": tid,
                 "terminal_id": ids["terminal_id"],
                 "pane_id": ids["pane_id"],
-                "app": app,
                 "pid": pid,
                 "session_id": created_session.get(key) or interviewed_sessions.get(key),
             })

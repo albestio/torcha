@@ -185,8 +185,7 @@ def start(role: str | None = None, fresh: bool = False, timeout: float = 60.0,
                 failed += 1
                 save_registry(registry)
                 continue
-            entry.update({"pid": terminal_pid(terminal),
-                          "app": executable})
+            entry.update({"pid": terminal_pid(terminal)})
             save_registry(registry)
             log(f"{key}: tab recreated ({rebuilt['tab_id']}), "
                 f"{'session resumed' if plan.resumed else 'new session'}")
@@ -234,7 +233,7 @@ def start(role: str | None = None, fresh: bool = False, timeout: float = 60.0,
             # La tab anterior ya no existe: el registro no puede seguir
             # apuntando a ella, o el próximo `start` cerraría una tab ajena.
             entry.update({"tab_id": None, "terminal_id": None, "pane_id": None,
-                          "pid": None, "app": None, "session_id": None})
+                          "pid": None, "session_id": None})
             save_registry(registry)
             note(f"{key}: the tab was closed and the new one could not be created.")
             failed += 1
@@ -252,7 +251,7 @@ def start(role: str | None = None, fresh: bool = False, timeout: float = 60.0,
             save_registry(registry)
             continue
 
-        entry.update({"pid": terminal_pid(terminal), "app": executable})
+        entry.update({"pid": terminal_pid(terminal)})
         save_registry(registry)
         log(f"{key}: {'resumed' if plan.resumed else 'new session'} "
             f"({plan.session_id}), pid={entry['pid']}")

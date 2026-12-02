@@ -38,7 +38,7 @@ def registry_template(tabs: list[dict[str, str]]) -> dict[str, Any]:
         "herdr": {"space_id": None, "tabs": {
             item["key"]: {
                 "name": item["name"], "tab_id": None,
-                "terminal_id": None, "pane_id": None, "app": None, "pid": None,
+                "terminal_id": None, "pane_id": None, "pid": None,
                 "session_id": None
             } for item in tabs
         }},

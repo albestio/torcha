@@ -26,6 +26,7 @@ from support import (
     HEAD,
     MEMORY_PROMPT,
     REPO_ROOT,
+    SRC_DIR,
     TABS,
     _fixed_hc,
     declared_pair,
@@ -782,6 +783,45 @@ def test_the_registry_no_longer_writes_a_version_nobody_reads(project):
     registry = project.registry()
     assert "version" not in registry
     assert registry["status"] == "ready"
+
+
+def test_the_registry_no_longer_records_the_app_claim(project):
+    """L11's deferred schema change: `app` is a claim nothing decides on (S6).
+
+    The registry recorded the executable a tab was launched with. Since the
+    verdict reads the terminal's foreground, that field was a recorded claim
+    that decided nothing -- a fact a later reader would believe. `init` is the
+    writer a suite can drive end to end, so it is the one pinned here by
+    behaviour; the source pin below covers the rest.
+    """
+    assert project.module.init() == 0
+
+    registry = project.registry()
+    assert registry["status"] == "ready"
+    for tab in TABS:
+        assert "app" not in registry["herdr"]["tabs"][tab["key"]]
+
+
+def test_no_registry_write_mentions_the_app_claim():
+    """Every writer of the registry stopped saying `app` at all.
+
+    The template every run seeds, `start`'s recreate path and the swap's clears
+    and write are paths a cheap test cannot drive to each branch, so the pin is
+    the source: three writer modules that carry no mention of the claim, and
+    `init` -- which also builds a live payload -- named line by line. One of its
+    two mentions reads the live listing for the interview, the other reports a
+    live tab; neither writes the registry.
+    """
+    for relative in ("registry.py", "commands/start.py", "commands/handoff.py"):
+        text = (SRC_DIR / "torcha" / relative).read_text(encoding="utf-8")
+        assert '"app"' not in text, relative
+
+    mentions = [line.strip() for line in
+                (SRC_DIR / "torcha" / "commands" / "init.py")
+                .read_text(encoding="utf-8").splitlines()
+                if '"app"' in line]
+    assert mentions == ['if not entry.get("renamed") and entry.get("app")',
+                        '"app": item["tab"].app,'], mentions
 
 
 # --- the command line reference --------------------------------------------
