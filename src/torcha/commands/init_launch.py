@@ -8,16 +8,22 @@ import uuid
 from .. import preflight
 from ..bootstrap import pi_argv, write_bootstrap_files
 from ..commands.discover import live_payload
-# El lanzador es el de `start`: cerrar una tab y abrirla con `--argv` es una
-# operación, no una por comando. Se importa en vez de copiarse para que las dos
-# rutas cierren, creen y resuelvan los ids de la misma manera.
-from ..commands.start import BOOTSTRAP_DISABLED, _close_tab, _create_tab
 from ..commands.init_team import match_tab_entry
 from ..config import load_config
 from ..errors import TorchaError
-from ..herdr import tab_id, wait_for_agent
+# Cerrar una tab y abrirla con `--argv` es una operación, y vive en la primitiva
+# (`herdr.create_tab`), no en otro comando: un comando que pidiera prestados los
+# ayudantes de `start` ataba las dos rutas a que una no cambiara nunca.
+from ..herdr import create_tab, tab_id, wait_for_agent
 from ..live import LiveTab, report_tabs_without_agent, role_tabs
 from ..output import log, note
+
+# La misma frase que dicen los otros caminos de lanzamiento (`start` y
+# `handoff`): `bootstrap: none` no deja argv, y una tab sin argv es un shell.
+# Vive donde se usa porque su único hogar es la capa del bootstrap, y unificarla
+# es T4 (siete lectores de `pi.bootstrap` → `bootstrap_mode`/`launch_plan`);
+# hasta entonces, copiarla cuesta menos que importarla de otro comando.
+BOOTSTRAP_DISABLED = "bootstrap is disabled in agents.json"
 
 # --- bringing the named tabs to life --------------------------------------
 
@@ -115,9 +121,8 @@ def _start_agents(idle: list[tuple[dict, LiveTab]], payload: dict,
         # `pi` reads the file, not the mode: the launch needs it on disk now.
         write_bootstrap_files([item], mode)
         try:
-            _close_tab(tab.tab_id)
-            created = _create_tab(item["key"], item, config, space, argv,
-                                  session_id, known_ids)
+            created = create_tab(name, space, argv, previous_tab=tab.tab_id,
+                                 known_ids=known_ids, label=item["key"])
         except TorchaError as exc:
             note(f"{name}: could not be started: {exc}")
             continue

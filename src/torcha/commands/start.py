@@ -106,26 +106,6 @@ def _find_terminal(space: dict, tab_id_value: str | None,
     return None
 
 
-def _close_tab(identifier: str) -> None:
-    run_app(["do", "tab.close", "--id", identifier, "--confirmed", "true"])
-
-
-def _create_tab(key: str, entry: dict, config: dict, space: str,
-                argv: list[str] | None, session_id: str,
-                known_ids: set[str] | None = None) -> dict | None:
-    """The tab `init` opens, until T3b repoints it at `herdr.create_tab`.
-
-    `init` closes its own tab and adds the session id it writes to the registry,
-    so this wrapper closes nothing and only names the role in the error text.
-    Everything else is the primitive.
-    """
-    created = create_tab(entry.get("name") or key, space, argv,
-                         known_ids=known_ids, label=key)
-    if created is None:
-        return None
-    return {**created, "session_id": session_id}
-
-
 def start(role: str | None = None, fresh: bool = False, timeout: float = 60.0,
           interval: float = 1.0, recreate: bool = False) -> int:
     registry = load_registry()

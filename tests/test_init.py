@@ -1640,6 +1640,22 @@ def test_choosing_start_closes_and_reopens_each_named_tab_without_an_agent(
         in captured.err
 
 
+def test_the_init_launch_borrows_no_helper_from_another_command(project):
+    """T3b: `init` reaches the primitive, never `start`'s private helpers.
+
+    A command that imports another command's helpers ties the two runs together:
+    neither can change without the other. The launch path is in `init_launch`, so
+    the names it holds come from the layer that owns them (`herdr`), and the tab
+    is closed and reopened by `herdr.create_tab` itself.
+    """
+    launch = project.module.init_launch
+    borrowed = {name: value for name, value in vars(launch).items()
+                if getattr(value, "__module__", None) == "torcha.commands.start"}
+
+    assert borrowed == {}
+    assert launch.create_tab is project.module.herdr.create_tab
+
+
 def test_the_interview_asks_the_tabs_the_run_just_started(
         project, monkeypatch, capsys):
     """After they are up the skeleton holds them, so the interview asks them,
