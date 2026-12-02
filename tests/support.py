@@ -413,6 +413,7 @@ def load_modules():
     import torcha.live
     import torcha.preflight
     import torcha.project
+    import torcha.team
 
     return SimpleNamespace(
         init=torcha.commands.init.init,
@@ -432,6 +433,7 @@ def load_modules():
         discover=torcha.commands.discover.discover,
         config=torcha.config,
         herdr=torcha.herdr,
+        team=torcha.team,
         init_module=torcha.commands.init,
         init_launch=torcha.commands.init_launch,
         migrate_module=torcha.commands.migrate,

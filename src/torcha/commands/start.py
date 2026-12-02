@@ -8,20 +8,15 @@ renew, never for an accident.
 
 from __future__ import annotations
 
-import json
-import uuid
-
-from .. import project
-from ..bootstrap import bootstrap_disagreement, pi_argv
 from ..config import load_config
 from ..errors import TorchaError
-from ..herdr import (extract_tab_ids, first_string, get_spaces,
-                     parse_json_output, run_app, space_id, tab_id, tab_name,
-                     tabs_of, terminal_pid, wait_for_agent, wait_for_apps)
+from ..herdr import (create_tab, get_spaces, parse_json_output, run_app,
+                     space_id, tab_id, tab_name, tabs_of, terminal_pid,
+                     wait_for_agent)
 from ..live import own_tab
 from ..output import log, note
 from ..registry import load_registry, save_registry
-from ..team import Foregrounds
+from ..team import Snapshot, launch_plan
 
 
 # The same sentence in both launch paths: `bootstrap: none` means no argv, and a
@@ -118,110 +113,38 @@ def _close_tab(identifier: str) -> None:
 def _create_tab(key: str, entry: dict, config: dict, space: str,
                 argv: list[str] | None, session_id: str,
                 known_ids: set[str] | None = None) -> dict | None:
-    """Open the tab with `--argv` and take the ids from `ls`, not from the echo.
+    """The tab `init` opens, until T3b repoints it at `herdr.create_tab`.
 
-    No se teclea un programa en un shell: `hc send` envuelve el texto en
-    `<hc from="…">…</hc>`, que un bash recibe literal y muere con "syntax error
-    near unexpected token"; `--argv` es un array JSON y nunca pasa por bash.
-
-    `tab.new` devuelve un id, pero es `ls` el que dice qué terminal y qué pane
-    quedan dentro: es lo mismo que hacen `init` y el relevo de `handoff`.
+    `init` closes its own tab and adds the session id it writes to the registry,
+    so this wrapper closes nothing and only names the role in the error text.
+    Everything else is the primitive.
     """
-    name = entry.get("name") or key
-    args = ["do", "tab.new", "--name", name, "--space", space,
-            "--folder", str(project.PROJECT_DIR), "--focus", "false"]
-    if argv:
-        args += ["--argv", json.dumps(argv)]
-    try:
-        created = parse_json_output(run_app(args), f"tab.new ({key})")
-    except TorchaError:
-        # El llamante decide qué hacer: aquí ya no hay tab que devolver.
+    created = create_tab(entry.get("name") or key, space, argv,
+                         known_ids=known_ids, label=key)
+    if created is None:
         return None
-
-    # Ni el eco ni el nombre bastan por separado: el eco puede mentir y dos tabs
-    # del space pueden llamarse igual. La tab nueva es la que `ls` enseña con
-    # ese nombre y no estaba antes de crearla; los ids que se guardan son los de
-    # `ls`, porque el eco no dice qué pane quedó dentro.
-    announced = first_string(created, "tab", "tab_id", "id")
-    terminal_echo = first_string(created, "terminal", "terminal_id")
-    try:
-        final_space, _pending = wait_for_apps(space, [name])
-    except TorchaError:
-        final_space = None
-    named = [t for t in (tabs_of(final_space) if final_space else [])
-             if (tab_name(t) or "") == name]
-    fresh = [t for t in named
-             if not known_ids or (tab_id(t) or "") not in known_ids]
-    tab = (fresh or named or [None])[0]
-    if tab is not None:
-        ids = extract_tab_ids(tab)
-        identifier, terminal = tab_id(tab), ids["terminal_id"]
-        pane = ids["pane_id"]
-    else:
-        identifier = announced
-        terminal = terminal_echo
-        pane = None
-    if not identifier or not terminal:
-        return None
-    return {"tab_id": identifier, "terminal_id": terminal, "pane_id": pane,
-            "session_id": session_id}
-
-
-def _stale_bootstrap(key: str, config: dict) -> str | None:
-    """Why the prompt on disk cannot be launched for `key`, or None.
-
-    The mode lives in `agents.json`, but `pi` reads the rendered file. When the
-    two disagree, the file wins and the launch refuses: `torcha init` is the
-    explicit way to reconcile them, and it is the only thing that rewrites it.
-    With `bootstrap: "none"` no session is launched, so no file is read.
-    """
-    mode = config["pi"]["bootstrap"]
-    if mode == "none":
-        return None
-    item = next((tab for tab in config.get("tabs") or []
-                 if tab.get("key") == key), None)
-    if item is None:
-        return "the role is no longer in agents.json"
-    return bootstrap_disagreement(key, item, mode)
-
-
-def _recreate(key: str, entry: dict, config: dict, space: str,
-              fresh: bool = False,
-              known_ids: set[str] | None = None
-              ) -> tuple[dict | None, str | None]:
-    """Rebuild a tab that was closed, resuming its session unless `fresh`.
-
-    This is the accident path: the tab is gone, so there is nothing to resume in
-    place. Recreating it with the old session id brings the conversation back,
-    which is not what a deliberate handoff does; `--fresh` is the explicit way to
-    start another conversation instead.
-
-    The second value is the reason nothing was created, when there is one. With
-    `bootstrap: none` there is no argv, and a tab opened without one is a bare
-    shell that `wait_for_agent` can only report as an agent that never appeared.
-    """
-    session_id = str(uuid.uuid4()) if fresh else (
-        entry.get("session_id") or str(uuid.uuid4()))
-    argv = pi_argv(config, {"key": key}, session_id)
-    if argv is None:
-        return None, BOOTSTRAP_DISABLED
-    return _create_tab(key, entry, config, space, argv, session_id, known_ids), None
+    return {**created, "session_id": session_id}
 
 
 def start(role: str | None = None, fresh: bool = False, timeout: float = 60.0,
           interval: float = 1.0, recreate: bool = False) -> int:
     registry = load_registry()
     config = load_config()
-    executable = config["pi"]["executable"]
+    data = parse_json_output(run_app(["ls"]), "herdr-app ls")
+    spaces = get_spaces(data)
+    # El mundo de esta pasada, construido una vez: el registro, las tabs que `ls`
+    # enseña y la configuración. `launch_plan` lee de aquí la entrada del rol y
+    # los foregrounds que las dos preguntas de guardia comparten; la comprobación
+    # del space sigue leyendo la misma lista que ya estaba en la mano.
+    snapshot = Snapshot(registry, spaces, config)
+    executable = snapshot.executable
     # The foregrounds this run has read, one read per terminal: the two questions
     # asked of an existing role's terminal -- is the agent there, is it a shell --
     # share the answer instead of buying it twice. It answers nothing about a
     # terminal this run creates: a closed tab's id can be handed to the new one,
     # so the pid written to the registry is read fresh (`terminal_pid`).
-    foregrounds = Foregrounds(executable)
+    foregrounds = snapshot.foregrounds
 
-    data = parse_json_output(run_app(["ls"]), "herdr-app ls")
-    spaces = get_spaces(data)
     wanted = (registry.get("herdr") or {}).get("space_id")
     space = next((s for s in spaces if space_id(s) == wanted), None)
     if space is None:
@@ -253,19 +176,25 @@ def start(role: str | None = None, fresh: bool = False, timeout: float = 60.0,
                      "(use --recreate to bring it back).")
                 failed += 1
                 continue
-            stale = _stale_bootstrap(key, config)
-            if stale is not None:
-                note(f"{key}: {stale}; run 'torcha init' to reconcile it. "
+            # El plan decide la sesión y el argv, y se pide solo donde su
+            # respuesta se usa: un rol que ya corre no lo necesita y no abre su
+            # fichero de bootstrap. El otro camino que lo pide es el de
+            # reemplazar una tab cuyo agente se fue.
+            plan = launch_plan(key, config, snapshot, fresh=fresh)
+            if plan.stale is not None:
+                note(f"{key}: {plan.stale}; run 'torcha init' to reconcile it. "
                      "Nothing was launched.")
                 failed += 1
                 continue
-            previous_session = entry.get("session_id")
-            rebuilt, reason = _recreate(key, entry, config, wanted, fresh,
-                                        known_ids)
-            if reason is not None:
-                note(f"{key}: {reason}.")
+            if plan.argv is None:
+                # Con `bootstrap: none` no hay argv, y una tab sin uno es un
+                # shell vacío que `wait_for_agent` solo puede reportar como un
+                # agente que nunca apareció.
+                note(f"{key}: {BOOTSTRAP_DISABLED}.")
                 failed += 1
                 continue
+            rebuilt = create_tab(entry.get("name") or key, wanted, plan.argv,
+                                 known_ids=known_ids, label=key)
             if rebuilt is None:
                 note(f"{key}: the tab could not be recreated.")
                 failed += 1
@@ -273,7 +202,7 @@ def start(role: str | None = None, fresh: bool = False, timeout: float = 60.0,
             entry.update({"tab_id": rebuilt["tab_id"],
                           "terminal_id": rebuilt["terminal_id"],
                           "pane_id": rebuilt["pane_id"],
-                          "session_id": rebuilt["session_id"]})
+                          "session_id": plan.session_id})
             terminal = rebuilt["terminal_id"]
             if not wait_for_agent(terminal, executable, timeout, interval):
                 note(f"{key}: the tab was recreated but the agent did not appear.")
@@ -281,11 +210,10 @@ def start(role: str | None = None, fresh: bool = False, timeout: float = 60.0,
                 save_registry(registry)
                 continue
             entry.update({"pid": terminal_pid(terminal),
-                          "app": config["pi"]["executable"]})
+                          "app": executable})
             save_registry(registry)
-            resumed = rebuilt["session_id"] == previous_session
             log(f"{key}: tab recreated ({rebuilt['tab_id']}), "
-                f"{'session resumed' if resumed else 'new session'}")
+                f"{'session resumed' if plan.resumed else 'new session'}")
             started += 1
             continue
         if foregrounds.runs_agent(terminal):
@@ -297,18 +225,16 @@ def start(role: str | None = None, fresh: bool = False, timeout: float = 60.0,
             failed += 1
             continue
 
-        session_id = (str(uuid.uuid4()) if fresh
-                      else entry.get("session_id") or str(uuid.uuid4()))
-        resumed = not fresh and entry.get("session_id") == session_id
-        argv = pi_argv(config, {"key": key}, session_id)
-        if argv is None:
+        # El mismo plan que el camino de recrear: `start`, `init` y el relevo de
+        # `handoff` tienen que contestar lo mismo sobre una sesión.
+        plan = launch_plan(key, config, snapshot, fresh=fresh)
+        if plan.argv is None:
             note(f"{key}: {BOOTSTRAP_DISABLED}.")
             skipped += 1
             continue
-        stale = _stale_bootstrap(key, config)
-        if stale is not None:
+        if plan.stale is not None:
             # Antes de cerrar la tab: una tab cerrada no se recupera sola.
-            note(f"{key}: {stale}; run 'torcha init' to reconcile it. "
+            note(f"{key}: {plan.stale}; run 'torcha init' to reconcile it. "
                  "Nothing was launched.")
             failed += 1
             continue
@@ -321,13 +247,13 @@ def start(role: str | None = None, fresh: bool = False, timeout: float = 60.0,
         # El agente ya no está, pero su tab sigue ahí con un shell: se reemplaza
         # la tab en vez de teclear el arranque, que un bash no puede ejecutar.
         try:
-            _close_tab(previous_tab)
+            rebuilt = create_tab(entry.get("name") or key, wanted, plan.argv,
+                                 previous_tab=previous_tab,
+                                 known_ids=known_ids, label=key)
         except TorchaError as exc:
             note(f"{key}: could not close tab {previous_tab}: {exc}")
             failed += 1
             continue
-        rebuilt = _create_tab(key, entry, config, wanted, argv, session_id,
-                              known_ids)
         if rebuilt is None:
             # La tab anterior ya no existe: el registro no puede seguir
             # apuntando a ella, o el próximo `start` cerraría una tab ajena.
@@ -340,7 +266,7 @@ def start(role: str | None = None, fresh: bool = False, timeout: float = 60.0,
         entry.update({"tab_id": rebuilt["tab_id"],
                       "terminal_id": rebuilt["terminal_id"],
                       "pane_id": rebuilt["pane_id"],
-                      "session_id": session_id})
+                      "session_id": plan.session_id})
         terminal = rebuilt["terminal_id"]
 
         if not wait_for_agent(terminal, executable, timeout, interval):
@@ -352,8 +278,8 @@ def start(role: str | None = None, fresh: bool = False, timeout: float = 60.0,
 
         entry.update({"pid": terminal_pid(terminal), "app": executable})
         save_registry(registry)
-        log(f"{key}: {'resumed' if resumed else 'new session'} "
-            f"({session_id}), pid={entry['pid']}")
+        log(f"{key}: {'resumed' if plan.resumed else 'new session'} "
+            f"({plan.session_id}), pid={entry['pid']}")
         started += 1
 
     log(f"{started} started, {skipped} already running, {failed} with problems")

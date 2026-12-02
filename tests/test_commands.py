@@ -998,6 +998,37 @@ def test_start_refuses_a_role_that_is_no_longer_declared(project, capsys):
     assert project.options_for("tab.new") == []
 
 
+def test_start_does_not_read_the_prompt_of_a_role_that_already_runs(
+        project, monkeypatch):
+    """Ningún rol que ya corre abre su prompt, y la pasada no lanza nada."""
+    seed_bootstrap_file(project)
+    seed_bootstrap_file(project, "worker_1")
+    write_registry(project, tabs={
+        "orchestrator": {"name": "Orquestador", "tab_id": "tb1",
+                         "terminal_id": "t1", "pane_id": "p1",
+                         "app": "pi", "pid": 500, "session_id": SESSION},
+        "worker_1": {"name": "Worker 1", "tab_id": "tb2",
+                     "terminal_id": "t2", "pane_id": "p2",
+                     "app": "pi", "pid": 501, "session_id": SESSION},
+    })
+    seed_live(project, [live_tab("tb1", "Orquestador", "t1", app="pi", pid=500),
+                        live_tab("tb2", "Worker 1", "t2", app="pi", pid=501)])
+    module = sys.modules[project.module.team.__name__]
+    real = module.bootstrap_disagreement
+    read = []
+
+    def record(*args):
+        read.append(args[0])
+        return real(*args)
+
+    monkeypatch.setattr(module, "bootstrap_disagreement", record)
+
+    assert project.module.start(timeout=0.5, interval=0.01) == 0
+
+    assert read == []          # dos roles vivos: ni un prompt abierto
+    assert "hc_sent" not in project.read_state()
+
+
 def test_start_does_not_compare_bootstrap_files_when_the_mode_is_none(project, capsys):
     """S16: with `none` pi is never launched, so no file is read."""
     (project.root / ".torcha" / "agents.json").write_text(
@@ -1035,6 +1066,128 @@ def test_start_only_touches_the_named_role(project):
     assert "hc_sent" not in project.read_state()
     assert [opts["id"] for opts in project.options_for("tab.close")] == ["tb2"]
     assert [opts["name"] for opts in project.options_for("tab.new")] == ["Worker 1"]
+
+
+# --- herdr.create_tab: the one mechanical tab creation ----------------------
+
+
+def test_create_tab_closes_opens_and_takes_the_ids_from_ls(project):
+    """Close, `tab.new --argv`, re-read `ls`: the ids are the ones `ls` shows."""
+    seed_live(project, [live_tab("tb1", "Orquestador", "t1", app=None)])
+
+    created = project.module.herdr.create_tab(
+        "Orquestador", "sp01", ["pi", "--session-id", SESSION],
+        previous_tab="tb1")
+
+    assert [call[:2] for call in project.calls()] == [
+        ["do", "tab.close"], ["do", "tab.new"], ["ls"]]
+    assert project.options_for("tab.close")[0]["id"] == "tb1"
+    assert json.loads(project.options_for("tab.new")[0]["argv"]) == [
+        "pi", "--session-id", SESSION]
+    live = created_tab(project, "Orquestador")
+    assert created == {"tab_id": live["id"],
+                       "terminal_id": live["terminals"][0]["terminal"],
+                       "pane_id": live["terminals"][0]["pane"]}
+    assert created["tab_id"] != "tb1"        # la tab cerrada ya no está
+
+
+def test_create_tab_does_not_open_a_tab_it_could_not_close(project, monkeypatch):
+    """A close that fails leaves the old tab there, and raises instead of
+    reporting a creation: the two facts lead to different registries."""
+    seed_live(project, [live_tab("tb1", "Orquestador", "t1", app=None)])
+    module = sys.modules[project.module.herdr.__name__]
+    real = module.run_app
+
+    def explode(args):
+        if args[:2] == ["do", "tab.close"]:
+            raise project.module.TorchaError("boom")
+        return real(args)
+
+    monkeypatch.setattr(module, "run_app", explode)
+
+    with pytest.raises(project.module.TorchaError):
+        project.module.herdr.create_tab("Orquestador", "sp01", ["pi"],
+                                        previous_tab="tb1")
+
+    assert project.options_for("tab.new") == []
+
+
+def test_create_tab_reports_nothing_created_after_a_close_that_worked(project):
+    seed_live(project, [live_tab("tb1", "Orquestador", "t1", app=None)])
+    state = project.read_state()
+    state["tab_new_fail_name"] = "Orquestador"
+    project.state.write_text(json.dumps(state))
+
+    assert project.module.herdr.create_tab(
+        "Orquestador", "sp01", ["pi"], previous_tab="tb1") is None
+    assert [opts["id"] for opts in project.options_for("tab.close")] == ["tb1"]
+
+
+# --- team.launch_plan: the decision, before anything is spawned -------------
+
+
+def _plan(project, entry, *, config=None, fresh=False):
+    """The launch plan for one role, from the configuration on disk."""
+    config = config or project.module.load_config()
+    registry = {"herdr": {"space_id": "sp01", "tabs": {"orchestrator": entry}}}
+    snapshot = project.module.team.Snapshot(registry, [], config)
+    return project.module.team.launch_plan("orchestrator", config, snapshot,
+                                           fresh=fresh)
+
+
+def test_launch_plan_resumes_the_session_the_registry_recorded(project, capsys):
+    seed_bootstrap_file(project)
+    plan = _plan(project, {"name": "Orquestador", "session_id": SESSION})
+
+    assert plan.resumed is True
+    assert plan.session_id == SESSION
+    assert plan.argv[0] == "pi"
+    assert SESSION in plan.argv
+    assert plan.argv[-1] == "@.torcha/bootstrap/orchestrator.md"
+    assert plan.stale is None
+    # Decide, y nada más: no lanza, no imprime, no escribe.
+    assert project.calls() == []
+    assert capsys.readouterr() == ("", "")
+
+
+def test_launch_plan_with_fresh_starts_a_new_conversation(project):
+    seed_bootstrap_file(project)
+    plan = _plan(project, {"name": "Orquestador", "session_id": SESSION},
+                 fresh=True)
+
+    assert plan.resumed is False
+    assert plan.session_id != SESSION
+    uuid.UUID(plan.session_id)
+    assert plan.session_id in plan.argv
+
+
+def test_launch_plan_resumes_nothing_when_no_session_was_recorded(project):
+    seed_bootstrap_file(project)
+    plan = _plan(project, {"name": "Orquestador"})
+
+    assert plan.resumed is False
+    uuid.UUID(plan.session_id)
+    assert plan.session_id in plan.argv
+
+
+def test_launch_plan_has_nothing_to_launch_with_the_bootstrap_disabled(project):
+    (project.root / ".torcha" / "agents.json").write_text(
+        json.dumps({"pi": {"executable": "pi", "bootstrap": "none"},
+                    "tabs": TABS}))
+    plan = _plan(project, {"name": "Orquestador", "session_id": SESSION})
+
+    assert plan.argv is None             # una tab sin argv es un shell vacío
+    assert plan.stale is None            # y no hay fichero que leer
+
+
+def test_launch_plan_refuses_a_prompt_that_disagrees_with_the_config(project):
+    """S16: `pi` reads the file, not the mode, so the file wins."""
+    seed_bootstrap_file(project, mode="recover")
+    plan = _plan(project, {"name": "Orquestador", "session_id": SESSION})
+
+    assert plan.argv is not None         # hay algo que lanzar, pero no esto
+    assert ".torcha/bootstrap/orchestrator.md" in plan.stale
+    assert "recover" in plan.stale and "greet" in plan.stale
 
 
 # --- start: parking the caller's tab ---------------------------------------
@@ -2224,12 +2377,12 @@ def test_a_failed_create_is_reported_and_the_registry_does_not_lie(project, monk
     start_registry(project)
     seed_bootstrap_file(project)
     seed_live(project, [live_tab("tb1", "Orquestador", "t1", app=None)])
-    module = sys.modules[project.module.start.__module__]
+    module = sys.modules[project.module.herdr.__name__]
     real = module.run_app
 
     def explode(args):
         if args[:2] == ["do", "tab.new"]:
-            raise module.TorchaError("boom")
+            raise project.module.TorchaError("boom")
         return real(args)
 
     monkeypatch.setattr(module, "run_app", explode)

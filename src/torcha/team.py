@@ -5,6 +5,10 @@ of a command sees it, and `role_state` is the only rule that turns that world
 into a verdict about a role. `status` rules on the verdict and `ls` reports it
 unchanged, so the two can never disagree about what `alive` means.
 
+`launch_plan` is the same for a launch: which prompt, which session, resume or
+fresh, and whether at all. It spawns nothing; the mechanical sequence -- close
+the tab, open it with `--argv`, re-read `ls` -- is `herdr.create_tab`.
+
 It decides, and does nothing else: no process is started here (`run_app` and
 `run_hc` stay in `herdr.py`, so the fetch belongs to the command that owns the
 run), nothing is printed, asked or exited, and no argument is parsed. The
@@ -38,8 +42,11 @@ those loops share this snapshot instead of each buying its own reads; until then
 from __future__ import annotations
 
 import os
+import uuid
+from dataclasses import dataclass
 from typing import Any
 
+from .bootstrap import bootstrap_disagreement, pi_argv
 from .config import configured_executable
 from .herdr import (argv_is_shell, argv_runs, foreground_process, pid_is_ancestor,
                     space_id, tab_id, tab_name, tabs_of, terminal_info)
@@ -192,6 +199,12 @@ class Snapshot:
         """The live tab the registry recorded by id, or None."""
         return next((tab for tab in self.tabs if tab_id(tab) == wanted_id), None)
 
+    def entry(self, role: str) -> dict[str, Any] | None:
+        """The registry entry recorded for a role, from the registry held here."""
+        entries = ((self.registry or {}).get("herdr") or {}).get("tabs")
+        entry = entries.get(role) if isinstance(entries, dict) else None
+        return entry if isinstance(entry, dict) else None
+
 
 def _find_terminal(tab: dict[str, Any],
                    terminal_id: str | None) -> dict[str, Any] | None:
@@ -244,3 +257,63 @@ def role_state(entry: dict[str, Any], snapshot: Snapshot) -> tuple[str, str]:
     if renamed and entry.get("name") and renamed != entry["name"]:
         detail += f", renamed to {renamed!r}"
     return RoleState.ALIVE, detail
+
+
+@dataclass(frozen=True)
+class Launch:
+    """What launching one role comes down to, decided before anything is spawned.
+
+    `argv` is None when `bootstrap: none` leaves nothing to launch, and `stale`
+    says why there is an argv that must not be launched anyway. The two are never
+    both set: the mode that leaves no argv is also the mode whose prompt nobody
+    reads, so the file cannot disagree with it.
+    """
+
+    session_id: str
+    resumed: bool
+    argv: list[str] | None
+    stale: str | None
+
+
+def _stale_bootstrap(role: str, config: dict[str, Any]) -> str | None:
+    """Why the prompt on disk cannot be launched for `role`, or None.
+
+    The mode lives in `agents.json`, but `pi` reads the rendered file. When the
+    two disagree, the file wins and the launch refuses: `torcha init` is the
+    explicit way to reconcile them, and it is the only thing that rewrites it.
+    With `bootstrap: "none"` no session is launched, so no file is read.
+    """
+    mode = config["pi"]["bootstrap"]
+    if mode == "none":
+        return None
+    item = next((tab for tab in config.get("tabs") or []
+                 if tab.get("key") == role), None)
+    if item is None:
+        return "the role is no longer in agents.json"
+    return bootstrap_disagreement(role, item, mode)
+
+
+def launch_plan(role: str, config: dict[str, Any], snapshot: Snapshot,
+                *, fresh: bool = False) -> Launch:
+    """Decide one role's launch: which prompt, which session, and whether at all.
+
+    Spawns nothing, prints nothing, writes nothing: it reads the registry entry
+    the snapshot holds and the configuration, and returns what
+    `herdr.create_tab` would open. The registry write stays with the command
+    that asked, because what to record about a tab is not the tab's business.
+
+    A session the registry recorded is resumed, which is why a tab lost to a
+    closed Herdr comes back as the same conversation instead of as a stranger;
+    `fresh` is the explicit way to start another one instead. No recorded
+    session and nothing to resume are the same thing here: a new id, not a
+    refusal.
+    """
+    entry = snapshot.entry(role) or {}
+    recorded = entry.get("session_id")
+    if recorded and not fresh:
+        session_id, resumed = recorded, True
+    else:
+        session_id, resumed = str(uuid.uuid4()), False
+    return Launch(session_id=session_id, resumed=resumed,
+                  argv=pi_argv(config, {"key": role}, session_id),
+                  stale=_stale_bootstrap(role, config))

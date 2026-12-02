@@ -544,3 +544,68 @@ def wait_for_apps(space: str, names: list[str], timeout: float = 20.0,
             return found, pending
         log(f"Waiting for Pi to start: {len(names) - len(pending)}/{len(names)}")
         time.sleep(interval)
+
+
+def create_tab(name: str, space: str, argv: list[str] | None, *,
+               previous_tab: str | None = None,
+               known_ids: set[str] | None = None,
+               label: str | None = None) -> dict[str, str | None] | None:
+    """Replace a tab with one that runs `argv`, and report the ids `ls` shows.
+
+    The mechanical sequence and nothing else: close `previous_tab` when there is
+    one, open the new tab with `--argv`, re-read `ls`, return the ids. What the
+    argv means -- which prompt, which session -- is decided elsewhere
+    (`team.launch_plan`), and where the ids are written is the caller's; this
+    knows no role, no mode, no config and no registry.
+
+    No se teclea un programa en un shell: `hc send` envuelve el texto en
+    `<hc from="…">…</hc>`, que un bash recibe literal y muere con "syntax error
+    near unexpected token"; `--argv` es un array JSON y nunca pasa por bash.
+
+    Dos fallos, y el llamante tiene que poder distinguirlos: una tab que no se
+    puede cerrar levanta `TorchaError` y sigue ahí, mientras que una tab que no
+    se puede crear después del cierre devuelve None. No es el mismo hecho no
+    haber cerrado nada que haber cerrado una tab para nada, y el registro dice
+    cosas distintas de cada uno.
+
+    `label` solo nombra la operación en el mensaje de error; no decide nada.
+    """
+    if previous_tab is not None:
+        run_app(["do", "tab.close", "--id", previous_tab, "--confirmed", "true"])
+
+    args = ["do", "tab.new", "--name", name, "--space", space,
+            "--folder", str(project.PROJECT_DIR), "--focus", "false"]
+    if argv:
+        args += ["--argv", json.dumps(argv)]
+    try:
+        created = parse_json_output(run_app(args), f"tab.new ({label or name})")
+    except TorchaError:
+        # El llamante decide qué hacer: aquí ya no hay tab que devolver.
+        return None
+
+    # Ni el eco ni el nombre bastan por separado: el eco puede mentir y dos tabs
+    # del space pueden llamarse igual. La tab nueva es la que `ls` enseña con
+    # ese nombre y no estaba antes de crearla; los ids que se guardan son los de
+    # `ls`, porque el eco no dice qué pane quedó dentro.
+    announced = first_string(created, "tab", "tab_id", "id")
+    terminal_echo = first_string(created, "terminal", "terminal_id")
+    try:
+        final_space, _pending = wait_for_apps(space, [name])
+    except TorchaError:
+        final_space = None
+    named = [t for t in (tabs_of(final_space) if final_space else [])
+             if (tab_name(t) or "") == name]
+    fresh = [t for t in named
+             if not known_ids or (tab_id(t) or "") not in known_ids]
+    tab = (fresh or named or [None])[0]
+    if tab is not None:
+        ids = extract_tab_ids(tab)
+        identifier, terminal = tab_id(tab), ids["terminal_id"]
+        pane = ids["pane_id"]
+    else:
+        identifier = announced
+        terminal = terminal_echo
+        pane = None
+    if not identifier or not terminal:
+        return None
+    return {"tab_id": identifier, "terminal_id": terminal, "pane_id": pane}
