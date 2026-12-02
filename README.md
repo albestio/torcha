@@ -75,8 +75,14 @@ the requirements are below.
 
 ## Install
 
-From a release, without cloning — this is the one line, and it needs no Python
-toolchain beyond `uv`:
+From PyPI, without cloning — the shortest path, and it needs no Python toolchain
+beyond `uv`:
+
+```bash
+uv tool install torcha-cli
+```
+
+The same wheel is attached to every release, if you would rather pin a URL:
 
 ```bash
 uv tool install https://github.com/albestio/torcha/releases/download/v0.6.2/torcha_cli-0.6.2-py3-none-any.whl
@@ -98,8 +104,7 @@ To work on torcha itself, do not add `--editable` — run the repository instead
 (`uv run torcha …`). See CONTRIBUTING.md for why.
 
 The PyPI distribution is `torcha-cli`, because `torcha` there belongs to an
-unrelated project; it is not published yet, so `uv tool install torcha-cli` does
-not work today. Either way the command is `torcha` and the import is `torcha`.
+unrelated project. Either way the command is `torcha` and the import is `torcha`.
 
 Then, in any project directory:
 
@@ -474,10 +479,6 @@ rule — or every role will read as dirty. An adopted project commits
   the registry, the bootstrap files and the handoff documents, nothing else.
 - **Not automatic about migrations.** A project whose data still sits in the old
   directory is refused with instructions, never migrated on the quiet.
-- **Not on PyPI yet.** The distribution is `torcha-cli`, because `torcha` there
-  belongs to an unrelated project, and `release.yml` is written to publish it once
-  `PUBLISH_TO_PYPI` is configured. Until then, install it from the repository or
-  from the wheel on the release page.
 
 ## Development
 
