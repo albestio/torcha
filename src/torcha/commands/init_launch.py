@@ -6,8 +6,7 @@ import sys
 import uuid
 
 from .. import preflight
-from ..bootstrap import (BOOTSTRAP_DISABLED_REFUSAL, pi_argv,
-                         write_bootstrap_files)
+from ..bootstrap import bootstrap_mode, pi_argv, write_bootstrap_files
 from ..commands.discover import live_payload
 from ..commands.init_team import match_tab_entry
 from ..config import load_config
@@ -95,7 +94,7 @@ def _start_agents(idle: list[tuple[dict, LiveTab]], payload: dict,
     known_ids = {tab["tab_id"] for tab in payload.get("tabs") or []
                  if tab.get("tab_id")}
     executable = config["pi"]["executable"]
-    mode = config["pi"]["bootstrap"]
+    mode = bootstrap_mode(config)
 
     launched: dict[str, str] = {}
     for item, tab in idle:
@@ -107,11 +106,9 @@ def _start_agents(idle: list[tuple[dict, LiveTab]], payload: dict,
             note(f"{name}: Herdr reports no tab id for it; nothing was touched.")
             continue
         session_id = str(uuid.uuid4())
+        # El llamador ya comprobó que el modo no es `none`, y `pi_argv` solo
+        # devuelve None en ese modo: no hay argv nulo que rechazar aquí.
         argv = pi_argv(config, item, session_id)
-        if argv is None:
-            # Cerrar la tab sin nada que abrir la dejaría perdida.
-            note(f"{name}: {BOOTSTRAP_DISABLED_REFUSAL}.")
-            continue
         # `pi` reads the file, not the mode: the launch needs it on disk now.
         write_bootstrap_files([item], mode)
         try:
@@ -152,7 +149,7 @@ def _maybe_bring_up_agents(candidates, skeleton: list[dict],
     # La configuración se lee una vez, y solo si el humano puede ser preguntado:
     # el modo decide si hay algo que arrancar.
     config = load_config() if idle and _interactive() else None
-    if config is not None and config["pi"]["bootstrap"] != "none":
+    if config is not None and bootstrap_mode(config) != "none":
         say(call_up_offer([item.get("name") or item["key"]
                            for item, _tab in idle]))
         say(CALL_UP_PROMPT)
@@ -220,7 +217,7 @@ def _start_pi_now(names: list[str], config: dict, say=log,
     or must not ask keeps the documented meaning of the flag: materialise,
     sessions included. `bootstrap: none` has nothing to start.
     """
-    if (not names or plain or config["pi"]["bootstrap"] == "none"
+    if (not names or plain or bootstrap_mode(config) == "none"
             or not _interactive()):
         return True
     say(start_offer(names))

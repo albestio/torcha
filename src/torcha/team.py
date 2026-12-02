@@ -46,7 +46,7 @@ import uuid
 from dataclasses import dataclass
 from typing import Any
 
-from .bootstrap import bootstrap_disagreement, pi_argv
+from .bootstrap import bootstrap_disagreement, bootstrap_mode, pi_argv
 from .config import configured_executable
 from .herdr import (argv_is_shell, argv_runs, foreground_process, pid_is_ancestor,
                     space_id, tab_id, tab_name, tabs_of, terminal_info)
@@ -283,7 +283,7 @@ def _stale_bootstrap(role: str, config: dict[str, Any]) -> str | None:
     explicit way to reconcile them, and it is the only thing that rewrites it.
     With `bootstrap: "none"` no session is launched, so no file is read.
     """
-    mode = config["pi"]["bootstrap"]
+    mode = bootstrap_mode(config)
     if mode == "none":
         return None
     item = next((tab for tab in config.get("tabs") or []

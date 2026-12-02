@@ -25,7 +25,7 @@ from pathlib import Path
 from .. import preflight
 from .. import project
 from .. import templates
-from ..bootstrap import pi_argv, write_bootstrap_files
+from ..bootstrap import bootstrap_mode, pi_argv, write_bootstrap_files
 from ..config import (SINGLE_ROLE_TABS, configured_max_tabs, default_config,
                       load_config, write_default_config)
 from ..discovery import choose, scan
@@ -500,7 +500,7 @@ def init(plain: bool = False, as_json: bool = False) -> int:
     created_session: dict[str, str] = dict(interviewed.launched)
 
     try:
-        mode = config["pi"]["bootstrap"]
+        mode = bootstrap_mode(config)
         if mode == "none":
             say("Bootstrap disabled (pi.bootstrap=none): Pi starts with no prompt.")
         else:
@@ -678,7 +678,7 @@ def init(plain: bool = False, as_json: bool = False) -> int:
         say("Initialisation and reconciliation complete.")
         say(f"Tabs verified: {len(tabs_config)}")
         say(f"Registry: {project.REGISTRY_FILE}")
-        if config["pi"]["bootstrap"] == "none":
+        if bootstrap_mode(config) == "none":
             say("Pi started with no startup prompt (pi.bootstrap=none).")
         elif started:
             say(f"Pi started in {len(started)} tab(s): {', '.join(started)}")

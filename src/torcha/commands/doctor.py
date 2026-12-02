@@ -13,7 +13,7 @@ import tempfile
 from shutil import which
 
 from .. import preflight, project
-from ..bootstrap import bootstrap_disagreement
+from ..bootstrap import bootstrap_disagreement, bootstrap_mode
 from ..config import load_config
 from ..errors import TorchaError
 from ..herdr import core_report
@@ -70,7 +70,7 @@ def _check_config() -> tuple[tuple[str, str], str]:
     except TorchaError as exc:
         return (FAIL, str(exc)), "pi"
     executable = config["pi"]["executable"]
-    mode = config["pi"]["bootstrap"]
+    mode = bootstrap_mode(config)
     return (OK, f"{len(config['tabs'])} tab(s), bootstrap={mode}, pi={executable}"), executable
 
 
@@ -130,7 +130,7 @@ def _check_bootstrap() -> tuple[str, str]:
         config = load_config()
     except TorchaError as exc:
         return OK, f"the configuration could not be read: {exc}"
-    mode = config["pi"]["bootstrap"]
+    mode = bootstrap_mode(config)
     if mode == "none":
         return OK, "bootstrap is none; no prompt is read"
     if not project.BOOTSTRAP_DIR.is_dir():

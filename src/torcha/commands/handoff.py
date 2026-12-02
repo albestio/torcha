@@ -8,7 +8,7 @@ import uuid
 from pathlib import Path
 
 from .. import project
-from ..bootstrap import (BOOTSTRAP_DISABLED_REFUSAL, pi_argv,
+from ..bootstrap import (BOOTSTRAP_DISABLED_REFUSAL, bootstrap_mode, pi_argv,
                          write_bootstrap_files)
 from ..config import load_config
 from ..errors import TorchaError
@@ -227,15 +227,15 @@ def _swap(key: str, entry: dict, config: dict, registry: dict, timeout: float,
     item = next((tab for tab in config.get("tabs") or [] if tab.get("key") == key), None)
     if item is None:
         return [f"{key} is no longer in agents.json"]
-    if config["pi"]["bootstrap"] == "none":
+    if bootstrap_mode(config) == "none":
         return [BOOTSTRAP_DISABLED_REFUSAL]
     # Un relevo arranca siempre en `recover`: el handoff recién validado es el
     # estado que la sesión nueva hereda, y con `greet` no llegaría a leerlo.
     write_bootstrap_files([item], "recover")
     session_id = str(uuid.uuid4())
+    # No hay `argv` nulo que tratar aquí: `pi_argv` devuelve None solo con el modo
+    # `none`, y esa es la condición que acaba de devolver el rechazo.
     argv = pi_argv(config, item, session_id)
-    if argv is None:
-        return [BOOTSTRAP_DISABLED_REFUSAL]
 
     # El relevo no teclea nada en un shell: cierra la tab y abre otra con
     # `--argv`. `hc send` envuelve el texto que escribe en `<hc from="…">…</hc>`,

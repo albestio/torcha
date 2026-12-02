@@ -3201,6 +3201,12 @@ def test_the_bootstrap_refusal_has_one_home(project):
     modes (`torcha.bootstrap`), and the paths that print it import it: three
     modules carried their own copy, and a copy is how one of them drifts.
 
+    T4b repointed the last loop: `init_launch` no longer appears in it because
+    it no longer refuses anything. Its refusal fired only on a `pi_argv` that
+    returned None, which needs the mode this module has already refused, so the
+    branch was unreachable and is gone; the scan above still covers that file,
+    which is where a hidden copy would have to live.
+
     Fails on the tree before the consolidation, in both halves: the constant did
     not exist in `bootstrap` and the literal lived in the commands' own source.
     """
@@ -3212,6 +3218,40 @@ def test_the_bootstrap_refusal_has_one_home(project):
     for path in sorted((SRC_DIR / "torcha" / "commands").glob("*.py")):
         assert refusal not in path.read_text(encoding="utf-8"), path.name
 
-    for name in ("torcha.commands.start", "torcha.commands.init_launch",
-                 "torcha.commands.handoff"):
+    for name in ("torcha.commands.start", "torcha.commands.handoff"):
         assert sys.modules[name].BOOTSTRAP_DISABLED_REFUSAL is refusal, name
+
+
+# --- the bootstrap mode: one reader -----------------------------------------
+
+
+def test_the_bootstrap_mode_is_read_in_one_place(project):
+    """T4b: `bootstrap_mode` is the only reader, and no module indexes the dict.
+
+    `config.parse_bootstrap` is the one place that validates the mode and it was
+    already alone; the *reading* was not. Ten sites in six modules took the
+    value out of the parsed dict themselves, and ten readers cannot be repointed
+    when the mode changes home -- one can. The pin is the count, not the shape
+    of the call: a new module that indexes `config["pi"]["bootstrap"]` fails it
+    wherever it lives, and `parse_bootstrap` is exempt because parsing is what
+    puts the value there in the first place.
+
+    Fails on the tree before the consolidation, both halves: the ten indexers
+    are still there and `bootstrap_mode` does not exist yet.
+    """
+    readers = [(path.relative_to(SRC_DIR).as_posix(), number, line.strip())
+               for path in sorted((SRC_DIR / "torcha").rglob("*.py"))
+               if path.name != "bootstrap.py"
+               for number, line in enumerate(path.read_text(encoding="utf-8")
+                                             .splitlines(), 1)
+               if '["pi"]["bootstrap"]' in line]
+    assert readers == [], readers
+
+    mode = sys.modules["torcha.bootstrap"].bootstrap_mode
+    assert mode({"pi": {"bootstrap": "recover"}}) == "recover"
+    assert mode({"pi": {"bootstrap": "none"}}) == "none"
+    # Y las seis rutas preguntan a ese lector y no a una copia suya.
+    for name in ("torcha.commands.doctor", "torcha.commands.init",
+                 "torcha.commands.handoff", "torcha.commands.init_launch",
+                 "torcha.team"):
+        assert sys.modules[name].bootstrap_mode is mode, name

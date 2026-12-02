@@ -85,6 +85,18 @@ RENDERED_MODES = ("greet", "recover")
 BOOTSTRAP_DISABLED_REFUSAL = "bootstrap is disabled in agents.json"
 
 
+def bootstrap_mode(config: dict[str, Any]) -> str:
+    """The configured mode, read here and nowhere else.
+
+    `config.parse_bootstrap` is the one place that validates the mode and this
+    is the one place that reads it back out of the parsed configuration, so a
+    command asks what the mode is instead of indexing the dict. The value is
+    already normalised by the time it gets here: this returns it unchanged and
+    never re-validates, because a second parser is how two answers appear.
+    """
+    return config["pi"]["bootstrap"]
+
+
 def _shown_path(path: Path) -> str:
     try:
         return path.relative_to(project.PROJECT_DIR).as_posix()
@@ -152,7 +164,7 @@ def pi_argv(config: dict[str, Any], item: dict[str, str],
     Does not render the prompt: whoever needs a mode other than the configured
     one writes the file first with `write_bootstrap_files(tabs, mode)`.
     """
-    if config["pi"]["bootstrap"] == "none":
+    if bootstrap_mode(config) == "none":
         return None
     relative = bootstrap_path(item["key"]).relative_to(project.PROJECT_DIR).as_posix()
     argv = [config["pi"]["executable"], "--skill", str(TEAM_SKILL)]
