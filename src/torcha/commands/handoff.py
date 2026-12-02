@@ -16,11 +16,11 @@ from ..handoff import (AUTHOR_ENV, GIT_AUTHOR_SOURCE, LOCAL_AUTHOR_SOURCE,
                        author_slug, handoff_documents, handoff_path,
                        handoff_recency, load_handoff, new_handoff, prune_consumed,
                        resolve_author, validate_handoff)
-from ..herdr import (agent_running, agent_state, extract_tab_ids, is_shell,
-                     runs_inside, send_text, tab_id, tab_name, tabs_of,
-                     terminal_pid, run_app, wait_for_agent, wait_for_apps)
+from ..herdr import (agent_state, extract_tab_ids, send_text, tab_id, tab_name,
+                     tabs_of, terminal_pid, run_app, wait_for_agent, wait_for_apps)
 from ..output import log, note
 from ..registry import load_registry, save_registry
+from ..team import Foregrounds, runs_inside
 # La edad de un handoff se dice igual aquí y en `status`: una sola redacción.
 from .status import _age_seconds as handoff_age_seconds
 from .status import _age_text as handoff_age_text
@@ -146,9 +146,12 @@ def _prepare(key: str, entry: dict, config: dict, timeout: float,
     if not terminal:
         return None, ["the registry has no terminal; run 'torcha init'"]
     executable = config["pi"]["executable"]
-    if not agent_running(terminal, executable):
+    # One read for the two questions this refusal asks of the same terminal: is
+    # the agent there, and is that terminal the one running this command.
+    foregrounds = Foregrounds(executable)
+    if not foregrounds.runs_agent(terminal):
         return None, ["no agent is running in that terminal"]
-    if runs_inside(terminal):
+    if runs_inside(foregrounds, terminal):
         return None, ["that terminal is the one running this command"]
 
     state = repo_state()
@@ -200,7 +203,10 @@ def _swap(key: str, entry: dict, config: dict, registry: dict, timeout: float,
     terminal = entry.get("terminal_id")
     if not terminal:
         return ["the registry has no terminal"]
-    if runs_inside(terminal):
+    # The pid is read here, before a swap that replaces the terminal: the guard
+    # asks about the terminal being closed, never about the one it opens.
+    foregrounds = Foregrounds(config["pi"]["executable"])
+    if runs_inside(foregrounds, terminal):
         return ["that terminal is the one running this command"]
     previous_tab = entry.get("tab_id")
     if not previous_tab:
@@ -361,12 +367,15 @@ def _end_in_the_orchestrator(entries: dict, config: dict, registry: dict,
     """
     orchestrator = entries.get("orchestrator") or {}
     terminal = orchestrator.get("terminal_id")
-    # `agent_running` compara el programa en primer plano con el ejecutable
-    # configurado: si alguien configura un shell como `pi.executable`, un bash
-    # pasaría por agente y el aviso se escribiría dentro, que es justo lo que
-    # `hc send` no perdona. `is_shell` es la segunda pregunta.
-    if terminal and agent_running(terminal, config["pi"]["executable"]) \
-            and not runs_inside(terminal) and not is_shell(terminal):
+    # `runs_agent` compares the program in the foreground with the configured
+    # executable: if someone configures a shell as `pi.executable`, a bash would
+    # pass for an agent and the notice would be typed inside it, which is exactly
+    # what `hc send` does not forgive. `is_shell` is the second question, and the
+    # three answers come out of one read of that one terminal.
+    foregrounds = Foregrounds(config["pi"]["executable"])
+    if terminal and foregrounds.runs_agent(terminal) \
+            and not runs_inside(foregrounds, terminal) \
+            and not foregrounds.is_shell(terminal):
         if not send_text(terminal, _handoff_notice(handed_off)):
             note("the orchestrator was not told: herdr-core did not accept the "
                  f"send to terminal {terminal}")

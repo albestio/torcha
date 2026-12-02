@@ -13,7 +13,7 @@ once per terminal rather than once per role.
 
 import pytest
 
-from support import live_tab, seed_live, write_registry
+from support import live_tab, notice_sends, seed_live, team_registry, write_registry
 
 ROLES = {
     "orchestrator": {"name": "Orquestador", "tab_id": "tb1", "terminal_id": "t1",
@@ -87,3 +87,28 @@ def test_the_verdict_pays_one_get_per_terminal_and_never_per_role(two_roles,
     capsys.readouterr()
 
     assert _get_calls(two_roles) == ["t1", "t2"]
+
+
+def test_the_orchestrator_notice_reads_its_terminal_once(project, monkeypatch,
+                                                         capsys):
+    """Three questions about one terminal, one `hc get` for the three.
+
+    The notice is gated on the orchestrator's terminal running the configured
+    executable, not being this command's own terminal and not being a shell.
+    Each question used to buy its own read, so one run paid three for one answer;
+    with the memo the terminal is read once.
+    """
+    team_registry(project)
+    notice_sends(project, monkeypatch)
+
+    assert project.module.handoff_command.run(role="worker_1", timeout=0.2,
+                                              interval=0.01) == 0
+    capsys.readouterr()
+
+    # The worker's terminal is read twice -- its foreground, which answers both
+    # the "is the agent there" and the "is it this command's own terminal"
+    # questions, then the OSC state that the handoff order reports -- and the
+    # orchestrator's once, for all three questions the notice asks about it.
+    # Before this collapse the same run read t2 three times and t1 three times.
+    assert _get_calls(project) == ["t2", "t2", "t1"]
+    assert _get_calls(project).count("t1") == 1

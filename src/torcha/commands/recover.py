@@ -11,10 +11,10 @@ from __future__ import annotations
 
 from .. import project
 from ..config import load_config
-from ..herdr import (agent_running, agent_state, runs_inside, send_text,
-                     tab_id, tab_name, tab_of_terminal)
+from ..herdr import (agent_state, send_text, tab_id, tab_name, tab_of_terminal)
 from ..output import log, note
 from ..registry import load_registry
+from ..team import Foregrounds, runs_inside
 
 # Escrito para una sesión que ya está en marcha y a mitad de una conversación:
 # no reinicia, no relee el proyecto entero y no pide un handoff. El árbol de
@@ -105,7 +105,10 @@ def recover(role: str) -> int:
     if not terminal:
         note(f"{role}: the registry has no terminal; run 'torcha start {role}'")
         return 1
-    if not agent_running(terminal, config["pi"]["executable"]):
+    # The same terminal answers two questions here -- is the agent there, is it
+    # the one running this command -- and they share one read of it.
+    foregrounds = Foregrounds(config["pi"]["executable"])
+    if not foregrounds.runs_agent(terminal):
         note(f"{role}: no agent is running in terminal {terminal}; "
              f"start it with 'torcha start {role}'")
         return 1
@@ -115,7 +118,7 @@ def recover(role: str) -> int:
         return 1
     if drift:
         note(f"{role}: {drift}")
-    if runs_inside(terminal):
+    if runs_inside(foregrounds, terminal):
         note(f"{role}: that terminal is the one running this command")
         return 1
 

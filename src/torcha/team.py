@@ -18,6 +18,15 @@ consulted: a role is alive when the program in the terminal's foreground is the
 configured executable. The price is one herdr-core read per terminal, which
 `Snapshot` pays once per run and never once per role.
 
+That read is also the only place the question is asked. `Foregrounds` owns the
+three questions a run asks about one terminal -- does its foreground run the
+configured executable, is it a shell, which pid is in it -- and answers all three
+from one `hc get`, so a command that needs two of them pays for one. `herdr.py`
+keeps the parsers that read an answer (`foreground_process`, `argv_runs`,
+`argv_is_shell`) and the reads that must be fresh (`terminal_info`, `wait_for_agent`,
+which polls a world that is changing); it no longer exports a second decision
+about a terminal's foreground.
+
 A known second truth, left standing on purpose: `live.LiveTab.has_agent` still
 answers `bool(app)` for the discovery and proposal loops. Routing those through
 the foreground would put an `hc get` inside a loop over every live tab, which is
@@ -32,8 +41,8 @@ import os
 from typing import Any
 
 from .config import configured_executable
-from .herdr import (argv_is_shell, argv_runs, foreground_process, space_id,
-                    tab_id, tab_name, tabs_of, terminal_info)
+from .herdr import (argv_is_shell, argv_runs, foreground_process, pid_is_ancestor,
+                    space_id, tab_id, tab_name, tabs_of, terminal_info)
 
 
 class RoleState:
@@ -64,6 +73,73 @@ class RoleState:
         DOWN: "no agent (shell)",
         NOT_ADOPTED: "no tab in the registry",
     }
+
+
+class Foregrounds:
+    """The questions one run asks about terminal foregrounds, asked once each.
+
+    One terminal answers three questions in a run: does the program in its
+    foreground run the configured executable, is that program an interactive
+    shell, and which pid is in it. Every one of them is read out of the same
+    `hc get`, and each of them used to buy its own: `handoff`'s notice to the
+    orchestrator paid three reads for one terminal. The answer is bought here,
+    once per terminal, and the questions are asked against it.
+
+    Reading and deciding stay apart on purpose. `argv_runs` and `argv_is_shell`
+    remain parsers in `herdr.py`, over an answer somebody else read; the decision
+    "the foreground of this terminal runs the configured executable" is composed
+    here, once, for the whole product.
+
+    The memo is per terminal and per object, never a module global: a run that
+    replaces a tab reads a new terminal id, and a run that waits for a program to
+    appear must poll a changing world instead of this (`herdr.wait_for_agent`).
+    It also answers nothing about a terminal created by closing another, because
+    herdr-core can hand a closed tab's id to the new one: a read taken before the
+    close would then be reported as the terminal that replaced it.
+    """
+
+    def __init__(self, executable: str) -> None:
+        self.executable = executable
+        self._read: dict[str | None, dict[str, Any] | None] = {}
+
+    def _info(self, terminal_id: str | None) -> dict[str, Any] | None:
+        """Everything herdr-core reports about the terminal, asked once."""
+        if terminal_id not in self._read:
+            self._read[terminal_id] = (terminal_info(terminal_id)
+                                       if terminal_id else None)
+        return self._read[terminal_id]
+
+    def argv(self, terminal_id: str | None) -> list[str]:
+        """The argv of the program in the foreground, from that one answer."""
+        return foreground_process(self._info(terminal_id))[0]
+
+    def pid(self, terminal_id: str | None) -> int | None:
+        """The pid of the program in the foreground, from that one answer."""
+        return foreground_process(self._info(terminal_id))[1]
+
+    def runs_agent(self, terminal_id: str | None) -> bool:
+        """The one predicate: this terminal's foreground is that executable."""
+        return argv_runs(self.argv(terminal_id), self.executable)
+
+    def is_shell(self, terminal_id: str | None) -> bool:
+        """True when the foreground is an interactive shell.
+
+        `app` being empty is not enough: a program that reports nothing over OSC
+        7501 looks identical, and sending text into it would type into live work.
+        """
+        return argv_is_shell(self.argv(terminal_id))
+
+
+def runs_inside(foregrounds: Foregrounds, terminal_id: str | None) -> bool:
+    """Whether this process is a descendant of the program in that terminal.
+
+    Replacing a session from inside that same session kills the executor halfway
+    through the swap, leaving a terminal with no agent and no way to report it.
+    The pid comes out of the answer `foregrounds` already holds, so guarding a
+    send costs no read of its own; `herdr.runs_inside` is the same decision when
+    the caller holds no memo and must buy the pid.
+    """
+    return pid_is_ancestor(foregrounds.pid(terminal_id))
 
 
 class Snapshot:
@@ -106,18 +182,15 @@ class Snapshot:
                             if space_id(space) == self.wanted), None)
                       if self.wanted else None)
         self.tabs = tabs_of(self.space) if self.space is not None else []
-        self._terminals: dict[str | None, dict[str, Any] | None] = {}
+        # The one live read `herdr-app` cannot answer, bought once per terminal and
+        # shared by every question a consumer asks about a foreground. `status`
+        # and its siblings rule through this, so the verdict costs one `hc get`
+        # per terminal and not one per role.
+        self.foregrounds = Foregrounds(self.executable)
 
     def tab(self, wanted_id: str | None) -> dict[str, Any] | None:
         """The live tab the registry recorded by id, or None."""
         return next((tab for tab in self.tabs if tab_id(tab) == wanted_id), None)
-
-    def terminal_info(self, terminal_id: str | None) -> dict[str, Any] | None:
-        """What herdr-core reports about the terminal, asked once per terminal."""
-        if terminal_id not in self._terminals:
-            self._terminals[terminal_id] = (terminal_info(terminal_id)
-                                            if terminal_id else None)
-        return self._terminals[terminal_id]
 
 
 def _find_terminal(tab: dict[str, Any],
@@ -148,17 +221,20 @@ def role_state(entry: dict[str, Any], snapshot: Snapshot) -> tuple[str, str]:
     if terminal is None:
         return RoleState.MISSING, "the terminal no longer exists"
 
-    argv, live = foreground_process(snapshot.terminal_info(terminal_id))
+    foregrounds = snapshot.foregrounds
+    argv = foregrounds.argv(terminal_id)
     if not argv:
         # The terminal is there, but neither herdr-core nor the workspace names
         # the program inside it: that is not a verdict, it is a missing one.
         return RoleState.UNKNOWN, "the foreground process could not be read"
 
-    if not argv_runs(argv, snapshot.executable):
-        detail = (RoleState.DETAIL[RoleState.DOWN] if argv_is_shell(argv)
+    if not foregrounds.runs_agent(terminal_id):
+        detail = (RoleState.DETAIL[RoleState.DOWN]
+                  if foregrounds.is_shell(terminal_id)
                   else f"no agent ({os.path.basename(argv[0])})")
         return RoleState.DOWN, detail
 
+    live = foregrounds.pid(terminal_id)
     recorded = entry.get("pid")
     if recorded and live and recorded != live:
         return RoleState.MOVED, f"the pid changed: {recorded} → {live}"

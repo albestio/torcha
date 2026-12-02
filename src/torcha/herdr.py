@@ -86,7 +86,14 @@ def argv_runs(argv: list[str], executable: str) -> bool:
 
 
 def foreground_argv(terminal: str) -> list[str]:
-    """The argv of the program in the terminal's foreground."""
+    """The argv of the program in the terminal's foreground, read now.
+
+    A read, not a decision: what the argv means is answered once, by the domain
+    (`team.Foregrounds`), which asks this question through a memo instead of
+    buying a fresh answer per question. This stays for the callers that must poll
+    a changing world (`wait_for_agent`), where a memo would answer the first read
+    for ever.
+    """
     return foreground_process(terminal_info(terminal))[0]
 
 
@@ -100,15 +107,6 @@ def terminal_pid(terminal: str) -> int | None:
     return foreground_process(terminal_info(terminal))[1]
 
 
-def is_shell(terminal: str) -> bool:
-    """True when the terminal's foreground is an interactive shell.
-
-    `app` being empty is not enough: a program that reports nothing over OSC 7501
-    looks identical, and sending text into it would type into live work.
-    """
-    return argv_is_shell(foreground_argv(terminal))
-
-
 def agent_state(terminal: str) -> str | None:
     """What the program reports over OSC 7501: working, done, idle, blocked."""
     data = terminal_info(terminal) or {}
@@ -119,17 +117,18 @@ def agent_state(terminal: str) -> str | None:
     return state if isinstance(state, str) else None
 
 
-def agent_running(terminal: str, executable: str) -> bool:
-    """True when the terminal's foreground is the configured agent."""
-    return argv_runs(foreground_argv(terminal), executable)
-
-
 def wait_for_agent(terminal: str, executable: str, timeout: float = 60.0,
                    interval: float = 1.0) -> bool:
-    """Wait until the terminal's foreground is the configured agent."""
+    """Wait until the terminal's foreground is the configured agent.
+
+    The predicate is the domain's (`argv_runs` over the foreground), and it is
+    composed here instead of asked through `team.Foregrounds` because a wait is
+    about a world that is changing: it must buy a fresh read per attempt, where
+    the memo that keeps a team affordable would answer the first read for ever.
+    """
     deadline = time.monotonic() + timeout
     while True:
-        if agent_running(terminal, executable):
+        if argv_runs(foreground_argv(terminal), executable):
             return True
         if time.monotonic() >= deadline:
             return False
@@ -313,16 +312,23 @@ def tab_of_terminal(terminal_id: str) -> dict[str, Any] | None:
     return None
 
 
+def pid_is_ancestor(pid: int | None) -> bool:
+    """Whether this process is a descendant of the program with that pid.
+
+    The one ancestry rule, over a pid somebody else read: `runs_inside` buys that
+    pid itself, and the domain asks the same question through the answer it
+    already holds (`team.runs_inside`), so the decision and the read stay apart.
+    """
+    return pid is not None and pid in ancestor_pids()
+
+
 def runs_inside(terminal: str) -> bool:
     """Whether this process is a descendant of the program in that terminal.
 
     Replacing a session from inside that same session kills the executor halfway
     through the swap, leaving a terminal with no agent and no way to report it.
     """
-    target = terminal_pid(terminal)
-    if target is None:
-        return False
-    return target in ancestor_pids()
+    return pid_is_ancestor(terminal_pid(terminal))
 
 
 def _parse_terminal_index(output: str) -> dict[str, str] | None:

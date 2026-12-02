@@ -810,6 +810,33 @@ def test_start_refuses_to_type_into_something_that_is_not_a_shell(project):
     assert project.options_for("tab.close") == []      # no se cierra a ciegas
 
 
+def test_start_reads_the_pid_of_the_terminal_it_created(project):
+    """The pid written after a create is read, never remembered.
+
+    The two guard questions about an existing terminal share one memoised read.
+    A closed tab's id can be handed to the tab that replaces it, so a pid taken
+    from that memo would be the pid of the terminal the close removed, and the
+    registry would then describe a role nobody is running.
+    """
+    start_registry(project, tab_id="tb002", terminal_id="t002",
+                   pane_id="p002")
+    seed_bootstrap_file(project)
+    seed_live(project, [live_tab("tb002", "Orquestador", "t002", app=None,
+                                 pid=900)])
+    state = project.read_state()
+    # The fake names the next tab `002`, which is the id the closed one had.
+    state["next_number"] = 1
+    project.state.write_text(json.dumps(state))
+
+    assert project.module.start(timeout=0.5, interval=0.01) == 0
+
+    created = project.read_state()["spaces"][0]["tabs"][0]["terminals"][0]
+    assert created["terminal"] == "t002"
+    recorded = project.registry()["herdr"]["tabs"]["orchestrator"]["pid"]
+    assert recorded == created["pid"]
+    assert recorded != 900
+
+
 def test_start_reports_a_closed_tab_and_offers_recreate(project, capsys):
     start_registry(project)
     project.state.write_text(json.dumps(
@@ -1268,7 +1295,7 @@ def test_handoff_run_refuses_its_own_terminal(project, monkeypatch):
     seed_live(project, [live_tab("tb1", "Orquestador", "t1", pid=500)])
     fill_on_send(project, monkeypatch)
     monkeypatch.setattr(project.module.handoff_command, "runs_inside",
-                        lambda terminal: True)
+                        lambda *_: True)
 
     assert project.module.handoff_command.run(role="orchestrator", timeout=0.2,
                                               interval=0.01) == 1
@@ -1822,7 +1849,7 @@ def test_the_orchestrator_is_never_told_from_its_own_terminal(project, monkeypat
     pinned_repository(project, monkeypatch)
     notices = notice_sends(project, monkeypatch)
     monkeypatch.setattr(project.module.handoff_command, "runs_inside",
-                        lambda terminal: terminal == "t1")
+                        lambda foregrounds, terminal: terminal == "t1")
 
     assert project.module.handoff_command.run(role="worker_1", timeout=0.2,
                                               interval=0.01) == 0
@@ -2429,7 +2456,7 @@ def test_recover_refuses_the_terminal_running_the_command(project, monkeypatch,
     recover_registry(project)
     seed_live(project, [live_tab("tb1", "Orquestador", "t1", pid=500)])
     monkeypatch.setattr(project.module.recover_module, "runs_inside",
-                        lambda terminal: True)
+                        lambda *_: True)
 
     assert project.module.recover("orchestrator") == 1
 
@@ -2811,19 +2838,22 @@ def test_the_readme_tells_an_old_project_to_run_migrate():
 
 
 def test_the_notice_is_never_typed_into_a_shell(project, monkeypatch):
-    """S3: an executable that is a shell must not become a typing target."""
-    command = project.module.handoff_command
-    sent = []
-    monkeypatch.setattr(command, "agent_running", lambda terminal, exe: True)
-    monkeypatch.setattr(command, "is_shell", lambda terminal: True)
-    monkeypatch.setattr(command, "send_text",
-                        lambda terminal, text: sent.append(text))
-    monkeypatch.setattr(command, "run_app", lambda args: "")
+    """S3: an executable that is a shell must not become a typing target.
 
-    command._end_in_the_orchestrator(
+    The whole guard runs against the fake: the configured executable is a shell
+    and the orchestrator's foreground is that shell, so `runs_agent` says yes for
+    the one reason a shell must still be refused. Nothing here doubles a
+    predicate -- a double that answers "is it a shell" would only echo the rule.
+    """
+    sent = []
+    monkeypatch.setattr(project.module.handoff_command, "send_text",
+                        lambda terminal, text: sent.append(text))
+    seed_live(project, [live_tab("tb1", "Orquestador", "t1", app=None)])
+
+    project.module.handoff_command._end_in_the_orchestrator(
         {"orchestrator": {"terminal_id": "t1", "tab_id": "tb1"}},
         {"pi": {"executable": "bash", "bootstrap": "greet"}},
-        {"herdr": {"space_id": "sp1"}},
+        {"herdr": {"space_id": "sp01"}},
         [("worker_1", Path("/tmp/handoff.json"))],
     )
 

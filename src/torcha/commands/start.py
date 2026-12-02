@@ -15,13 +15,13 @@ from .. import project
 from ..bootstrap import bootstrap_disagreement, pi_argv
 from ..config import load_config
 from ..errors import TorchaError
-from ..herdr import (agent_running, extract_tab_ids, first_string, get_spaces,
-                     is_shell, parse_json_output, run_app, space_id, tab_id,
-                     tab_name, tabs_of, terminal_pid, wait_for_agent,
-                     wait_for_apps)
+from ..herdr import (extract_tab_ids, first_string, get_spaces,
+                     parse_json_output, run_app, space_id, tab_id, tab_name,
+                     tabs_of, terminal_pid, wait_for_agent, wait_for_apps)
 from ..live import own_tab
 from ..output import log, note
 from ..registry import load_registry, save_registry
+from ..team import Foregrounds
 
 
 # The same sentence in both launch paths: `bootstrap: none` means no argv, and a
@@ -213,6 +213,12 @@ def start(role: str | None = None, fresh: bool = False, timeout: float = 60.0,
     registry = load_registry()
     config = load_config()
     executable = config["pi"]["executable"]
+    # The foregrounds this run has read, one read per terminal: the two questions
+    # asked of an existing role's terminal -- is the agent there, is it a shell --
+    # share the answer instead of buying it twice. It answers nothing about a
+    # terminal this run creates: a closed tab's id can be handed to the new one,
+    # so the pid written to the registry is read fresh (`terminal_pid`).
+    foregrounds = Foregrounds(executable)
 
     data = parse_json_output(run_app(["ls"]), "herdr-app ls")
     spaces = get_spaces(data)
@@ -282,11 +288,11 @@ def start(role: str | None = None, fresh: bool = False, timeout: float = 60.0,
                 f"{'session resumed' if resumed else 'new session'}")
             started += 1
             continue
-        if agent_running(terminal, executable):
+        if foregrounds.runs_agent(terminal):
             log(f"{key}: already running")
             skipped += 1
             continue
-        if not is_shell(terminal):
+        if not foregrounds.is_shell(terminal):
             note(f"{key}: the terminal is not a shell; nothing is sent blindly.")
             failed += 1
             continue
