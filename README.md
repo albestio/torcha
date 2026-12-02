@@ -29,8 +29,9 @@ that the provider works, which only `/claude-code-status` inside Pi can say.
 
 ## Status
 
-Early prototype: `init`, `discover`, `ls`, `status`, `doctor`, `start`,
-`recover`, `rename`, `handoff` and `templates` exist. There is no memory of its
+Early prototype: `init`, `migrate`, `discover`, `ls`, `status`, `doctor`, `start`,
+`recover`, `rename`, `handoff` and `templates` exist, in the order `torcha --help`
+lists them. There is no memory of its
 own: durable knowledge belongs to Engram, `doctor` reports whether Pi is wired to
 it and `init` offers to do it. Do not expect stability.
 
@@ -130,8 +131,11 @@ travels with the directory: `registry.json`, `bootstrap/`, `proposals/`,
 commit. A pull then conflicts only when somebody actually touched the team. The
 file is not rewritten when it already holds exactly that content.
 
-`init` writes a default `agents.json` if there is none. Edit it to change the
-tabs, their names and their roles.
+With no `agents.json`, `init` opens the setup interview and the team is decided
+there. When it cannot ask — `--plain`, or stdin or stdout not being a terminal —
+it writes a single `orchestrator` role with an empty `role` and leaves it pending
+for the next interactive run. Editing `agents.json` afterwards is how the tabs,
+their names and their roles change.
 
 ## Memory is optional
 
@@ -467,7 +471,10 @@ rule — or every role will read as dirty. An adopted project commits
   the registry, the bootstrap files and the handoff documents, nothing else.
 - **Not automatic about migrations.** A project whose data still sits in the old
   directory is refused with instructions, never migrated on the quiet.
-- **Not on PyPI.** Install it from the repository.
+- **Not on PyPI yet.** The distribution is `torcha-cli`, because `torcha` there
+  belongs to an unrelated project, and `release.yml` is written to publish it once
+  `PUBLISH_TO_PYPI` is configured. Until then, install it from the repository or
+  from the wheel on the release page.
 
 ## Development
 

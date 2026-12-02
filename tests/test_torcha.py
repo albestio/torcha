@@ -827,6 +827,77 @@ def test_every_option_and_subcommand_is_in_the_documented_contract():
     assert not problems, "\n".join(problems)
 
 
+# --- los payloads de json.md ------------------------------------------------
+
+DOCTOR_SECTION = "## `torcha doctor --json`"
+
+
+def _doctor_documented_checks():
+    """The check list and the `total` docs/json.md claims for `doctor --json`."""
+    body = (REPO_ROOT / "docs" / "json.md").read_text(encoding="utf-8")
+    start = body.index(DOCTOR_SECTION) + len(DOCTOR_SECTION)
+    rest = body[start:]
+    end = rest.find("\n## ")
+    section = rest if end < 0 else rest[:end]
+    row = next(line for line in section.splitlines()
+               if line.startswith("| `checks` | array of object |"))
+    # The row opens with the field name in backticks; the rest are the checks.
+    names = re.findall(r"`([^`]+)`", row)[1:]
+    total_row = next(line for line in section.splitlines()
+                     if line.startswith("| `summary` | object |"))
+    found = re.search(r"always (\d+)", total_row)
+    assert found, "the summary row of docs/json.md no longer states a total"
+    claimed = int(found.group(1))
+    return names, claimed, section
+
+
+def test_the_doctor_payload_is_the_list_the_reference_prints(project, capsys):
+    """S4.1: the check list and the total, from the code and from json.md.
+
+    `docs/json.md` was the one payload nothing compared against the code: it
+    described 12 checks while `doctor` printed 13, and `memory` was missing from
+    both the list and the example. This test is what turns that sentence about
+    "no test would notice a rename" into a promise the suite keeps.
+    """
+    documented, claimed, section = _doctor_documented_checks()
+
+    assert project.module.doctor(as_json=True) == 0
+    payload = json.loads(capsys.readouterr().out)
+    printed = [check["name"] for check in payload["checks"]]
+
+    assert printed == documented, (
+        "docs/json.md lists the checks as " + repr(documented)
+        + " and doctor prints " + repr(printed))
+    assert payload["summary"]["total"] == len(printed)
+    assert claimed == len(printed), (
+        f"docs/json.md states `total` is {claimed} and doctor prints {len(printed)}")
+
+    examples = re.findall(r'"total": (\d+)', section)
+    assert examples, "the doctor example in docs/json.md lost its summary"
+    assert int(examples[-1]) == len(printed), (
+        "the example payload in docs/json.md states a different total")
+
+
+def test_the_readme_status_names_every_command_the_parser_has():
+    """S4.2: `migrate` existed and the Status section did not name it."""
+    commands = []
+    for path, _parser in parsers_from_the_cli():
+        parts = path.split()
+        if len(parts) < 2:
+            continue  # the top-level parser names no command of its own
+        name = parts[1]
+        if name not in commands:
+            commands.append(name)
+
+    readme = (REPO_ROOT / "README.md").read_text(encoding="utf-8")
+    section = readme.split("## Status", 1)[1].split("\n## ", 1)[0]
+    missing = [name for name in commands if f"`{name}`" not in section]
+
+    assert not missing, (
+        "the README's Status section does not name these commands: "
+        + ", ".join(missing))
+
+
 # --- el paquete -------------------------------------------------------------
 
 
@@ -866,7 +937,7 @@ def test_two_handoffs_written_at_the_same_instant_have_a_stable_winner(
     for name in ("zzz.json", "aaa.json"):
         path = directory / name
         path.write_text(json.dumps({"status": "prepared", "objective": name}))
-        os.utime(path, ns=(1_700_000_000_000_000_000,) * 2)
+        os.utime(path, ns=(1_700_000_000_000_000_000, 1_700_000_000_000_000_000))
     force_glob_order(monkeypatch, directory, ["aaa.json", "zzz.json"])
 
     chosen = project.module.handoff.newest_handoff("orchestrator")
@@ -1099,7 +1170,9 @@ def test_the_readme_installs_the_version_the_tree_declares():
     urls = re.findall(r"releases/download/v(\d+\.\d+\.\d+)/(\S+\.whl)", readme)
     assert urls, "the README no longer offers a release to install"
     version = REPO_ROOT.joinpath("src/torcha/__init__.py").read_text()
-    version = re.search(r'__version__ = "(\d+\.\d+\.\d+)"', version).group(1)
+    declared = re.search(r'__version__ = "(\d+\.\d+\.\d+)"', version)
+    assert declared, "src/torcha/__init__.py no longer declares __version__"
+    version = declared.group(1)
     for tagged, asset in urls:
         assert tagged == version, f"README installs v{tagged}, the tree is {version}"
         assert asset == f"torcha_cli-{version}-py3-none-any.whl", asset
