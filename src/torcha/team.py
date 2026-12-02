@@ -9,6 +9,14 @@ unchanged, so the two can never disagree about what `alive` means.
 fresh, and whether at all. It spawns nothing; the mechanical sequence -- close
 the tab, open it with `--argv`, re-read `ls` -- is `herdr.create_tab`.
 
+Which session that launch gets is `session_to_launch`, and it is one function
+because it is one rule: the id the registry recorded is resumed, `--fresh` is
+the explicit way to start another one, and a role with nothing recorded starts
+new because there is nothing to resume. `start` plans with it and `init` asks it
+directly at the three places it opens a tab, so the two roads to the same argv
+still agree on the conversation -- `init` is not routed through `launch_plan`,
+which keeps deciding the tab and the prompt and nothing else.
+
 It decides, and does nothing else: no process is started here (`run_app` and
 `run_hc` stay in `herdr.py`, so the fetch belongs to the command that owns the
 run), nothing is printed, asked or exited, and no argument is parsed. The
@@ -260,6 +268,37 @@ def role_state(entry: dict[str, Any], snapshot: Snapshot) -> tuple[str, str]:
 
 
 @dataclass(frozen=True)
+class Session:
+    """Which Pi session a launch gets, decided before anything is spawned.
+
+    `resumed` is not a label for the log line: it says whether the conversation
+    the registry recorded is the one that comes back.
+    """
+
+    session_id: str
+    resumed: bool
+
+
+def session_to_launch(recorded: str | None, *, fresh: bool = False) -> Session:
+    """The session a launch gets: the recorded one, or a new one.
+
+    One rule for every path that opens or reopens a tab, and it lives here so no
+    command can answer it differently: a role whose session the registry recorded
+    continues that conversation, `fresh` is the explicit way to start another
+    one, and a role with nothing recorded starts new because there is nothing to
+    resume. That last case is not an exception to the rule -- it is the rule
+    applied to an empty record -- which is why it is decided once, here, instead
+    of being re-read by each caller.
+
+    It resumes without minting anything, and mints one id only when it does not
+    resume; the three writers of a fresh id that `init` carried had no other job.
+    """
+    if recorded and not fresh:
+        return Session(session_id=recorded, resumed=True)
+    return Session(session_id=str(uuid.uuid4()), resumed=False)
+
+
+@dataclass(frozen=True)
 class Launch:
     """What launching one role comes down to, decided before anything is spawned.
 
@@ -306,14 +345,11 @@ def launch_plan(role: str, config: dict[str, Any], snapshot: Snapshot,
     closed Herdr comes back as the same conversation instead of as a stranger;
     `fresh` is the explicit way to start another one instead. No recorded
     session and nothing to resume are the same thing here: a new id, not a
-    refusal.
+    refusal. Which of the two it is belongs to `session_to_launch`, so a launch
+    this module does not plan answers it the same way.
     """
     entry = snapshot.entry(role) or {}
-    recorded = entry.get("session_id")
-    if recorded and not fresh:
-        session_id, resumed = recorded, True
-    else:
-        session_id, resumed = str(uuid.uuid4()), False
-    return Launch(session_id=session_id, resumed=resumed,
-                  argv=pi_argv(config, {"key": role}, session_id),
+    session = session_to_launch(entry.get("session_id"), fresh=fresh)
+    return Launch(session_id=session.session_id, resumed=session.resumed,
+                  argv=pi_argv(config, {"key": role}, session.session_id),
                   stale=_stale_bootstrap(role, config))

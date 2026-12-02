@@ -45,6 +45,7 @@ from support import (
     team_space,
     without_prefix,
     write_agent,
+    write_registry,
 )
 def test_init_creates_one_space_and_every_configured_tab(project):
     assert project.module.init() == 0
@@ -133,7 +134,7 @@ def test_an_interview_keeps_the_focus_and_the_logs_in_this_tab(project, monkeypa
     monkeypatch.setattr(project.module.init_module.sys.stdin, "isatty", lambda: True)
     monkeypatch.setattr(project.module.init_module.sys.stdout, "isatty", lambda: True)
 
-    def fake_interview(candidates, seen=None, say=None):
+    def fake_interview(candidates, seen=None, say=None, fresh=False):
         (project.root / ".torcha/agents.json").write_text(json.dumps({
             "pi": {"executable": "pi", "bootstrap": "greet"},
             "tabs": [{"key": "orchestrator", "name": "Orquestador",
@@ -602,7 +603,7 @@ def test_init_opens_the_interview_when_live_tabs_exist(project, monkeypatch):
 
     called = {}
 
-    def fake_interview(candidates, seen=None, say=None):
+    def fake_interview(candidates, seen=None, say=None, fresh=False):
         called["ran"] = True
         (project.root / ".torcha/agents.json").write_text(json.dumps({
             "pi": {"executable": "pi", "bootstrap": "greet"},
@@ -650,7 +651,7 @@ def test_a_new_project_interviews_instead_of_writing_a_team(project, monkeypatch
     monkeypatch.setattr(project.module.init_module.sys.stdout, "isatty", lambda: True)
     called = {}
 
-    def fake_interview(candidates, seen=None, say=None):
+    def fake_interview(candidates, seen=None, say=None, fresh=False):
         called["ran"] = True
         return project.module.init_module.Interview(ran=True)
 
@@ -848,7 +849,7 @@ def test_a_failed_interview_refuses_to_apply(project, monkeypatch):
     monkeypatch.setattr(project.module.init_module.sys.stdin, "isatty", lambda: True)
     monkeypatch.setattr(project.module.init_module.sys.stdout, "isatty", lambda: True)
 
-    def fake_interview(candidates, seen=None, say=None):
+    def fake_interview(candidates, seen=None, say=None, fresh=False):
         (project.root / ".torcha/agents.json").write_text(json.dumps({
             "pi": {"executable": "pi", "bootstrap": "greet"},
             "tabs": [{"key": "orchestrator", "name": "Orquestador",
@@ -937,7 +938,7 @@ def test_ids_written_during_the_interview_are_read_afterwards(project, monkeypat
     monkeypatch.setattr(project.module.init_module.sys.stdin, "isatty", lambda: True)
     monkeypatch.setattr(project.module.init_module.sys.stdout, "isatty", lambda: True)
 
-    def fake_interview(candidates, seen=None, say=None):
+    def fake_interview(candidates, seen=None, say=None, fresh=False):
         (project.root / ".torcha/agents.json").write_text(json.dumps({
             "pi": {"executable": "pi", "bootstrap": "greet"},
             "tabs": [{"key": "orchestrator", "name": "Orquestador",
@@ -1612,7 +1613,9 @@ def test_choosing_start_closes_and_reopens_each_named_tab_without_an_agent(
         "Junior", "Tester", "Senior"]
 
     # A fresh session id per role, in the argv of its own tab, and the registry
-    # keeps the ids the listing reported and not the tab that was closed.
+    # keeps the ids the listing reported and not the tab that was closed. Fresh
+    # here is the rule applied to an empty record -- no registry exists yet --
+    # and not a default that ignores what was recorded.
     sessions = {}
     for opts in created[:3]:
         argv = json.loads(opts["argv"])
@@ -1638,6 +1641,151 @@ def test_choosing_start_closes_and_reopens_each_named_tab_without_an_agent(
         in out
     assert "Tester: the tab was closed and the new one could not be created." \
         in captured.err
+
+
+JUNIOR_SESSION = "44444444-4444-4444-8444-444444444444"
+
+
+def agent_less_roles_with_a_recorded_session(project, monkeypatch):
+    """The offer's shape, with one role whose conversation the registry recorded.
+
+    `init` rebuilds the registry from a template on every run, so the ids of the
+    previous run are the only thing it could resume and the only thing it throws
+    away. Junior has one, Tester has a null and Senior has no entry at all: the
+    three cases of the rule in one run.
+    """
+    start_offer_run(project, monkeypatch, answer="1")
+    write_registry(project, tabs={
+        "junior": {"name": "Junior", "tab_id": "tb-02",
+                   "terminal_id": "t-02", "pane_id": "p-02", "app": None,
+                   "pid": None, "session_id": JUNIOR_SESSION},
+        "tester": {"name": "Tester", "tab_id": "tb-03",
+                   "terminal_id": "t-03", "pane_id": "p-03", "app": None,
+                   "pid": None, "session_id": None},
+    })
+
+
+def launched_sessions(project) -> dict[str, str]:
+    """The session id each reopened tab was launched with, by tab name."""
+    found = {}
+    for opts in project.options_for("tab.new"):
+        argv = json.loads(opts["argv"])
+        found[opts["name"]] = argv[argv.index("--session-id") + 1]
+    return found
+
+
+def test_reopening_a_named_tab_resumes_the_session_the_registry_recorded(
+        project, monkeypatch):
+    """The human's rule (L15): a recorded session is the one `init` reopens.
+
+    The tab is closed and reopened with `tab.new --argv`, so the conversation
+    survives as long as the argv carries the id the registry already holds.
+    """
+    agent_less_roles_with_a_recorded_session(project, monkeypatch)
+
+    assert project.module.init() == 0
+
+    assert launched_sessions(project)["Junior"] == JUNIOR_SESSION
+
+
+def test_a_role_with_no_recorded_session_is_reopened_with_a_new_one(
+        project, monkeypatch):
+    """The rule's third case is its definition: nothing recorded, nothing to
+    resume. Tester holds a null and Senior has no entry, and both get a new id
+    instead of being refused or sharing one."""
+    agent_less_roles_with_a_recorded_session(project, monkeypatch)
+
+    assert project.module.init() == 0
+
+    launched = launched_sessions(project)
+    uuid.UUID(launched["Tester"])
+    uuid.UUID(launched["Senior"])
+    assert launched["Tester"] != JUNIOR_SESSION
+    assert len({launched["Tester"], launched["Senior"], JUNIOR_SESSION}) == 3
+    entries = project.registry()["herdr"]["tabs"]
+    assert entries["tester"]["session_id"] == launched["Tester"]
+    assert entries["senior"]["session_id"] == launched["Senior"]
+
+
+def test_init_fresh_reopens_every_tab_with_a_new_conversation(
+        project, monkeypatch):
+    """`--fresh` is the escape hatch, and it is symmetric with `start --fresh`:
+    it overrides the recorded id instead of only applying where none exists."""
+    agent_less_roles_with_a_recorded_session(project, monkeypatch)
+
+    assert project.module.init(fresh=True) == 0
+
+    launched = launched_sessions(project)
+    assert launched["Junior"] != JUNIOR_SESSION
+    uuid.UUID(launched["Junior"])
+    assert len(set(launched.values())) == 3
+    assert project.registry()["herdr"]["tabs"]["junior"]["session_id"] == \
+        launched["Junior"]
+
+
+def test_creating_a_missing_tab_resumes_the_recorded_session(project):
+    """The rule covers the other two launches of the command as well: a role
+    whose tab is gone is reopened, and its conversation is not a casualty of the
+    tab having been closed."""
+    write_registry(project, tabs={"worker_1": {
+        "name": "Worker 1", "tab_id": "tb-gone", "terminal_id": "t-gone",
+        "pane_id": "p-gone", "app": None, "pid": None,
+        "session_id": JUNIOR_SESSION}})
+    project.state.write_text(json.dumps({"spaces": [
+        seeded_space("sp01", "proj", "/wrong", str(project.root), "t01")],
+        "calls": []}))
+
+    assert project.module.init() == 0
+
+    created = {opts["name"]: opts for opts in project.options_for("tab.new")}
+    argv = json.loads(created["Worker 1"]["argv"])
+    assert argv[argv.index("--session-id") + 1] == JUNIOR_SESSION
+    assert project.registry()["herdr"]["tabs"]["worker_1"]["session_id"] == \
+        JUNIOR_SESSION
+
+
+def test_the_cli_reaches_init_fresh(project):
+    """`--fresh` is reachable from a terminal, not only from Python.
+
+    The same workspace as the resume test below and the opposite answer: the
+    argv of the tab it creates carries an id of its own instead of the one the
+    registry recorded, which is what tells the flag apart from a parser that
+    accepts it and drops it.
+    """
+    write_registry(project, tabs={"orchestrator": {
+        "name": "Orquestador", "tab_id": "tb-gone", "terminal_id": "t-gone",
+        "pane_id": "p-gone", "app": None, "pid": None,
+        "session_id": JUNIOR_SESSION}})
+    project.state.write_text(json.dumps({"spaces": [], "calls": []}))
+
+    result = run_cli(project, "init", "--plain", "--fresh")
+
+    assert result.returncode == 0, result.stderr
+    space_new = next(call for call in project.calls()
+                     if call[:2] == ["do", "space.new"])
+    argv = json.loads(space_new[space_new.index("--argv") + 1])
+    launched = argv[argv.index("--session-id") + 1]
+    uuid.UUID(launched)
+    assert launched != JUNIOR_SESSION
+    assert project.registry()["herdr"]["tabs"]["orchestrator"]["session_id"] \
+        == launched
+
+
+def test_creating_the_space_resumes_the_recorded_session(project):
+    """A space that no longer exists is rebuilt, and the rule is the same one:
+    the registry recorded the orchestrator's conversation, so it comes back."""
+    write_registry(project, tabs={"orchestrator": {
+        "name": "Orquestador", "tab_id": "tb-gone", "terminal_id": "t-gone",
+        "pane_id": "p-gone", "app": None, "pid": None,
+        "session_id": JUNIOR_SESSION}})
+    project.state.write_text(json.dumps({"spaces": [], "calls": []}))
+
+    assert project.module.init() == 0
+
+    argv = json.loads(project.options_for("space.new")[0]["argv"])
+    assert argv[argv.index("--session-id") + 1] == JUNIOR_SESSION
+    assert project.registry()["herdr"]["tabs"]["orchestrator"]["session_id"] \
+        == JUNIOR_SESSION
 
 
 def test_the_init_launch_borrows_no_helper_from_another_command(project):
@@ -1886,7 +2034,7 @@ def test_init_json_keeps_stdout_for_the_object_during_an_interview(
     monkeypatch.setattr(project.module.init_module.sys.stdout, "isatty", lambda: True)
     project.state.write_text(json.dumps({"spaces": [], "calls": []}))
 
-    def fake_interview(candidates, seen=None, say=None):
+    def fake_interview(candidates, seen=None, say=None, fresh=False):
         (project.root / ".torcha/agents.json").write_text(json.dumps({
             "pi": {"executable": "pi", "bootstrap": "greet"}, "tabs": TABS}))
         return project.module.init_module.Interview(ran=True)

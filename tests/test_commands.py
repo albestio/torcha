@@ -1233,6 +1233,32 @@ def test_launch_plan_refuses_a_prompt_that_disagrees_with_the_config(project):
     assert "recover" in plan.stale and "greet" in plan.stale
 
 
+# --- team.session_to_launch: the one rule which session a launch gets -------
+
+
+def test_the_session_rule_resumes_the_recorded_id_unless_fresh(project):
+    """One rule, three cases, and `start` and `init` ask it instead of each
+    writing their own: the recorded id comes back, `fresh` mints another, and an
+    empty record is not an exception but the rule's own answer -- a new id."""
+    rule = project.module.team.session_to_launch
+
+    kept = rule(SESSION)
+    assert kept.session_id == SESSION
+    assert kept.resumed is True
+
+    replaced = rule(SESSION, fresh=True)
+    assert replaced.session_id != SESSION
+    uuid.UUID(replaced.session_id)
+    assert replaced.resumed is False
+
+    for nothing in (None, ""):
+        started = rule(nothing)
+        assert started.resumed is False
+        uuid.UUID(started.session_id)
+    # Y no es un id fijo: dos roles sin registro no comparten conversación.
+    assert rule(None).session_id != rule(None).session_id
+
+
 # --- start: parking the caller's tab ---------------------------------------
 
 

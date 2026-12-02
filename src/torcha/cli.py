@@ -46,6 +46,8 @@ def main() -> int:
         if name == "init":
             child.add_argument("--plain", action="store_true",
                                help="Do not open the interview; materialise directly.")
+            child.add_argument("--fresh", action="store_true",
+                               help="A new session instead of resuming the recorded one.")
             child.add_argument("--json", action="store_true",
                                help="JSON output for scripts: the live tabs outside "
                                     "the team and the role each one would add.")
@@ -120,7 +122,8 @@ def main() -> int:
     if args.command == "init":
         def call():
             return init(plain=getattr(args, "plain", False),
-                        as_json=getattr(args, "json", False))
+                        as_json=getattr(args, "json", False),
+                        fresh=getattr(args, "fresh", False))
     elif args.command == "migrate":
         def call():
             return migrate()

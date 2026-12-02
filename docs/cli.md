@@ -142,11 +142,16 @@ Three tabs are named but have no agent running: Junior, Tester, Senior.
 Choose 1 start / 2 later (default 2 later):
 ```
 
-Option 1 closes each tab and reopens it with that role's bootstrap and a fresh
-session id, as `tab.new --argv` — nothing is typed into a shell — then reads the
-new ids back from `herdr-app ls`, waits for the agent and reports it per tab. The
-tab id changes. A tab that fails is reported and does not abort the run, and no
-such failure changes the exit code of a run that otherwise succeeded. Option 2 is
+Option 1 closes each tab and reopens it with that role's bootstrap, as
+`tab.new --argv` — nothing is typed into a shell — then reads the new ids back
+from `herdr-app ls`, waits for the agent and reports it per tab. The tab id
+changes; the conversation does not. Reopening a tab is reopening the
+conversation the registry recorded for that role, which is one rule shared with
+`torcha start`, and a role whose session was never recorded starts a new one
+because there is nothing to resume. `--fresh` is the way out of that rule: it
+starts a new conversation in every tab this run launches, the ones it reopens
+included. A tab that fails is reported and does not abort the run, and no such
+failure changes the exit code of a run that otherwise succeeded. Option 2 is
 the default and touches nothing: the roles stay pending and the message that names
 the way forward is printed, `torcha start <role> --recreate` and then `torcha init`
 again. A run whose stdin or stdout is not a terminal, and one with `--plain`, never
@@ -253,7 +258,7 @@ trust and on `claude` being logged in, and the message says so and points at
 `/claude-code-status` inside Pi.
 
 ```text
-usage: torcha init [-h] [--plain] [--json] [--project PATH]
+usage: torcha init [-h] [--plain] [--fresh] [--json] [--project PATH]
 ```
 
 ### Arguments and options
@@ -261,6 +266,7 @@ usage: torcha init [-h] [--plain] [--json] [--project PATH]
 | Name | What it does |
 | --- | --- |
 | `--plain` | Do not open the interview; materialise directly. Without it, an interview is opened when there is no `agents.json` or a role is still empty, and only when both stdin and stdout are a terminal. On a project with no `agents.json` it writes a single `orchestrator` role and no worker tab. |
+| `--fresh` | A new session instead of resuming the recorded one, on every tab this run launches: the tabs it reopens, the tabs it creates, and the first tab of a space it has to create. Without it a role whose `session_id` the registry records is resumed, and a role with none starts a new conversation because there is nothing to resume. Once a run has resumed a session there is nothing left for `torcha start` to replace, because `start` skips a tab that is already running: this flag is the way back. |
 | `--json` | Print one JSON object on stdout — `{"space_id": …, "outside_team": […]}` — and move the run's progress lines to stderr, so stdout holds nothing else. Each `outside_team` entry carries the tab's `name`, `tab_id`, `terminal_id` and `app`, plus `suggested_role` with the `key` and `name` `init` would add. The list is empty when every live tab belongs to the team. The exit code does not change. |
 | `--project` | `--project PATH`, the project directory to act on; the current one by default. Shared by every command (see above). |
 

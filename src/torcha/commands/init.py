@@ -16,7 +16,6 @@ from __future__ import annotations
 import json
 import subprocess
 import sys
-import uuid
 
 from .. import __version__ as VERSION
 from dataclasses import dataclass
@@ -42,6 +41,7 @@ from ..live import (inspect_space, live_payload, outside_team,
                     report_tabs_without_agent, role_tabs, skeleton_from_live)
 from ..output import error, log, note
 from ..registry import registry_template, save_registry, timestamp, write_json_atomic
+from ..team import session_to_launch
 # Las ofertas de lanzamiento viven en su propio módulo: este comando las pide
 # por el mismo nombre y en el mismo punto que cuando vivían aquí.
 from .init_launch import (_count_word, _maybe_bring_up_agents, _planned_tabs,
@@ -55,7 +55,7 @@ from .init_adoption import (_adopt_open_session, _own_tab_id_from,
 from .init_team import (IGNORED_ENTRIES, _missing_fields,
                         _orchestrator_refusal, _pending_keys,
                         load_config_default_executable, match_tab_entry,
-                        proposed_sessions, write_ignore_file)
+                        proposed_sessions, recorded_sessions, write_ignore_file)
 
 def initial_tabs(candidates,
                  seen: set[tuple[str, str | None]] | None = None
@@ -333,11 +333,13 @@ def _run_interview(path: Path, executable: str) -> int:
 
 def start_interview(candidates,
                     seen: set[tuple[str, str | None]] | None = None,
-                    say=log) -> Interview:
+                    say=log, fresh: bool = False) -> Interview:
     """Hand the setup to a Pi session. The report says whether it took this pane.
 
     `say` is the voice of the run that asked for the interview: with `--json` it
     is stderr, so stdout carries the machine-readable object and nothing else.
+    `fresh` reaches the tabs the run offers to reopen, so `--fresh` means one
+    thing for every launch of the command.
     """
     payload, live_tabs = live_payload(candidates)
     # Sin tabs en pantalla la entrevista sigue teniendo sentido: es la que decide
@@ -392,7 +394,8 @@ def start_interview(candidates,
     # no ve. `seen` evita que otra ruta lo repita. Cuando el humano acepta
     # arrancarlos, el aviso sobra: lo que se lee es la lista nueva.
     launched, payload, live_tabs = _maybe_bring_up_agents(
-        candidates, skeleton_tabs, live_tabs, payload, own_tab_id, seen, say)
+        candidates, skeleton_tabs, live_tabs, payload, own_tab_id, seen, say,
+        fresh)
     path = directory / "interview.md"
     path.write_text(_interview_prompt(skeleton_tabs, payload, pending,
                                       own_tab_id),
@@ -422,7 +425,8 @@ def start_interview(candidates,
                      launched=tuple(launched.items()))
 
 
-def init(plain: bool = False, as_json: bool = False) -> int:
+def init(plain: bool = False, as_json: bool = False,
+         fresh: bool = False) -> int:
     # With `--json` stdout carries one object and nothing else, so this run's
     # narration goes to stderr through `say`.
     def say(message: str) -> None:
@@ -462,7 +466,7 @@ def init(plain: bool = False, as_json: bool = False) -> int:
                        and not plain and interactive)
     if wants_interview and credentials is not None:
         if credentials.usable:
-            interviewed = start_interview(candidates, seen, say=say)
+            interviewed = start_interview(candidates, seen, say=say, fresh=fresh)
             if interviewed.refused:
                 error(interviewed.refused)
                 return 1
@@ -494,6 +498,10 @@ def init(plain: bool = False, as_json: bool = False) -> int:
     config = load_config()
     tabs_config = config["tabs"]
     project.TORCHA_DIR.mkdir(parents=True, exist_ok=True)
+    # Las sesiones que el registro ya tenía se leen antes de que este run escriba
+    # su plantilla encima: son lo único que puede reanudar, y el registro que
+    # viene se construye desde cero.
+    recorded = recorded_sessions()
     registry = registry_template(tabs_config)
     persisted = False
     created_session: dict[str, str] = dict(interviewed.launched)
@@ -558,7 +566,10 @@ def init(plain: bool = False, as_json: bool = False) -> int:
                 "--tab", tabs_config[0]["name"],
                 "--focus", "true",
             ]
-            session_id = str(uuid.uuid4())
+            # La sesión de la primera tab sale de la misma regla que todas: si
+            # el registro la tenía, se reanuda.
+            session_id = session_to_launch(recorded.get(tabs_config[0]["key"]),
+                                           fresh=fresh).session_id
             argv = pi_argv(config, tabs_config[0], session_id) if start_pi else None
             if argv:
                 created_session[tabs_config[0]["key"]] = session_id
@@ -604,7 +615,8 @@ def init(plain: bool = False, as_json: bool = False) -> int:
                 "do", "tab.new", "--name", name, "--space", sid,
                 "--folder", str(project.PROJECT_DIR), "--focus", "false",
             ]
-            session_id = str(uuid.uuid4())
+            session_id = session_to_launch(recorded.get(key),
+                                           fresh=fresh).session_id
             argv = pi_argv(config, item, session_id) if start_pi else None
             if argv:
                 created_session[key] = session_id

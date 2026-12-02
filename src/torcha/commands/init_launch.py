@@ -3,11 +3,10 @@
 from __future__ import annotations
 
 import sys
-import uuid
 
 from .. import preflight
 from ..bootstrap import bootstrap_mode, pi_argv, write_bootstrap_files
-from ..commands.init_team import match_tab_entry
+from ..commands.init_team import match_tab_entry, recorded_sessions
 from ..config import load_config
 from ..errors import TorchaError
 # Cerrar una tab y abrirla con `--argv` es una operación, y vive en la primitiva
@@ -16,6 +15,7 @@ from ..errors import TorchaError
 from ..herdr import create_tab, tab_id, wait_for_agent
 from ..live import LiveTab, live_payload, report_tabs_without_agent, role_tabs
 from ..output import log, note
+from ..team import session_to_launch
 
 # --- bringing the named tabs to life --------------------------------------
 
@@ -81,19 +81,25 @@ def _idle_roles(skeleton: list[dict], live_tabs: list[LiveTab],
 
 
 def _start_agents(idle: list[tuple[dict, LiveTab]], payload: dict,
-                  config: dict, say=log) -> dict[str, str]:
+                  config: dict, say=log, fresh: bool = False) -> dict[str, str]:
     """Close and reopen each idle tab with Pi, one report per tab.
 
     A tab that fails is reported and the run goes on with the next one: one
     broken tab does not make the team worse, and it never changes the exit code
     of a run that otherwise succeeded. The ids the registry keeps are the ones
     the listing reports after the reopen, never the closed tab's.
+
+    Reopening a tab is reopening a conversation: the id comes from the record the
+    registry already holds, through the one rule every launch shares, so a
+    re-run of `init` continues the thread instead of abandoning it. `fresh` is
+    the way to ask for a new one.
     """
     space = payload.get("space_id")
     known_ids = {tab["tab_id"] for tab in payload.get("tabs") or []
                  if tab.get("tab_id")}
     executable = config["pi"]["executable"]
     mode = bootstrap_mode(config)
+    recorded = recorded_sessions()
 
     launched: dict[str, str] = {}
     for item, tab in idle:
@@ -104,7 +110,8 @@ def _start_agents(idle: list[tuple[dict, LiveTab]], payload: dict,
         if not tab.tab_id:
             note(f"{name}: Herdr reports no tab id for it; nothing was touched.")
             continue
-        session_id = str(uuid.uuid4())
+        session_id = session_to_launch(recorded.get(item["key"]),
+                                       fresh=fresh).session_id
         # El llamador ya comprobó que el modo no es `none`, y `pi_argv` solo
         # devuelve None en ese modo: no hay argv nulo que rechazar aquí.
         argv = pi_argv(config, item, session_id)
@@ -134,7 +141,7 @@ def _maybe_bring_up_agents(candidates, skeleton: list[dict],
                            live_tabs: list[LiveTab], payload: dict,
                            own_tab_id: str | None,
                            seen: set[tuple[str, str | None]] | None,
-                           say=log
+                           say=log, fresh: bool = False
                            ) -> tuple[dict[str, str], dict, list[LiveTab]]:
     """Offer once to start Pi in the named tabs that have no agent, and do it.
 
@@ -153,7 +160,7 @@ def _maybe_bring_up_agents(candidates, skeleton: list[dict],
                            for item, _tab in idle]))
         say(CALL_UP_PROMPT)
         if preflight.read_answer().strip().casefold() in _START_CHOICES:
-            launched = _start_agents(idle, payload, config, say)
+            launched = _start_agents(idle, payload, config, say, fresh)
             # Los ids cambiaron con las tabs: `ls` dice a quién preguntar.
             payload, live_tabs = live_payload(candidates)
             report_tabs_without_agent(live_tabs, own_tab_id, seen)

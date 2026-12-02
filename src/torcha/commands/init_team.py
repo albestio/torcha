@@ -101,6 +101,38 @@ def proposed_sessions() -> dict[str, str]:
     return result
 
 
+def recorded_sessions() -> dict[str, str]:
+    """The session ids the registry on disk records, keyed by role.
+
+    This is the record `init` resumes from: the run rebuilds the registry from a
+    template, so a role whose conversation is not read here loses it on the next
+    write. It is read before that write, and again by the launch offered during
+    the interview, which runs before the rebuild.
+
+    A registry that cannot be read is not a refusal. Reconciling a workspace in
+    that state is exactly what `init` is for, so the answer is "nothing was
+    recorded" and the launches start new conversations instead of failing.
+    """
+    if not project.REGISTRY_FILE.exists():
+        return {}
+    try:
+        data = json.loads(project.REGISTRY_FILE.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return {}
+    entries = ((data.get("herdr") or {}).get("tabs")
+               if isinstance(data, dict) else None)
+    if not isinstance(entries, dict):
+        return {}
+    recorded = {}
+    for key, entry in entries.items():
+        value = entry.get("session_id") if isinstance(entry, dict) else None
+        # The same test the one rule makes (`team.session_to_launch`): an empty
+        # value is nothing to resume, and only a string can be an id.
+        if isinstance(value, str) and value:
+            recorded[str(key)] = value
+    return recorded
+
+
 def _missing_fields(tab: dict) -> list[str]:
     """The fields of a role that still carry no text.
 
