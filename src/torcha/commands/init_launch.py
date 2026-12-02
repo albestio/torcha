@@ -6,14 +6,15 @@ import sys
 
 from .. import preflight
 from ..bootstrap import bootstrap_mode, pi_argv, write_bootstrap_files
-from ..commands.init_team import match_tab_entry, recorded_sessions
+from ..commands.init_team import recorded_sessions
 from ..config import load_config
 from ..errors import TorchaError
 # Cerrar una tab y abrirla con `--argv` es una operación, y vive en la primitiva
 # (`herdr.create_tab`), no en otro comando: un comando que pidiera prestados los
 # ayudantes de `start` ataba las dos rutas a que una no cambiara nunca.
 from ..herdr import create_tab, tab_id, wait_for_agent
-from ..live import LiveTab, live_payload, report_tabs_without_agent, role_tabs
+from ..live import (LiveTab, live_payload, match_tab_entry,
+                    report_tabs_without_agent, role_tabs)
 from ..output import log, note
 from ..team import session_to_launch
 

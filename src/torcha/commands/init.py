@@ -36,7 +36,8 @@ from ..herdr import (extract_tab_ids, first_string, get_spaces,
                      terminal_pid, wait_for_apps)
 # La tab que ejecuta el comando. `discover` necesita la misma búsqueda, así que
 # vive en `live`; el nombre se queda local porque es el que la suite intercepta.
-from ..live import (inspect_space, live_payload, outside_team,
+from ..live import (inspect_space, live_payload, match_tab_entry,
+                    outside_team,
                     own_tab as _own_tab, proposal_from_live,
                     report_tabs_without_agent, role_tabs, skeleton_from_live)
 from ..output import error, log, note
@@ -54,7 +55,7 @@ from .init_adoption import (_adopt_open_session, _own_tab_id_from,
 # nombre y en el mismo punto que cuando vivían aquí.
 from .init_team import (IGNORED_ENTRIES, _missing_fields,
                         _orchestrator_refusal, _pending_keys,
-                        load_config_default_executable, match_tab_entry,
+                        load_config_default_executable,
                         proposed_sessions, recorded_sessions, write_ignore_file)
 
 def initial_tabs(candidates,

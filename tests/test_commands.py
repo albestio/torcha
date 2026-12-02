@@ -3316,3 +3316,28 @@ def test_the_live_payload_is_built_outside_the_commands(project):
     for name in ("torcha.commands.discover", "torcha.commands.init",
                  "torcha.commands.init_launch"):
         assert sys.modules[name].live_payload is payload, name
+
+
+def test_match_tab_entry_is_asked_from_live_not_from_a_command(project):
+    """T4e: which live tab a role owns is a question about the team, not about init.
+
+    `match_tab_entry` is pure over the tab dicts: no file, no registry, no
+    subprocess. It lived in `commands/init_team.py` and two other commands
+    imported it from there, so three surfaces were bound to change together for a
+    function none of them owns. It lives in `torcha.live` beside `names_the_role`
+    and `match_tab`, which answer the neighbouring questions.
+
+    Fails on the tree before the move: `torcha.live` has no `match_tab_entry` and
+    two command modules import it from a sibling command.
+    """
+    borrowers = [(path.relative_to(SRC_DIR).as_posix(), number, line.strip())
+                 for path in sorted((SRC_DIR / "torcha").rglob("*.py"))
+                 for number, line in enumerate(path.read_text(encoding="utf-8")
+                                               .splitlines(), 1)
+                 if "match_tab_entry" in line
+                 and "commands" in line.split("match_tab_entry")[0]]
+    assert borrowers == [], borrowers
+
+    entry = sys.modules["torcha.live"].match_tab_entry
+    for name in ("torcha.commands.init", "torcha.commands.init_launch"):
+        assert sys.modules[name].match_tab_entry is entry, name

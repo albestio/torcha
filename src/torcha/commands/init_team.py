@@ -9,34 +9,9 @@ from pathlib import Path
 
 from .. import project
 from ..config import configured_executable
-from ..discovery import role_name, slug
-from ..herdr import tab_id, tab_name
-from ..live import names_the_role
 from ..output import note
 
 
-def match_tab_entry(label: str, tabs: list[dict], claimed: set[str]):
-    """Find the Herdr tab for a configured label: by name first, then by role.
-
-    Without the second step, a config seeded from the live workspace with role
-    names would not recognise a tab called "Lead" and would create a duplicate,
-    losing the session the human wanted to keep.
-    """
-    for candidate in tabs:
-        if (tab_id(candidate) or "") in claimed:
-            continue
-        if (tab_name(candidate) or "").casefold() == label.casefold():
-            return candidate
-    wanted = slug(role_name(label))
-    for candidate in tabs:
-        if (tab_id(candidate) or "") in claimed:
-            continue
-        tab_label = tab_name(candidate) or ""
-        if wanted == "orchestrator" and names_the_role(tab_label):
-            return candidate
-        if slug(role_name(tab_label)) == wanted:
-            return candidate
-    return None
 
 
 IGNORED_ENTRIES = ("registry.json", "bootstrap/", "proposals/", "last-ls.json",
