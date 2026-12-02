@@ -20,12 +20,9 @@ from ..herdr import (get_spaces, parse_json_output, run_app, space_id, tab_id)
 from ..live import inspect_space, normalize, own_tab, role_tabs
 from ..output import log, note
 from ..registry import load_registry
-# The state of a registered role is one rule, not two: `status` owns it and this
-# command reports it unchanged, so both always agree about what `alive` means.
-from .status import ALIVE, _role_state
-
-NOT_ADOPTED = "not adopted"
-UNKNOWN = "unknown"
+# The state of a role is one rule, not two: `status` owns it and this command
+# reports it unchanged, so both always agree about what `alive` means.
+from ..team import RoleState, Snapshot, role_state
 
 DASH = "—"
 
@@ -53,14 +50,6 @@ def _entries(registry: dict | None) -> dict[str, dict]:
     return {key: value for key, value in raw.items() if isinstance(value, dict)}
 
 
-def _space_of(registry: dict | None, spaces: list[dict]) -> dict | None:
-    """The space the registry recorded, when `ls` still reports it."""
-    wanted = ((registry or {}).get("herdr") or {}).get("space_id")
-    if not wanted:
-        return None
-    return next((space for space in spaces if space_id(space) == wanted), None)
-
-
 def _undeclared(space: dict, declared: list[dict], entries: dict[str, dict]):
     """Live tabs a human would count as the team but agents.json never declares.
 
@@ -77,20 +66,23 @@ def _undeclared(space: dict, declared: list[dict], entries: dict[str, dict]):
             if tab.tab_id not in ids and normalize(tab.name) not in names]
 
 
-def _rows(declared: list[dict], entries: dict[str, dict], space: dict | None,
+def _rows(declared: list[dict], entries: dict[str, dict], snapshot: Snapshot,
           registry_failed: bool, live_failed: bool) -> list[dict]:
     rows: list[dict] = []
     for tab in declared:
         entry = entries.get(tab["key"])
         adopted = bool(entry and entry.get("tab_id"))
         if registry_failed:
-            state, detail = UNKNOWN, "the registry could not be read"
+            state = RoleState.UNKNOWN
+            detail = "the registry could not be read"
         elif not adopted:
-            state, detail = NOT_ADOPTED, "no tab in the registry"
+            state = RoleState.NOT_ADOPTED
+            detail = RoleState.DETAIL[RoleState.NOT_ADOPTED]
         elif live_failed:
-            state, detail = UNKNOWN, "the live workspace could not be read"
+            state = RoleState.UNKNOWN
+            detail = "the live workspace could not be read"
         else:
-            state, detail = _role_state(space, entry)
+            state, detail = role_state(entry, snapshot)
         session_id = entry.get("session_id") if entry else None
         rows.append({
             "key": tab["key"],
@@ -109,7 +101,7 @@ def _summary(rows: list[dict], declared: list[dict], entries: dict[str, dict],
     adopted = None if registry_failed else sum(
         1 for tab in declared if (entries.get(tab["key"]) or {}).get("tab_id"))
     alive = None if (registry_failed or live_failed) else sum(
-        1 for row in rows if row["state"] == ALIVE)
+        1 for row in rows if row["state"] == RoleState.ALIVE)
     return {"declared": len(rows), "adopted": adopted, "alive": alive}
 
 
@@ -147,7 +139,8 @@ def _report(space: dict | None, wanted: str | None, rows: list[dict],
 
 
 def ls(as_json: bool = False) -> int:
-    declared = load_config()["tabs"]
+    config = load_config()
+    declared = config["tabs"]
 
     errors: list[str] = []
     registry: dict | None = None
@@ -165,10 +158,12 @@ def ls(as_json: bool = False) -> int:
     registry_failed = registry is None
     live_failed = data is None
     entries = _entries(registry)
-    spaces = get_spaces(data) if data is not None else []
-    wanted = ((registry or {}).get("herdr") or {}).get("space_id")
-    space = _space_of(registry, spaces)
-    rows = _rows(declared, entries, space, registry_failed, live_failed)
+    snapshot = Snapshot(registry=registry,
+                        spaces=get_spaces(data) if data is not None else [],
+                        config=config)
+    space = snapshot.space
+    wanted = snapshot.wanted
+    rows = _rows(declared, entries, snapshot, registry_failed, live_failed)
     undeclared = _undeclared(space, declared, entries) if space is not None else []
     summary = _summary(rows, declared, entries, registry_failed, live_failed)
 

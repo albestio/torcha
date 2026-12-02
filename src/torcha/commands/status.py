@@ -27,19 +27,12 @@ from pathlib import Path
 from ..errors import TorchaError
 from ..git import commits_between, is_ancestor, repo_head, working_tree
 from ..handoff import load_handoff, newest_handoff
-from ..herdr import (get_spaces, parse_json_output, run_app, space_id, tab_id,
-                     tab_name, tabs_of, terminal_pid)
+from ..herdr import get_spaces, parse_json_output, run_app
 from ..output import log, note
 from ..registry import load_registry
-
-ALIVE = "alive"
-DOWN = "down"
-MISSING = "missing"
-MOVED = "moved"
-
-# Only these mean the registry no longer describes reality. A role that is down
-# is information, not a divergence: not every agent has to be running.
-DIVERGENT = {MISSING, MOVED}
+# The verdict on a role is one rule, not one per command: the state vocabulary
+# and `role_state` live in the domain layer, and `ls` reports the same answer.
+from ..team import RoleState, Snapshot, role_state
 
 # A session id is a file name fragment and a glob: anything else is not looked
 # up, because a registry is data and data does not get to walk the filesystem.
@@ -56,41 +49,6 @@ TRANSCRIPT_SUFFIXES = (".jsonl", ".json")
 # One lookup per session id and process: `status` asks for the same transcript
 # once per run and a store can be large.
 _TRANSCRIPTS: dict[str, Path | None] = {}
-
-
-def _find_terminal(tab: dict, terminal_id: str | None) -> dict | None:
-    for terminal in tab.get("terminals") or []:
-        if isinstance(terminal, dict) and terminal.get("terminal") == terminal_id:
-            return terminal
-    return None
-
-
-def _role_state(space: dict | None, entry: dict) -> tuple[str, str]:
-    if space is None:
-        return MISSING, "the space no longer exists"
-
-    tab = next((t for t in tabs_of(space) if tab_id(t) == entry.get("tab_id")), None)
-    if tab is None:
-        return MISSING, "the tab no longer exists"
-
-    terminal_id = entry.get("terminal_id")
-    terminal = _find_terminal(tab, terminal_id)
-    if terminal is None:
-        return MISSING, "the terminal no longer exists"
-
-    if not terminal.get("app"):
-        return DOWN, "no agent (shell)"
-
-    live = terminal_pid(terminal_id)
-    recorded = entry.get("pid")
-    if recorded and live and recorded != live:
-        return MOVED, f"the pid changed: {recorded} → {live}"
-
-    detail = f"pid {live}" if live else "no pid"
-    renamed = tab_name(tab)
-    if renamed and entry.get("name") and renamed != entry["name"]:
-        detail += f", renamed to {renamed!r}"
-    return ALIVE, detail
 
 
 # --- the newest handoff ------------------------------------------------------
@@ -562,14 +520,12 @@ def _usage(entry: dict) -> dict:
 def status(as_json: bool = False) -> int:
     registry = load_registry()
     data = parse_json_output(run_app(["ls"]), "herdr-app ls")
-    spaces = get_spaces(data)
-    wanted = (registry.get("herdr") or {}).get("space_id")
-    space = next((s for s in spaces if space_id(s) == wanted), None)
+    snapshot = Snapshot(registry=registry, spaces=get_spaces(data))
     current, tree = _repository()
 
     roles = []
     for key, entry in ((registry.get("herdr") or {}).get("tabs") or {}).items():
-        state, detail = _role_state(space, entry)
+        state, detail = role_state(entry, snapshot)
         handoff = _handoff_of(key)
         roles.append({"role": key, "name": entry.get("name"),
                       "state": state, "detail": detail,
@@ -577,12 +533,13 @@ def status(as_json: bool = False) -> int:
                       "drift": _drift(handoff, current, tree),
                       "usage": _usage(entry)})
 
-    alive = sum(1 for role in roles if role["state"] == ALIVE)
-    diverged = any(role["state"] in DIVERGENT for role in roles)
+    alive = sum(1 for role in roles if role["state"] == RoleState.ALIVE)
+    diverged = any(role["state"] in RoleState.DIVERGENT for role in roles)
 
     if as_json:
         print(json.dumps({
-            "registry": {"status": registry.get("status"), "space_id": wanted},
+            "registry": {"status": registry.get("status"),
+                         "space_id": snapshot.wanted},
             "roles": roles,
             "summary": {"total": len(roles), "alive": alive, "diverged": diverged},
         }, indent=2, ensure_ascii=False))
