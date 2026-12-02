@@ -78,8 +78,11 @@ section in `CHANGELOG.md`. Both are checked; a tag without its section fails.
 2. Merge to `main` and push it. `ci.yml` runs on every push and PR.
 3. `git tag -a vX.Y.Z -m "torcha X.Y.Z" && git push origin vX.Y.Z`.
 
-If the workflow fails half-way, push the tag again after fixing it: the release
-step uploads over an existing release instead of refusing.
+If the workflow fails half-way, fix the problem and tag a new patch version. A
+published tag is never moved: re-pointing `vX.Y.Z` at another commit leaves two
+different trees answering to a name people have already installed, and it defeats
+the one check `release.yml` exists to run. Uploading artefacts over an existing
+release is allowed; moving the commit the tag names is not.
 
 ### Publishing to PyPI
 
@@ -155,9 +158,10 @@ Two exceptions worth knowing:
 | --- | --- |
 | `src/torcha/` | the package; one module per concern, `commands/` per command |
 | `src/torcha/skills/` | the two prompts packaged with the tool: the setup interview and the team skill every agent loads |
-| `tests/test_torcha.py` | the whole suite, including the fake Herdr |
+| `tests/test_torcha.py` | the formats and modules: config, registry, bootstrap, handoff documents, the JSON payloads, the docs drift, the packaging |
 | `docs/cli.md` | every command, option and exit code |
-| `odd/tasks/torcha-improvements.md` | the feature document: specs, tasks with the commit that holds each, and a log of decisions and field bugs |
+| `docs/json.md` | every `--json` payload, field by field |
+| `docs/design/` | design records kept for the reasoning they carry, never as a statement of what the code does today |
 
 ## Proposing something bigger
 

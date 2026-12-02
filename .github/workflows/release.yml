@@ -26,6 +26,10 @@ jobs:
   release:
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    # Un fork que empuje un tag `v*` no tiene por qué ejecutar este flujo contra su
+    # propio token: publicaría en su repositorio algo que no es suyo, y el resto
+    # del workflow está escrito para un repositorio concreto.
+    if: github.repository == 'albestio/torcha'
     # El entorno es el que PyPI exige para confiar en el workflow: la identidad se
     # demuestra con un token OIDC, no con una contraseña guardada en secrets.
     environment: pypi
@@ -39,7 +43,7 @@ jobs:
           # todos, y la matriz de compatibilidad ya la cubre `ci.yml` en cada PR.
           python-version: "3.13"
 
-      - uses: astral-sh/setup-uv@v7
+      - uses: astral-sh/setup-uv@v10
 
       - name: The tag and the source agree
         # El fallo que esto impide es publicar `v0.7.0` con el código de 0.6.0:
@@ -58,7 +62,9 @@ jobs:
           set -o pipefail
           python -m pip install --upgrade pip
           pip install -e ".[test]"
-          python -m pytest -q -rs | tail -5
+          # Sin `| tail -5`: el traceback es lo único que dice qué falló, y
+          # `pipefail` ya impide que un pytest en rojo pase por verde.
+          python -m pytest -q -rs
 
       - name: Build
         run: uv build --out-dir dist

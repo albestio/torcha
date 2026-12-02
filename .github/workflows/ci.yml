@@ -43,7 +43,7 @@ jobs:
 
       # The packaging test builds a wheel with `uv`; without it the test skips and
       # the wheel contents go unchecked.
-      - uses: astral-sh/setup-uv@v7
+      - uses: astral-sh/setup-uv@v10
 
       - name: Install
         run: |
