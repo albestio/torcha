@@ -1,3 +1,14 @@
+> **Historical design record.** This document was written before the first
+> implementation and is kept for the reasoning it carries: the topology, the
+> goals and, above all, the non-goals. It is **not** a description of what the
+> code does. Where it disagrees with `README.md`, `docs/cli.md` or
+> `docs/json.md`, the code-facing document wins. Two known disagreements:
+>
+> - It designs against `herdr workspace create` and `herdr agent start`; the
+>   implementation uses `herdr-app do space.new|tab.new --argv` and `hc`.
+> - It names commands that were never built: `torcha resume`, `torcha stop` and
+>   `torcha destroy`. The surface is the one `torcha --help` prints.
+
 # Torcha — Product & Technical Specification
 
 **Documento para agentes de desarrollo**  
