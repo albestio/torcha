@@ -55,3 +55,6 @@ Thumbs.db
 # Dev environment lock: CI installs from pyproject, and a lock nobody updates
 # pins yesterday.
 uv.lock
+
+# --- ODD working documents (specs, task logs) stay local, never shipped ---
+odd/
