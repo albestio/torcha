@@ -546,10 +546,21 @@ def wait_for_apps(space: str, names: list[str], timeout: float = 20.0,
         time.sleep(interval)
 
 
+class TabNotClosed(TorchaError):
+    """`tab.close` refused: the old tab is still there and nothing was opened.
+
+    A `TorchaError` like any other, and a name for the fact that `create_tab`
+    has to keep apart from "closed it and could not open another": the two
+    lead to different registries, because a tab that was never closed still
+    holds the session the role had.
+    """
+
+
 def create_tab(name: str, space: str, argv: list[str] | None, *,
                previous_tab: str | None = None,
                known_ids: set[str] | None = None,
-               label: str | None = None) -> dict[str, str | None] | None:
+               label: str | None = None,
+               strict: bool = False) -> dict[str, Any] | None:
     """Replace a tab with one that runs `argv`, and report the ids `ls` shows.
 
     The mechanical sequence and nothing else: close `previous_tab` when there is
@@ -563,15 +574,27 @@ def create_tab(name: str, space: str, argv: list[str] | None, *,
     near unexpected token"; `--argv` es un array JSON y nunca pasa por bash.
 
     Dos fallos, y el llamante tiene que poder distinguirlos: una tab que no se
-    puede cerrar levanta `TorchaError` y sigue ahí, mientras que una tab que no
-    se puede crear después del cierre devuelve None. No es el mismo hecho no
-    haber cerrado nada que haber cerrado una tab para nada, y el registro dice
-    cosas distintas de cada uno.
+    puede cerrar levanta `TabNotClosed` (un `TorchaError`) y sigue ahí, mientras
+    que una tab que no se puede crear después del cierre devuelve None. No es el
+    mismo hecho no haber cerrado nada que haber cerrado una tab para nada, y el
+    registro dice cosas distintas de cada uno.
 
     `label` solo nombra la operación en el mensaje de error; no decide nada.
+
+    `strict` es para el llamante que no puede seguir con una suposición (el
+    relevo de `handoff`), y cambia tres cosas: los ids salen de `ls` y nunca del
+    eco de `tab.new`; un `tab.new` que falla vuelve en `error` en vez de
+    convertirse en None, para que se pueda decir por qué; y la respuesta dice
+    `listed` — si `ls` enseñó la tab — y `pending`, las tabs que enseñó sin
+    aplicación. Un espacio que no se puede verificar sigue levantando
+    `TorchaError`: quien no puede leer el mundo no recibe un mundo inventado.
     """
     if previous_tab is not None:
-        run_app(["do", "tab.close", "--id", previous_tab, "--confirmed", "true"])
+        try:
+            run_app(["do", "tab.close", "--id", previous_tab,
+                     "--confirmed", "true"])
+        except TorchaError as exc:
+            raise TabNotClosed(str(exc)) from exc
 
     args = ["do", "tab.new", "--name", name, "--space", space,
             "--folder", str(project.PROJECT_DIR), "--focus", "false"]
@@ -579,33 +602,52 @@ def create_tab(name: str, space: str, argv: list[str] | None, *,
         args += ["--argv", json.dumps(argv)]
     try:
         created = parse_json_output(run_app(args), f"tab.new ({label or name})")
-    except TorchaError:
+    except TorchaError as exc:
         # El llamante decide qué hacer: aquí ya no hay tab que devolver.
-        return None
+        return _tab_report(None, [], error=str(exc)) if strict else None
 
     # Ni el eco ni el nombre bastan por separado: el eco puede mentir y dos tabs
     # del space pueden llamarse igual. La tab nueva es la que `ls` enseña con
     # ese nombre y no estaba antes de crearla; los ids que se guardan son los de
     # `ls`, porque el eco no dice qué pane quedó dentro.
-    announced = first_string(created, "tab", "tab_id", "id")
-    terminal_echo = first_string(created, "terminal", "terminal_id")
     try:
-        final_space, _pending = wait_for_apps(space, [name])
+        final_space, pending = wait_for_apps(space, [name])
     except TorchaError:
-        final_space = None
+        if strict:
+            raise
+        final_space, pending = None, []
     named = [t for t in (tabs_of(final_space) if final_space else [])
              if (tab_name(t) or "") == name]
     fresh = [t for t in named
              if not known_ids or (tab_id(t) or "") not in known_ids]
     tab = (fresh or named or [None])[0]
+    if strict:
+        return _tab_report(tab, pending)
     if tab is not None:
         ids = extract_tab_ids(tab)
         identifier, terminal = tab_id(tab), ids["terminal_id"]
         pane = ids["pane_id"]
     else:
-        identifier = announced
-        terminal = terminal_echo
+        identifier = first_string(created, "tab", "tab_id", "id")
+        terminal = first_string(created, "terminal", "terminal_id")
         pane = None
     if not identifier or not terminal:
         return None
     return {"tab_id": identifier, "terminal_id": terminal, "pane_id": pane}
+
+
+def _tab_report(tab: dict[str, Any] | None, pending: list[str],
+                error: str | None = None) -> dict[str, Any]:
+    """What a `strict` caller is told: the ids `ls` showed, and why none.
+
+    No echo stands in for a listing here: `listed` is the question "did `ls`
+    show this tab", and a caller that has to say why it has no tab needs that
+    answer as a fact, not as an id that looks like one.
+    """
+    ids = extract_tab_ids(tab) if tab is not None else {}
+    return {"tab_id": tab_id(tab) if tab is not None else None,
+            "terminal_id": ids.get("terminal_id"),
+            "pane_id": ids.get("pane_id"),
+            "listed": tab is not None,
+            "pending": list(pending),
+            "error": error}

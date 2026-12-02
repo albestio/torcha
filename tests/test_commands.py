@@ -1123,6 +1123,49 @@ def test_create_tab_reports_nothing_created_after_a_close_that_worked(project):
     assert [opts["id"] for opts in project.options_for("tab.close")] == ["tb1"]
 
 
+def test_create_tab_strict_says_why_no_tab_was_created(project):
+    """`strict` no colapsa el fallo: quien no puede seguir con una suposición
+    recibe la razón, no solo el hecho (T3c)."""
+    seed_live(project, [live_tab("tb1", "Orquestador", "t1", app=None)])
+    state = project.read_state()
+    state["tab_new_fail_name"] = "Orquestador"
+    project.state.write_text(json.dumps(state))
+
+    reported = project.module.herdr.create_tab(
+        "Orquestador", "sp01", ["pi"], previous_tab="tb1", strict=True)
+
+    assert reported["listed"] is False
+    assert (reported["tab_id"], reported["terminal_id"]) == (None, None)
+    assert "cannot open the tab" in reported["error"]
+    # Nada que devolver y nada abierto: la tab cerrada ya no está.
+    assert [opts["id"] for opts in project.options_for("tab.close")] == ["tb1"]
+
+
+def test_create_tab_strict_takes_the_ids_from_the_listing_and_waits_for_the_app(
+        project, monkeypatch):
+    """El eco de `tab.new` no sustituye a `ls`, y `strict` dice qué se midió.
+
+    `app_delay` retrasa un `ls` el informe de la aplicación, que es la razón por
+    la que la secuencia espera en vez de dar por buena la primera lectura.
+    """
+    seed_live(project, [live_tab("tb1", "Orquestador", "t1", app=None)])
+    state = project.read_state()
+    state["app_delay_default"] = 1
+    state["tab_new_echo"] = {"tab": "tb-other", "terminal": "t09"}
+    project.state.write_text(json.dumps(state))
+    monkeypatch.setattr(project.module.time, "sleep", lambda _seconds: None)
+
+    reported = project.module.herdr.create_tab(
+        "Orquestador", "sp01", ["pi"], previous_tab="tb1", strict=True)
+
+    live = created_tab(project, "Orquestador")
+    assert reported == {"tab_id": live["id"],
+                        "terminal_id": live["terminals"][0]["terminal"],
+                        "pane_id": live["terminals"][0]["pane"],
+                        "listed": True, "pending": [], "error": None}
+    assert project.calls().count(["ls"]) == 2
+
+
 # --- team.launch_plan: the decision, before anything is spawned -------------
 
 
@@ -1516,6 +1559,117 @@ def test_swap_never_closes_a_working_agent(project, monkeypatch, capsys):
     assert project.module.handoff_command.run(role="orchestrator", timeout=0.2,
                                               interval=0.01, swap=True) == 1
     assert "the agent is still working" in capsys.readouterr().err
+
+
+def test_the_swap_creates_the_tab_through_the_one_primitive(project):
+    """T3c: el relevo cierra y abre con `herdr.create_tab`, no con una copia.
+
+    Los nombres que la copia en línea necesitaba ya no están en el módulo: si
+    vuelven, hay dos secuencias de creación otra vez.
+    """
+    command = project.module.handoff_command
+
+    assert command.create_tab is project.module.herdr.create_tab
+    inline = {"wait_for_apps", "extract_tab_ids", "tab_name", "tabs_of",
+              "tab_id"}
+    assert inline & set(vars(command)) == set()
+
+
+def test_a_swap_waits_for_the_new_tab_to_report_its_app(project, monkeypatch):
+    """El primer `ls` tras `tab.new` puede no ver la aplicación aún.
+
+    El relevo espera a que Herdr la informe en vez de dar la tab por perdida; es
+    lo que `create_tab` tiene que seguir haciendo por él.
+    """
+    handoff_registry(project)
+    seed_live(project, [live_tab("tb1", "Orquestador", "t1", pid=500)])
+    state = project.read_state()
+    state["app_delay_default"] = 1
+    project.state.write_text(json.dumps(state))
+    monkeypatch.setattr(project.module.time, "sleep", lambda _seconds: None)
+    fill_on_send(project, monkeypatch)
+
+    assert project.module.handoff_command.run(role="orchestrator", timeout=0.2,
+                                              interval=0.01, swap=True) == 0
+
+    live = created_tab(project, "Orquestador")
+    entry = project.registry()["herdr"]["tabs"]["orchestrator"]
+    assert entry["tab_id"] == live["id"]
+    assert entry["terminal_id"] == live["terminals"][0]["terminal"]
+    assert project.calls().count(["ls"]) == 2
+
+
+def test_a_swap_takes_its_ids_from_the_listing_and_not_from_the_echo(
+        project, monkeypatch):
+    """El eco de `tab.new` puede mentir: el registro guarda lo que `ls` enseña."""
+    handoff_registry(project)
+    seed_live(project, [live_tab("tb1", "Orquestador", "t1", pid=500)])
+    state = project.read_state()
+    state["tab_new_echo"] = {"tab": "tb-other", "terminal": "t09"}
+    project.state.write_text(json.dumps(state))
+    fill_on_send(project, monkeypatch)
+
+    assert project.module.handoff_command.run(role="orchestrator", timeout=0.2,
+                                              interval=0.01, swap=True) == 0
+
+    live = created_tab(project, "Orquestador")
+    entry = project.registry()["herdr"]["tabs"]["orchestrator"]
+    assert entry["tab_id"] == live["id"] != "tb-other"
+    assert entry["terminal_id"] == live["terminals"][0]["terminal"]
+
+
+def test_a_swap_that_cannot_open_the_tab_clears_the_entry_and_names_the_reason(
+        project, monkeypatch, capsys):
+    """La tab se cerró y no hay otra: el registro no puede seguir apuntando a
+    la que ya no existe, y el motivo se dice entero."""
+    handoff_registry(project)
+    seed_live(project, [live_tab("tb1", "Orquestador", "t1", pid=500)])
+    state = project.read_state()
+    state["tab_new_fail_name"] = "Orquestador"
+    project.state.write_text(json.dumps(state))
+    fill_on_send(project, monkeypatch)
+
+    assert project.module.handoff_command.run(role="orchestrator", timeout=0.2,
+                                              interval=0.01, swap=True) == 1
+
+    err = capsys.readouterr().err
+    assert "the tab was closed and the new one could not be created" in err
+    assert "cannot open the tab" in err
+    entry = project.registry()["herdr"]["tabs"]["orchestrator"]
+    assert entry["tab_id"] is None
+    assert entry["terminal_id"] is None
+    assert entry["pid"] is None
+    assert entry["app"] is None
+    assert entry["session_id"] is None
+
+
+def test_a_swap_that_cannot_close_the_tab_touches_nothing(project, monkeypatch,
+                                                          capsys):
+    """Cerrar y abrir son dos hechos distintos: si el cierre falla, la tab
+    sigue ahí y el registro no cambia."""
+    handoff_registry(project)
+    seed_live(project, [live_tab("tb1", "Orquestador", "t1", pid=500)])
+    fill_on_send(project, monkeypatch)
+    module = sys.modules[project.module.herdr.__name__]
+    real = module.run_app
+
+    def explode(args, **kwargs):
+        if args[:2] == ["do", "tab.close"]:
+            raise project.module.TorchaError("boom")
+        return real(args, **kwargs)
+
+    monkeypatch.setattr(module, "run_app", explode)
+
+    assert project.module.handoff_command.run(role="orchestrator", timeout=0.2,
+                                              interval=0.01, swap=True) == 1
+
+    assert "could not close tab tb1: boom" in capsys.readouterr().err
+    assert project.options_for("tab.new") == []
+    entry = project.registry()["herdr"]["tabs"]["orchestrator"]
+    assert entry["tab_id"] == "tb1"
+    assert entry["terminal_id"] == "t1"
+    assert entry["pid"] == 500
+    assert entry["session_id"] == "11111111-1111-4111-8111-111111111111"
 
 
 def test_a_role_with_a_valid_handoff_is_skipped(project, monkeypatch, capsys):

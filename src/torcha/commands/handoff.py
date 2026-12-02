@@ -16,8 +16,8 @@ from ..handoff import (AUTHOR_ENV, GIT_AUTHOR_SOURCE, LOCAL_AUTHOR_SOURCE,
                        author_slug, handoff_documents, handoff_path,
                        handoff_recency, load_handoff, new_handoff, prune_consumed,
                        resolve_author, validate_handoff)
-from ..herdr import (agent_state, extract_tab_ids, send_text, tab_id, tab_name,
-                     tabs_of, terminal_pid, run_app, wait_for_agent, wait_for_apps)
+from ..herdr import (TabNotClosed, agent_state, create_tab, send_text,
+                     terminal_pid, run_app, wait_for_agent)
 from ..output import log, note
 from ..registry import load_registry, save_registry
 from ..team import Foregrounds, runs_inside
@@ -240,35 +240,36 @@ def _swap(key: str, entry: dict, config: dict, registry: dict, timeout: float,
     # `--argv`. `hc send` envuelve el texto que escribe en `<hc from="…">…</hc>`,
     # que un bash recibe literal y muere con "syntax error near unexpected
     # token"; `--argv` es un array JSON y nunca pasa por bash.
-    try:
-        run_app(["do", "tab.close", "--id", previous_tab, "--confirmed", "true"])
-    except TorchaError as exc:
-        return [f"could not close tab {previous_tab}: {exc}"]
-
+    #
+    # La secuencia mecánica (cerrar, `tab.new --argv`, releer `ls`, sacar los ids)
+    # vive en `herdr.create_tab`. Aquí se pide `strict`, que es lo que el relevo
+    # necesita y un arranque no: los ids que `ls` enseña y nunca el eco de
+    # `tab.new`, y el motivo del fallo, porque cada uno deja el registro de una
+    # forma distinta.
     name = entry.get("name") or key
     try:
-        run_app(["do", "tab.new", "--name", name, "--space", space,
-                 "--folder", str(project.PROJECT_DIR), "--focus", "false",
-                 "--argv", json.dumps(argv)])
-    except TorchaError as exc:
+        created = create_tab(name, space, argv, previous_tab=previous_tab,
+                             strict=True)
+    except TabNotClosed as exc:
+        # La tab sigue ahí: no se toca nada, porque nada ha cambiado.
+        return [f"could not close tab {previous_tab}: {exc}"]
+    if created["error"]:
         entry.update({"tab_id": None, "terminal_id": None, "pane_id": None,
                       "pid": None, "app": None, "session_id": None})
-        return [f"the tab was closed and the new one could not be created: {exc}"]
-
-    # Los ids definitivos solo se conocen releyendo el estado: `tab.new` devuelve
-    # un id, pero es `ls` el que dice qué terminal y qué pane lleva dentro.
-    final_space, pending = wait_for_apps(space, [name])
-    fresh = next((tab for tab in (tabs_of(final_space) if final_space else [])
-                  if (tab_name(tab) or "") == name), None)
-    if fresh is None:
+        return ["the tab was closed and the new one could not be created: "
+                f"{created['error']}"]
+    if not created["listed"]:
         entry.update({"tab_id": None, "terminal_id": None, "pane_id": None,
                       "pid": None, "app": None, "session_id": None})
         return [f"tab '{name}' does not appear after the swap"
-                + (f" (no application: {', '.join(pending)})" if pending else "")]
-    ids = extract_tab_ids(fresh)
-    entry.update({"tab_id": tab_id(fresh), "terminal_id": ids["terminal_id"],
-                  "pane_id": ids["pane_id"]})
-    new_terminal = ids["terminal_id"]
+                + (f" (no application: {', '.join(created['pending'])})"
+                   if created["pending"] else "")]
+    # Los ids son los que `ls` enseña: `tab.new` devuelve un id, pero es `ls` el
+    # que dice qué terminal y qué pane lleva dentro.
+    entry.update({"tab_id": created["tab_id"],
+                  "terminal_id": created["terminal_id"],
+                  "pane_id": created["pane_id"]})
+    new_terminal = created["terminal_id"]
     if not new_terminal:
         return [f"tab '{name}' declares no terminal"]
 
@@ -276,6 +277,11 @@ def _swap(key: str, entry: dict, config: dict, registry: dict, timeout: float,
         entry.update({"pid": None, "app": None, "session_id": None})
         return [f"the agent did not appear in the new tab '{name}'"]
 
+    # `app` es la afirmación con la que se arrancó (el ejecutable configurado),
+    # registrada en el lanzamiento, y ya no decide nada: desde S6 el veredicto
+    # pregunta por el proceso en primer plano del terminal, no por esta clave. Se
+    # sigue escribiendo porque quitarla del registro es un cambio de esquema y
+    # tiene su propia tarea; aquí solo se deja dicho qué es.
     entry.update({"pid": terminal_pid(new_terminal), "session_id": session_id,
                   "app": config["pi"]["executable"]})
     # Un documento reutilizado se deja tal cual: la sesión nueva lee el que se le
