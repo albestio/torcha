@@ -342,6 +342,11 @@ def main(argv):
         print(json.dumps({"ok": ok}))
         return 0 if ok else 1
 
+    if state.get("hc_down"):
+        _save(state)
+        print(json.dumps({"error": "core not running"}))
+        return 1
+
     if len(argv) != 2 or argv[0] != "get":
         _save(state)
         print(json.dumps({"error": "unsupported"}))
@@ -352,6 +357,13 @@ def main(argv):
             for terminal in tab["terminals"]:
                 if terminal["terminal"] == argv[1]:
                     _save(state)
+                    # The workspace's claim (`app`, from OSC 7501) and the
+                    # process in the foreground are two different facts, and a
+                    # test may say so: `fg_argv` is the process, and its default
+                    # keeps the old derivation so no existing test changes
+                    # meaning. The verdict reads the process, never the claim,
+                    # which is the defect tabcabin showed and the reason this
+                    # fake must be able to tell the two apart.
                     running = bool(terminal.get("app"))
                     fg = terminal.get("fg_argv") or (
                         ["pi"] if running else ["/usr/bin/bash"])
@@ -603,11 +615,17 @@ def write_registry(project, space="sp01", tabs=None, status="ready"):
     return payload
 
 
-def live_tab(tab_id_value, name, terminal, app="pi", pid=None):
+def live_tab(tab_id_value, name, terminal, app="pi", pid=None, fg=None):
+    """A live tab. `fg` is the argv in the terminal's foreground, when a test
+    needs it to differ from what `app` claims: the two are separable on purpose
+    (see `FAKE_HC`), and a test that only wants the usual case omits it."""
+    terminal_view = {"terminal": terminal, "pane": "p", "cwd": None,
+                     "app": app, "status": "idle" if app else None,
+                     "pid": pid}
+    if fg is not None:
+        terminal_view["fg_argv"] = list(fg)
     return {"id": tab_id_value, "name": name, "active": False,
-            "terminals": [{"terminal": terminal, "pane": "p", "cwd": None,
-                           "app": app, "status": "idle" if app else None,
-                           "pid": pid}]}
+            "terminals": [terminal_view]}
 
 
 def status_space(space_id_value, tabs):

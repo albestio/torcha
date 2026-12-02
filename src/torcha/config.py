@@ -118,6 +118,45 @@ def parse_schema(value: Any) -> int:
     return value
 
 
+def parse_executable(pi_raw: Any) -> str:
+    """The executable a `pi` block configures, `pi` when it configures none.
+
+    One reader for the value: `load_config` validates it for every command and
+    `configured_executable` reads it for the commands that need it without
+    loading the team, so the two cannot drift into two rules about what a valid
+    executable is. A value with arguments in it is refused, because the name is
+    executed as one argv element.
+    """
+    value = pi_raw.get("executable") if isinstance(pi_raw, dict) else None
+    if not isinstance(value, str) or not value.strip():
+        return PI_DEFAULT
+    executable = value.strip()
+    if any(char.isspace() for char in executable):
+        raise TorchaError(
+            f"'pi.executable' must be a single executable, with no arguments: {executable!r}")
+    return executable
+
+
+def configured_executable() -> str:
+    """The executable the project configures, or `pi` when it configures none.
+
+    `status` rules on the registry alone and `init` asks before a configuration
+    exists, so the absence of the file is not an error here: only a value that is
+    there is read, and one that is invalid is refused instead of guessed. This is
+    the same shape as `configured_max_tabs`, and the same answer `load_config`
+    gives, because `status` and `ls` decide "alive" with it and must never
+    disagree about a role.
+    """
+    if not project.CONFIG_FILE.exists():
+        return PI_DEFAULT
+    try:
+        raw = json.loads(project.CONFIG_FILE.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise TorchaError(
+            f"Could not read {project.CONFIG_FILE}: {exc}") from exc
+    return parse_executable(raw.get("pi") if isinstance(raw, dict) else None)
+
+
 def configured_max_tabs() -> int:
     """El tope que fija el proyecto, o el de por defecto si no hay configuración.
 
@@ -158,15 +197,9 @@ def load_config() -> dict[str, Any]:
     if isinstance(raw, dict) and "max_handoffs" in raw:
         max_handoffs = parse_max_handoffs(raw["max_handoffs"])
     pi_raw = raw.get("pi") if isinstance(raw, dict) else None
-    if isinstance(pi_raw, dict):
-        value = pi_raw.get("executable")
-        if isinstance(value, str) and value.strip():
-            executable = value.strip()
-        if "bootstrap" in pi_raw:
-            bootstrap = parse_bootstrap(pi_raw["bootstrap"])
-    if any(char.isspace() for char in executable):
-        raise TorchaError(
-            f"'pi.executable' must be a single executable, with no arguments: {executable!r}")
+    executable = parse_executable(pi_raw)
+    if isinstance(pi_raw, dict) and "bootstrap" in pi_raw:
+        bootstrap = parse_bootstrap(pi_raw["bootstrap"])
 
     tabs = raw.get("tabs") if isinstance(raw, dict) else None
     if not isinstance(tabs, list) or not tabs:

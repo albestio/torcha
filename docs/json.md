@@ -351,8 +351,8 @@ Each `roles` entry has 7 fields:
 | --- | --- | --- |
 | `role` | string | The registry key. (Note: `ls` calls the same value `key`.) |
 | `name` | string\|null | The tab name the registry recorded. |
-| `state` | string | One of `alive`, `down`, `missing`, `moved`. `down` is information, not divergence: the terminal exists and runs a shell. `missing` covers a space, tab or terminal that no longer exists; `moved` a pid that changed. |
-| `detail` | string | The sentence behind the state: `pid 1234`, `no pid`, `no agent (shell)`, `the space no longer exists`, `the tab no longer exists`, `the terminal no longer exists`, or `the pid changed: 1234 → 5678` possibly followed by `, renamed to 'X'`. |
+| `state` | string | One of `alive`, `down`, `missing`, `moved`, `unknown`. `down` is information, not divergence: the terminal exists and its foreground is not the configured executable (a shell, or another program). `missing` covers a space, tab or terminal that no longer exists; `moved` a pid that changed; `unknown` means the verdict could not be taken, because herdr-core did not report the terminal's foreground process. |
+| `detail` | string | The sentence behind the state: `pid 1234`, `no pid`, `no agent (shell)` — or `no agent (<program>)` when the foreground is another program, such as `no agent (vim)` —, `the space no longer exists`, `the tab no longer exists`, `the terminal no longer exists`, `the foreground process could not be read`, or `the pid changed: 1234 → 5678` possibly followed by `, renamed to 'X'`. |
 | `handoff` | object | The newest handoff of the role. Always 10 fields, always present. |
 | `drift` | object | How far the repository has moved since that handoff. Always 6 fields, always present. |
 | `usage` | object | The tokens of the role's last turn. Always 7 fields, always present. |
@@ -465,10 +465,10 @@ Each `roles` entry has 7 fields:
 | `key` | string | The key in `agents.json`. (`status` calls the same value `role`.) |
 | `name` | string | The name in `agents.json`, not the live tab label. |
 | `terminal` | string\|null | The terminal id the **registry** recorded, `null` when the role was never adopted. It is not checked against the live workspace here: a stale terminal id stays visible and the `state` says `missing`. |
-| `state` | string | `alive`, `down`, `missing`, `moved` — decided by the same function `status` uses, so the two commands cannot disagree — plus two states only `ls` produces: `not adopted` (no `tab_id` in the registry: the role exists in the file and nowhere else) and `unknown` (the registry, or the live workspace, could not be read, so no ruling was possible). |
+| `state` | string | `alive`, `down`, `missing`, `moved`, `unknown` — the first four decided by the same function `status` uses, so the two commands cannot disagree — plus `not adopted`, which only `ls` produces (no `tab_id` in the registry: the role exists in the file and nowhere else). `unknown` is shared: `ls` reaches it when the registry or the live workspace could not be read, and so does `status` when herdr-core cannot report a terminal's foreground. |
 | `session` | string\|null | The first eight characters of the recorded Pi session id, for a line width. |
 | `session_id` | string\|null | The full recorded Pi session id, `null` when the registry holds none or holds a non-string. |
-| `detail` | string | The sentence behind the state. For `not adopted` it is `no tab in the registry`; for `unknown`, `the registry could not be read` or `the live workspace could not be read`; otherwise the same detail `status` produces. |
+| `detail` | string | The sentence behind the state. For `not adopted` it is `no tab in the registry`; for `unknown`, `the registry could not be read`, `the live workspace could not be read` or `the foreground process could not be read`; otherwise the same detail `status` produces. |
 
 `undeclared` entries have 4 fields:
 
@@ -708,8 +708,10 @@ id; `status` has no `session` field at all and keeps the id in
 from Herdr. Three sources, one name.
 
 **`state` has two vocabularies.** `status` and `ls` share `alive`/`down`/
-`missing`/`moved` (the code imports one function), but `ls` adds `not adopted`
-and `unknown`, and `doctor.checks[].state` uses `ok`/`warn`/`fail` with no
+`missing`/`moved`/`unknown` (the code imports one function), but only `ls`
+produces `not adopted`, and the two reach `unknown` from different unreadable
+sources: `ls` from the registry or the workspace, `status` from herdr-core's
+answer about a terminal. `doctor.checks[].state` uses `ok`/`warn`/`fail` with no
 relation to either.
 
 **`summary` has three shapes and no shared meaning.** `status.summary` is

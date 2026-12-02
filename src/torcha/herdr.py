@@ -56,14 +56,38 @@ def terminal_info(terminal: str) -> dict[str, Any] | None:
     return data if isinstance(data, dict) else None
 
 
+def foreground_process(data: dict[str, Any] | None) -> tuple[list[str], int | None]:
+    """The argv and the pid of the program in the foreground, from `hc get`.
+
+    Reading the answer is split from buying it so a caller that already holds it
+    parses it without asking herdr-core again: `Snapshot` reads each terminal
+    once and rules on every role against that one answer.
+    """
+    info = data or {}
+    foreground = info.get("foreground")
+    if not isinstance(foreground, dict):
+        return [], None
+    raw = foreground.get("argv")
+    argv = [str(part) for part in raw] if isinstance(raw, list) else []
+    pid = foreground.get("pid")
+    return argv, (pid if isinstance(pid, int) else None)
+
+
+def argv_is_shell(argv: list[str]) -> bool:
+    """True when that argv is an interactive shell."""
+    return bool(argv) and os.path.basename(argv[0]) in SHELLS
+
+
+def argv_runs(argv: list[str], executable: str) -> bool:
+    """True when that argv is the configured executable."""
+    if not argv:
+        return False
+    return os.path.basename(argv[0]) == os.path.basename(executable)
+
+
 def foreground_argv(terminal: str) -> list[str]:
     """The argv of the program in the terminal's foreground."""
-    data = terminal_info(terminal) or {}
-    foreground = data.get("foreground")
-    argv = foreground.get("argv") if isinstance(foreground, dict) else None
-    if not isinstance(argv, list):
-        return []
-    return [str(part) for part in argv]
+    return foreground_process(terminal_info(terminal))[0]
 
 
 def terminal_pid(terminal: str) -> int | None:
@@ -73,12 +97,7 @@ def terminal_pid(terminal: str) -> int | None:
     the terminal has no foreground program: the registry stays useful without it,
     so this never fails the command.
     """
-    data = terminal_info(terminal) or {}
-    foreground = data.get("foreground")
-    if not isinstance(foreground, dict):
-        return None
-    pid = foreground.get("pid")
-    return pid if isinstance(pid, int) else None
+    return foreground_process(terminal_info(terminal))[1]
 
 
 def is_shell(terminal: str) -> bool:
@@ -87,8 +106,7 @@ def is_shell(terminal: str) -> bool:
     `app` being empty is not enough: a program that reports nothing over OSC 7501
     looks identical, and sending text into it would type into live work.
     """
-    argv = foreground_argv(terminal)
-    return bool(argv) and os.path.basename(argv[0]) in SHELLS
+    return argv_is_shell(foreground_argv(terminal))
 
 
 def agent_state(terminal: str) -> str | None:
@@ -103,10 +121,7 @@ def agent_state(terminal: str) -> str | None:
 
 def agent_running(terminal: str, executable: str) -> bool:
     """True when the terminal's foreground is the configured agent."""
-    argv = foreground_argv(terminal)
-    if not argv:
-        return False
-    return os.path.basename(argv[0]) == os.path.basename(executable)
+    return argv_runs(foreground_argv(terminal), executable)
 
 
 def wait_for_agent(terminal: str, executable: str, timeout: float = 60.0,

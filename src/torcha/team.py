@@ -11,16 +11,29 @@ run), nothing is printed, asked or exited, and no argument is parsed. The
 dependency direction is `commands → team → herdr`, and nothing under
 `torcha.commands` is imported.
 
-The verdict still reads `app` from `herdr-app ls`. That is deliberate: this
-layer collapses the two copies of the rule, it does not decide whether `app` is
-evidence of a live agent.
+The verdict asks the terminal's foreground, and only that. `app` from
+`herdr-app ls` is a claim the workspace makes about a tab -- on 2026-12-02
+`tabcabin`'s porteador tab claimed `pi` over a `/usr/bin/bash` -- so it is never
+consulted: a role is alive when the program in the terminal's foreground is the
+configured executable. The price is one herdr-core read per terminal, which
+`Snapshot` pays once per run and never once per role.
+
+A known second truth, left standing on purpose: `live.LiveTab.has_agent` still
+answers `bool(app)` for the discovery and proposal loops. Routing those through
+the foreground would put an `hc get` inside a loop over every live tab, which is
+the multiplication the snapshot's memo exists to prevent. T5 closes it, when
+those loops share this snapshot instead of each buying its own reads; until then
+`has_agent` says "the workspace claims an agent" and decides no role's state.
 """
 
 from __future__ import annotations
 
+import os
 from typing import Any
 
-from .herdr import space_id, tab_id, tab_name, tabs_of, terminal_pid
+from .config import configured_executable
+from .herdr import (argv_is_shell, argv_runs, foreground_process, space_id,
+                    tab_id, tab_name, tabs_of, terminal_info)
 
 
 class RoleState:
@@ -57,14 +70,21 @@ class Snapshot:
     """One role-visible view of the world, built once per command run.
 
     The space the registry recorded and `herdr-app ls` still reports, the tabs
-    and terminals inside it, the registry itself and the loaded `agents.json`: a
-    consumer receives this instead of meeting the workspace again. The one live
-    read left over is the pid in a terminal's foreground, which `herdr-app`
-    cannot report; it is asked here, once per terminal, so two consumers of one
-    snapshot never ask twice either.
+    and terminals inside it, the registry itself, the loaded `agents.json` and
+    the executable a role has to be running: a consumer receives this instead of
+    meeting the workspace again.
+
+    The one live read `herdr-app` cannot answer is the program in a terminal's
+    foreground, so it is bought from herdr-core -- and bought here, memoised per
+    terminal id. A run therefore pays one `hc get` per terminal, not one per
+    `role_state` call, which is what keeps the verdict affordable for a team.
 
     `config` is the loaded `agents.json` when the command that built the snapshot
-    read it. `status` rules on the registry alone and passes nothing.
+    read it, and the executable comes from that same value when it is there. A
+    command that rules on the registry alone (`status`) passes nothing, so the
+    executable is read from the project's configuration by `config`'s one
+    tolerant reader instead of being defaulted here: two commands deciding
+    `alive` against two different executables would be two verdicts for one role.
     """
 
     def __init__(self, registry: dict[str, Any] | None,
@@ -73,6 +93,9 @@ class Snapshot:
         self.registry = registry
         self.spaces = spaces
         self.config = config
+        pi = (config or {}).get("pi")
+        self.executable = (pi.get("executable") if isinstance(pi, dict) else None) \
+            or configured_executable()
         # The space the registry recorded, when `herdr-app ls` still reports it.
         # The check is on `wanted`, not on the live id: two unknowns are not a
         # match. Pairing a role with a space we cannot identify would produce the
@@ -83,17 +106,18 @@ class Snapshot:
                             if space_id(space) == self.wanted), None)
                       if self.wanted else None)
         self.tabs = tabs_of(self.space) if self.space is not None else []
-        self._pids: dict[str | None, int | None] = {}
+        self._terminals: dict[str | None, dict[str, Any] | None] = {}
 
     def tab(self, wanted_id: str | None) -> dict[str, Any] | None:
         """The live tab the registry recorded by id, or None."""
         return next((tab for tab in self.tabs if tab_id(tab) == wanted_id), None)
 
-    def pid_of(self, terminal_id: str | None) -> int | None:
-        """The pid in the terminal's foreground, asked once per terminal."""
-        if terminal_id not in self._pids:
-            self._pids[terminal_id] = terminal_pid(terminal_id)
-        return self._pids[terminal_id]
+    def terminal_info(self, terminal_id: str | None) -> dict[str, Any] | None:
+        """What herdr-core reports about the terminal, asked once per terminal."""
+        if terminal_id not in self._terminals:
+            self._terminals[terminal_id] = (terminal_info(terminal_id)
+                                            if terminal_id else None)
+        return self._terminals[terminal_id]
 
 
 def _find_terminal(tab: dict[str, Any],
@@ -108,9 +132,9 @@ def role_state(entry: dict[str, Any], snapshot: Snapshot) -> tuple[str, str]:
     """What this role is right now, and the sentence that says why.
 
     The one verdict: `status` rules on it and `ls` reports it unchanged, so both
-    always agree about what a state means. It reads `app` from `herdr-app ls` and
-    takes the pid from herdr-core, exactly as each command did when it kept a
-    private copy of this rule.
+    always agree about what a state means. It reads the program in the terminal's
+    foreground and the pid herdr-core reports. It does not read `app`: that is
+    the workspace's claim about a tab, and a claim is not a process.
     """
     if snapshot.space is None:
         return RoleState.MISSING, "the space no longer exists"
@@ -124,10 +148,17 @@ def role_state(entry: dict[str, Any], snapshot: Snapshot) -> tuple[str, str]:
     if terminal is None:
         return RoleState.MISSING, "the terminal no longer exists"
 
-    if not terminal.get("app"):
-        return RoleState.DOWN, RoleState.DETAIL[RoleState.DOWN]
+    argv, live = foreground_process(snapshot.terminal_info(terminal_id))
+    if not argv:
+        # The terminal is there, but neither herdr-core nor the workspace names
+        # the program inside it: that is not a verdict, it is a missing one.
+        return RoleState.UNKNOWN, "the foreground process could not be read"
 
-    live = snapshot.pid_of(terminal_id)
+    if not argv_runs(argv, snapshot.executable):
+        detail = (RoleState.DETAIL[RoleState.DOWN] if argv_is_shell(argv)
+                  else f"no agent ({os.path.basename(argv[0])})")
+        return RoleState.DOWN, detail
+
     recorded = entry.get("pid")
     if recorded and live and recorded != live:
         return RoleState.MOVED, f"the pid changed: {recorded} → {live}"

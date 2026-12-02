@@ -107,6 +107,126 @@ def test_status_reports_a_down_role_without_failing(project, capsys):
     assert payload["summary"]["alive"] == 0
 
 
+def test_status_does_not_trust_the_app_the_workspace_claims(project, capsys):
+    """tabcabin, 2026-12-02: `ls` claimed `app: pi` over a bash, and it read alive.
+
+    `app` is what the workspace says about a tab; the program in the terminal's
+    foreground is what the tab is. The porteador tab reported `app: pi` while
+    `/usr/bin/bash` had the foreground, and `status` called that role alive.
+    """
+    write_registry(project, tabs={"orchestrator": {
+        "name": "Porteador", "tab_id": "tb1", "terminal_id": "t1",
+        "pane_id": "p1", "app": "pi", "pid": 500}})
+    seed_live(project, [live_tab("tb1", "Porteador", "t1", pid=500,
+                                 fg=["/usr/bin/bash"])])
+
+    assert project.module.status(as_json=True) == 0
+
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["roles"][0]["state"] == "down"
+    assert payload["roles"][0]["detail"] == "no agent (shell)"
+    assert payload["summary"] == {"total": 1, "alive": 0, "diverged": False}
+
+
+def test_status_does_not_rule_when_the_core_cannot_name_the_foreground(
+        project, capsys):
+    """`hc` down: the terminal exists, so the role is neither missing nor alive.
+
+    The workspace still reports the tab and the registry still points at it. The
+    one thing that decides the verdict is the foreground program, and nobody can
+    name it, so the honest state is `unknown` instead of a guessed `down`.
+    """
+    write_registry(project, tabs={"orchestrator": {
+        "name": "Porteador", "tab_id": "tb1", "terminal_id": "t1",
+        "pane_id": "p1", "app": "pi", "pid": 500}})
+    seed_live(project, [live_tab("tb1", "Porteador", "t1", pid=500)])
+    state = project.read_state()
+    state["hc_down"] = True
+    project.state.write_text(json.dumps(state))
+
+    assert project.module.status(as_json=True) == 0
+
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["roles"][0]["state"] == "unknown"
+    assert payload["roles"][0]["detail"] == "the foreground process could not be read"
+    assert payload["summary"] == {"total": 1, "alive": 0, "diverged": False}
+
+
+def test_status_reports_another_program_as_no_agent(project, capsys):
+    """A foreground that is neither the executable nor a shell is still no agent.
+
+    The detail names the program instead of calling every non-agent tab a shell.
+    """
+    write_registry(project, tabs={"orchestrator": {
+        "name": "Porteador", "tab_id": "tb1", "terminal_id": "t1",
+        "pane_id": "p1", "app": "pi", "pid": 500}})
+    seed_live(project, [live_tab("tb1", "Porteador", "t1", pid=500,
+                                 fg=["/usr/bin/vim"])])
+
+    assert project.module.status(as_json=True) == 0
+
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["roles"][0]["state"] == "down"
+    assert payload["roles"][0]["detail"] == "no agent (vim)"
+
+
+def test_status_keeps_working_without_a_configuration(project, capsys):
+    """The verdict reads the executable, so `status` must not start needing a file.
+
+    `status` rules on the registry alone; a project whose `agents.json` is gone
+    still gets a verdict, taken against the default executable.
+    """
+    (project.root / ".torcha/agents.json").unlink()
+    write_registry(project, tabs={"orchestrator": {
+        "name": "Porteador", "tab_id": "tb1", "terminal_id": "t1",
+        "pane_id": "p1", "app": "pi", "pid": 500}})
+    seed_live(project, [live_tab("tb1", "Porteador", "t1", pid=500)])
+
+    assert project.module.status(as_json=True) == 0
+
+    assert json.loads(capsys.readouterr().out)["roles"][0]["state"] == "alive"
+
+
+def test_status_refuses_a_configuration_it_cannot_read(project):
+    """An executable nobody can read is refused, not guessed at."""
+    write_registry(project, tabs={"orchestrator": {
+        "name": "Porteador", "tab_id": "tb1", "terminal_id": "t1",
+        "pane_id": "p1", "app": "pi", "pid": 500}})
+    seed_live(project, [live_tab("tb1", "Porteador", "t1", pid=500)])
+    (project.root / ".torcha/agents.json").write_text("{not json")
+
+    with pytest.raises(project.module.TorchaError, match="Could not read"):
+        project.module.status()
+
+
+def test_status_and_ls_agree_when_the_project_runs_another_executable(
+        project, capsys):
+    """S4: one role, one verdict, whatever `pi.executable` configures.
+
+    `status` rules on the registry alone and `ls` reads `agents.json`; if the two
+    picked their executable differently they would call the same live role alive
+    and down at once, which is the disagreement this layer exists to prevent.
+    """
+    (project.root / ".torcha/agents.json").write_text(json.dumps({
+        "pi": {"executable": "claude", "bootstrap": "greet"},
+        "tabs": [{"key": "orchestrator", "name": "Porteador",
+                  "role": "Coordina.", "instructions": ""}]}))
+    write_registry(project, tabs={"orchestrator": {
+        "name": "Porteador", "tab_id": "tb1", "terminal_id": "t1",
+        "pane_id": "p1", "app": "claude", "pid": 500}})
+    seed_live(project, [live_tab("tb1", "Porteador", "t1", app="claude",
+                                 pid=500, fg=["claude"])])
+
+    assert project.module.status(as_json=True) == 0
+    status_role = json.loads(capsys.readouterr().out)["roles"][0]
+    assert project.module.ls(as_json=True) == 0
+    ls_role = json.loads(capsys.readouterr().out)["roles"][0]
+
+    assert status_role["state"] == "alive"
+    assert (status_role["state"], status_role["detail"]) == (
+        ls_role["state"], ls_role["detail"])
+
+
 def test_status_reports_a_tab_that_no_longer_exists(project, capsys):
     write_registry(project, tabs={"orchestrator": {
         "name": "Orquestador", "tab_id": "tb1", "terminal_id": "t1",

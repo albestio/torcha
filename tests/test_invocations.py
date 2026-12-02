@@ -1,9 +1,11 @@
 """How many times each command asks the workspace and herdr-core (S8).
 
 A baseline is only worth having if it is pinned where a change shows up in the
-diff. The numbers below were measured on the tree that accepted `team.py`, before
-the verdict learned to read a terminal's foreground process, so T2's added cost
-appears here as a reviewed change instead of an unremarked slowdown.
+diff. The numbers below were measured on `e0abd19`, the tree that accepted
+`team.py` and pinned them, and they did not move when T2 made the verdict read
+the terminal's foreground: the pid was already read from herdr-core, and the
+foreground rides the same answer. A cost that came out of a shared memo is a
+reviewed fact, not an unremarked slowdown.
 
 The rule they encode: one read of the workspace per run, and herdr-core asked
 once per terminal rather than once per role.
@@ -65,3 +67,23 @@ def test_discover_is_offline_unless_it_is_asked_to_look(two_roles, capsys):
 def test_start_with_nothing_to_create_reads_the_workspace_once(two_roles, capsys):
     assert _cost(two_roles, lambda: two_roles.module.start()) == (1, 2)
     capsys.readouterr()
+
+
+def _get_calls(project) -> list[str]:
+    """The terminals herdr-core was asked about, in the order it was asked."""
+    return [call[1] for call in project.read_state().get("hc_calls", [])
+            if call[:1] == ["get"]]
+
+
+def test_the_verdict_pays_one_get_per_terminal_and_never_per_role(two_roles,
+                                                                 capsys):
+    """Two roles in two terminals: two reads, not one per `role_state` (T2).
+
+    The verdict needs the terminal's foreground and the pid inside it, and both
+    come out of the same `hc get`; the snapshot's memo is what keeps a team of
+    eight from costing eight times what one role costs.
+    """
+    assert two_roles.module.status(as_json=True) == 0
+    capsys.readouterr()
+
+    assert _get_calls(two_roles) == ["t1", "t2"]

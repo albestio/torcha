@@ -8,6 +8,7 @@ import uuid
 from pathlib import Path
 
 from .. import project
+from ..config import configured_executable
 from ..discovery import role_name, slug
 from ..herdr import tab_id, tab_name
 from ..live import names_the_role
@@ -140,9 +141,11 @@ def _orchestrator_refusal(tabs: list[dict]) -> str | None:
 
 
 def load_config_default_executable() -> str:
-    """The configured pi executable without requiring a full config."""
-    try:
-        return json.loads(project.CONFIG_FILE.read_text(encoding="utf-8")) \
-            .get("pi", {}).get("executable", "pi")
-    except (OSError, json.JSONDecodeError, AttributeError):
-        return "pi"
+    """The configured pi executable without requiring a full config.
+
+    Delegates to `config.configured_executable`, the one reader of that value:
+    `init` asks here before a configuration exists, and `status` decides `alive`
+    with the same answer (`Snapshot`), so the interview and the verdict can never
+    name two different executables. An invalid file is refused by both.
+    """
+    return configured_executable()
