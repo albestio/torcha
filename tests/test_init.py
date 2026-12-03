@@ -1557,6 +1557,28 @@ def test_only_the_named_tab_without_an_agent_is_reported(
         assert silent not in reported[0]
 
 
+def test_the_agent_less_note_names_the_command_that_repairs_it(
+        project, monkeypatch, capsys):
+    """A hand-started Pi in a role's tab is a state no plain command repairs.
+
+    The note used to offer "start Pi in that tab by hand" first. A Pi started
+    that way carries no --session-id and no bootstrap file, so it is not the
+    role: plain `start` sees an agent and does nothing, and `init` records the
+    tab as recovered. Only `--recreate` brings the role back.
+    """
+    folder = str(project.root)
+    project.state.write_text(json.dumps({
+        "spaces": [career_ops_space_with_a_dead_agent(folder)], "calls": []}))
+    (project.root / ".torcha/agents.json").unlink()
+
+    project.module.init_module.initial_tabs([])
+
+    note = capsys.readouterr().err
+    assert "--recreate" in note
+    assert "by hand does not help" in note
+    assert "start Pi in that tab by hand" not in note
+
+
 def test_init_reports_a_named_tab_without_an_agent_on_both_paths(
         project, monkeypatch, capsys):
     folder = str(project.root)
