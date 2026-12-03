@@ -10,6 +10,7 @@ import json
 import os
 import re
 import shutil
+import socket
 import subprocess
 import sys
 import uuid
@@ -430,6 +431,7 @@ def load_modules():
     import torcha.commands.migrate
     import torcha.commands.recover
     import torcha.commands.rename
+    import torcha.commands.resume
     import torcha.commands.save
     import torcha.commands.start
     import torcha.commands.status
@@ -477,6 +479,8 @@ def load_modules():
         rename=torcha.commands.rename.rename,
         save=torcha.commands.save.save,
         save_module=torcha.commands.save,
+        resume=torcha.commands.resume.resume,
+        resume_module=torcha.commands.resume,
         templates=torcha.templates,
         templates_command=torcha.commands.templates.templates,
         doctor=torcha.commands.doctor.doctor,
@@ -684,24 +688,32 @@ def live_tab(tab_id_value, name, terminal, app="pi", pid=None, fg=None,
             "terminals": [terminal_view]}
 
 
-def other_project(directory, roles, *, name=None):
+def other_project(directory, roles, *, name=None, space="sp01",
+                  names=None, bootstrap="greet"):
     """A second torcha project on disk: its agents.json and its registry.
 
     `roles` maps a role key to the registry entry that records it, so a test
     can say whether a pinned terminal is one of that project's roles without
     this helper knowing anything about save.
+
+    `space` is the space its registry records and `names` renames a role in
+    `agents.json` (a resumed tab is named after the declaration, so a test that
+    has to tell two projects apart says so here). `bootstrap` is that project's
+    own mode: the snapshot spans projects, and each one configures its own.
     """
+    names = names or {}
     data = directory / ".torcha"
     data.mkdir(parents=True, exist_ok=True)
     (data / "agents.json").write_text(json.dumps({
         "schema": 1,
-        "pi": {"executable": "pi", "bootstrap": "greet"},
-        "tabs": [{"key": key, "name": key.replace("_", " ").title()}
+        "pi": {"executable": "pi", "bootstrap": bootstrap},
+        "tabs": [{"key": key,
+                  "name": names.get(key, key.replace("_", " ").title())}
                  for key in roles],
     }))
     (data / "registry.json").write_text(json.dumps({
         "status": "ready",
-        "herdr": {"space_id": "sp01", "tabs": roles},
+        "herdr": {"space_id": space, "tabs": roles},
     }))
     return directory
 
@@ -891,6 +903,45 @@ def seed_bootstrap_file(project, key="orchestrator", mode=None):
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(project.module.bootstrap_text(item, mode))
     return path
+
+
+def render_bootstrap(project, folder, key="orchestrator", mode=None):
+    """Write `folder`'s bootstrap file the way `init` renders it.
+
+    The prompt names the project's own root and name, so it can only be rendered
+    with that project configured: the current project is restored before this
+    returns, and the caller never sees the globals move.
+    """
+    paths = project.module.paths
+    home = paths.PROJECT_DIR
+    paths.configure_project(folder)
+    try:
+        config = project.module.load_config()
+        mode = mode or config["pi"]["bootstrap"]
+        item = next(tab for tab in config["tabs"] if tab["key"] == key)
+        path = paths.BOOTSTRAP_DIR / f"{key}.md"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(project.module.bootstrap_text(item, mode))
+        return path
+    finally:
+        paths.configure_project(home)
+
+
+def written_snapshot(state_home, entries, *, written_at=None, machine=None):
+    """The file `save` writes, built here so `resume` is never its own fixture."""
+    path = Path(state_home) / "torcha" / "saved.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({
+        "written_at": written_at or datetime.now(timezone.utc).isoformat(),
+        "machine": machine or socket.gethostname(),
+        "entries": entries,
+    }))
+    return path
+
+
+def made_tabs(project):
+    """The `tab.new` calls of a run, in order, as their options."""
+    return project.options_for("tab.new")
 
 
 def created_tab(project, name):

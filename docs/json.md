@@ -34,9 +34,10 @@ covers only what a command prints.
 | `torcha doctor --json` | always | yes |
 | `torcha templates --json` | only when at least one template was found | no |
 | `torcha save --json` | always, once the pinned set was read and the snapshot written | no (nothing is written, and no payload, when the pinned set cannot be read or is empty) |
+| `torcha resume --json` | always, once the snapshot was read | yes (the payload is the report of a run that could not bring everything back) |
 | `torcha handoff validate --json` | always, once the file was read | yes |
 
-`--json` is **not** a global flag. It exists on exactly those eight command
+`--json` is **not** a global flag. It exists on exactly those nine command
 lines. `torcha --json discover`, `torcha start --json`, `torcha handoff run
 --json`, `torcha rename --json`, `torcha recover --json` and `torcha migrate
 --json` are argparse usage errors: stderr, exit code 2, nothing executed, no
@@ -76,7 +77,7 @@ commands:
 
 A consumer of `init --json` should decode the first JSON value it finds rather
 than the whole stream (`json.JSONDecoder().raw_decode` over stdout is the same
-technique torcha itself uses to read `herdr-app`). The other seven commands have no
+technique torcha itself uses to read `herdr-app`). The other eight commands have no
 such writer.
 
 ### Exit codes
@@ -117,6 +118,10 @@ Nothing reaches stdout. This is the normal outcome for:
 - `ls`: an `agents.json` the loader rejects (the file is read before the error
   collection starts);
 - `templates`: no template file was found (note on stderr, exit 1);
+- `resume`: nothing lives at the snapshot path, the file is not JSON, or it is
+  a JSON object with no `entries` list — the three ways a file is not the one
+  `save` writes (exit 1, one `ERROR` line). A run whose entries simply cannot be
+  resumed does print its payload: see `torcha resume --json` below;
 - `handoff validate`: the file does not exist, is not valid JSON, or is not a
   JSON object.
 
@@ -688,6 +693,84 @@ An answer with no pinned terminals, `hc` missing from `PATH`, and a
 not a list of terminals are all failures with **no payload**: stderr carries
 `[torcha] ERROR: <reason>`, the exit code is 1, and no file is written — an
 empty snapshot would be read as "there was nothing pinned" later.
+
+## `torcha resume --json`
+
+4 top-level fields, always all four. `resume` reports what it did with every
+entry of the snapshot, so the object is the report and not a summary of a file:
+the payload is printed whichever way the run went, and the exit code (1 when an
+entry that had a conversation was not brought back) is the verdict.
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `dry_run` | boolean | The flag that was given. When it is `true`, nothing was created, closed or written, and each entry says what the run *would* do. |
+| `snapshot` | object | The two facts of the file that was read: `written_at` (ISO-8601 string or `null`) and `machine` (hostname string or `null`). Both come from the snapshot, never from the clock of this run. |
+| `entries` | array of object | One entry per snapshot entry, in the order the snapshot stored them. |
+| `summary` | object | `resumed`, `already_running`, `skipped` and `not_restored`, all integers. `not_restored` is the count that decides the exit code: entries that had a role and a session and are not back. An entry with nothing to resume (a plain terminal) is `skipped` and is **not** counted there. In a `--dry-run` the three outcome counts are the plan's, and `not_restored` is what the real run would exit 1 over. |
+
+Each entry has nine fields, always all nine; a field the run could not learn is
+`null`.
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `address` | string or null | The terminal address the snapshot recorded. `null` only when the entry was not an object. |
+| `project` | string or null | The directory name of the project the entry belongs to, as the project was re-pointed: `null` for an entry with nothing to resume. |
+| `role` | string or null | The role **key** the entry was saved as. |
+| `session_id` | string or null | The session the entry resumes. For a `resumed` entry it is the snapshot's id, which is also what the registry now records: `resume` never mints one. |
+| `outcome` | string | One of `resumed`, `already running`, `skipped`. The three the human lines use, unchanged. |
+| `reason` | string or null | The sentence after `skipped:` when `outcome` is `skipped`; `null` otherwise. This is the text the human line carries, so a script never has to parse the line. |
+| `performed` | boolean | Whether this entry changed something: `true` only for a `resumed` entry of a real run. A `--dry-run` reports `false` everywhere, and `already running` is `false` because nothing was touched. |
+| `tab_id` | string or null | The tab the role ends up in: the new one when it was created, the recorded one when it was `already running`. `null` when the tab is unknown. |
+| `terminal_id` | string or null | The terminal inside that tab, from `ls`, never from the echo of `tab.new`. |
+
+The per-entry narration (`resumed coach of gba-server (session 01a1f453-…)`,
+`skipped: /home/ana/old-proj is gone`) and the staleness warnings go to stderr
+under `--json`, so stdout holds the object and nothing else.
+
+```json
+{
+  "dry_run": false,
+  "snapshot": {
+    "written_at": "2026-12-03T09:15:42.117000+00:00",
+    "machine": "ana-laptop"
+  },
+  "entries": [
+    {
+      "address": "t1q",
+      "project": "career-ops",
+      "role": "orchestrator",
+      "session_id": "01a1f453-0174-7369-9a50-74009be0c4b9",
+      "outcome": "resumed",
+      "reason": null,
+      "performed": true,
+      "tab_id": "tb12",
+      "terminal_id": "t12"
+    },
+    {
+      "address": "t2b",
+      "project": null,
+      "role": null,
+      "session_id": null,
+      "outcome": "skipped",
+      "reason": "saved as a plain terminal, nothing to resume",
+      "performed": false,
+      "tab_id": null,
+      "terminal_id": null
+    }
+  ],
+  "summary": {
+    "resumed": 1,
+    "already_running": 0,
+    "skipped": 1,
+    "not_restored": 0
+  }
+}
+```
+
+A snapshot that does not exist, is not JSON, or has no `entries` list is a
+`TorchaError` before the first entry: stderr carries `[torcha] ERROR: <reason>`,
+the exit code is 1 and **nothing** reaches stdout — an empty payload would be
+read as "there was nothing to resume".
 
 ## `torcha handoff validate --json`
 

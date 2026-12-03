@@ -30,8 +30,8 @@ that the provider works, which only `/claude-code-status` inside Pi can say.
 ## Status
 
 Early prototype: `init`, `migrate`, `discover`, `status`, `ls`, `doctor`,
-`start`, `recover`, `rename`, `templates`, `save` and `handoff` exist, in the
-order `torcha --help` lists them. There is no memory of its own: durable
+`start`, `recover`, `rename`, `templates`, `save`, `resume` and `handoff`
+exist, in the order `torcha --help` lists them. There is no memory of its own: durable
 knowledge belongs to Engram, `doctor` reports whether Pi is wired to it and
 `init` offers to do it. Do not expect stability.
 
@@ -372,6 +372,47 @@ and asks nobody.
 An answer with no pinned terminals is a failure and no file is written: a
 snapshot of nothing is not a smaller snapshot, it is one that would bring
 nothing back while hiding why.
+
+## Bringing the pinned agents back
+
+`torcha resume` reads the snapshot `torcha save` wrote and brings the pinned
+agents back, project by project: for every entry that is a role of a project
+that still exists, it makes sure that project's space is in Herdr, opens the
+role's tab with its bootstrap and continues the conversation the snapshot
+recorded, tab and session included. That is the point of saving: five projects
+supervised from one Pinned list come back without visiting five workspaces.
+
+Nothing is guessed and nothing is taken from a name. An entry with no role or no
+session is skipped as `saved as a plain terminal, nothing to resume`; a project
+whose directory is gone is skipped saying so; a project that still exists but
+whose `agents.json` no longer declares that role is skipped too
+(`project gba-server no longer declares role coach`). A role is never invented
+from a stale record, and a session id is never minted: the one in the snapshot is
+the conversation that comes back.
+
+A tab that holds a conversation is never closed to make room for the recorded
+one. A role already running its recorded session is reported as
+`already running` and left alone; a role whose tab runs a *different* session is
+reported with both ids and skipped, tab and all. Only a terminal holding a shell
+— no conversation at all — is replaced, which is the rule `torcha start` applies
+to the same verdict.
+
+Every entry re-reads its own project. The paths torcha works with are per
+process, and the pinned set spans projects, so each entry re-points them and
+reads that project's configuration, registry, bootstrap and workspace again: one
+project's answer never decides another's.
+
+The snapshot says when it was written and from which machine, and a pin that
+died and was recreated is a different terminal even under the same address. The
+run warns when the snapshot came from another machine and when none of the
+terminals it names is live any more — a warning, not a refusal, because the role
+and its session can still come back.
+
+`--dry-run` prints the plan and touches nothing: no space, no tab, no registry
+write. Its exit code is the one the real run would give, so it is how you check
+five projects before trusting the command with them. The run exits 1 when an
+entry that had a conversation is not back, and 0 when everything was resumed,
+already running, or had nothing to resume.
 
 ## Asking for a handoff
 

@@ -15,6 +15,7 @@ from .commands.ls import ls
 from .commands.migrate import migrate
 from .commands.recover import recover as recover_command
 from .commands.rename import rename
+from .commands.resume import resume
 from .commands.save import save
 from .commands.start import start
 from .commands.status import status
@@ -43,6 +44,7 @@ def main() -> int:
         ("rename", "Rename a role's tab."),
         ("templates", "List the bundled teams."),
         ("save", "Snapshot the pinned terminals outside every project."),
+        ("resume", "Bring the pinned agents of the snapshot back, project by project."),
     ):
         child = sub.add_parser(name, help=help_text)
         if name == "init":
@@ -71,6 +73,13 @@ def main() -> int:
             child.add_argument("--no-memory", action="store_true",
                                help="Write the snapshot only: do not ask the "
                                     "pinned agents to write their memory.")
+        if name == "resume":
+            child.add_argument("--json", action="store_true",
+                               help="JSON output for scripts: one outcome per "
+                                    "snapshot entry.")
+            child.add_argument("--dry-run", action="store_true",
+                               help="Print what would be resumed and touch "
+                                    "nothing: no space, no tab, no registry write.")
         if name in ("status", "ls"):
             child.add_argument("--json", action="store_true",
                                help="JSON output for scripts.")
@@ -158,6 +167,10 @@ def main() -> int:
         def call():
             return save(as_json=getattr(args, "json", False),
                         memory=not getattr(args, "no_memory", False))
+    elif args.command == "resume":
+        def call():
+            return resume(as_json=getattr(args, "json", False),
+                          dry_run=getattr(args, "dry_run", False))
     elif args.command == "rename":
         def call():
             return rename(args.role, args.name)

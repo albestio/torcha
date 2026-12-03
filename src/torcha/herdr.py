@@ -429,6 +429,25 @@ def core_report() -> tuple[bool, str]:
     return True, f"{len(index)} live terminal(s)"
 
 
+def live_terminals() -> set[str] | None:
+    """The addresses herdr-core reports now, or None when it did not answer.
+
+    A read for the commands that have to ask "is this address still a
+    terminal" about a record they hold (`resume` does, because a pin that died
+    and was recreated is a different address). It never starts the core and
+    never fails: a question nobody answered is not evidence that the terminals
+    are gone, so the caller says nothing instead of warning from a silence.
+    """
+    try:
+        result = run_hc(["ls"])
+    except FileNotFoundError:
+        return None
+    if result.returncode != 0:
+        return None
+    index = _parse_terminal_index(result.stdout)
+    return set(index) if index is not None else None
+
+
 def terminal_folders() -> dict[str, str]:
     """address -> cwd of every live terminal, from herdr-core.
 
@@ -621,6 +640,63 @@ class TabNotClosed(TorchaError):
     """
 
 
+def _reported_tab(space: str, name: str,
+                  known_ids: set[str] | None) -> tuple[dict[str, Any] | None, list[str]]:
+    """The tab `ls` reports under that name, and the tabs it showed without an app.
+
+    One selection for both creation paths, because the rule is one: neither the
+    echo of `tab.new` nor the name alone is enough -- the echo can lie and two
+    tabs of a space can share a name -- so the new tab is the one `ls` shows
+    with that name and that was not there before.
+    """
+    final_space, pending = wait_for_apps(space, [name])
+    named = [t for t in (tabs_of(final_space) if final_space else [])
+             if (tab_name(t) or "") == name]
+    fresh = [t for t in named
+             if not known_ids or (tab_id(t) or "") not in known_ids]
+    return (fresh or named or [None])[0], pending
+
+
+def create_space(name: str, tab: str, argv: list[str] | None, *,
+                 known_ids: set[str] | None = None) -> dict[str, Any] | None:
+    """Create a space holding one tab that runs `argv`, and report what `ls` shows.
+
+    The mechanical half of `init`'s first step, for the caller that has to bring
+    a project back into a workspace that no longer has its space (`resume`). The
+    screen is created *with* the tab that has to run, so no empty tab is left
+    behind and no tab ever has to be closed to make room for one.
+
+    It decides nothing: which prompt and which session are `team.launch_plan`'s,
+    exactly as for `create_tab`, which is the primitive for a tab inside a space
+    that already exists. Nothing is returned when the space or its tab cannot be
+    verified in `ls`: a caller that cannot read the world gets no invented ids.
+    """
+    args = ["do", "space.new", "--name", name,
+            "--folder", str(project.PROJECT_DIR),
+            "--tab", tab, "--focus", "false"]
+    if argv:
+        args += ["--argv", json.dumps(argv)]
+    try:
+        created = parse_json_output(run_app(args), f"space.new ({tab})")
+    except TorchaError:
+        return None
+    identifier = first_string(created, "space", "space_id", "id")
+    if not identifier:
+        return None
+    try:
+        listed, _pending = _reported_tab(identifier, tab, known_ids)
+    except TorchaError:
+        return None
+    if listed is None:
+        return None
+    ids = extract_tab_ids(listed)
+    result = {"space_id": identifier, "tab_id": tab_id(listed),
+              "terminal_id": ids["terminal_id"], "pane_id": ids["pane_id"]}
+    if not result["tab_id"] or not result["terminal_id"]:
+        return None
+    return result
+
+
 def create_tab(name: str, space: str, argv: list[str] | None, *,
                previous_tab: str | None = None,
                known_ids: set[str] | None = None,
@@ -674,18 +750,14 @@ def create_tab(name: str, space: str, argv: list[str] | None, *,
     # Ni el eco ni el nombre bastan por separado: el eco puede mentir y dos tabs
     # del space pueden llamarse igual. La tab nueva es la que `ls` enseña con
     # ese nombre y no estaba antes de crearla; los ids que se guardan son los de
-    # `ls`, porque el eco no dice qué pane quedó dentro.
+    # `ls`, porque el eco no dice qué pane quedó dentro. La selección vive en
+    # `_reported_tab`, que `create_space` comparte.
     try:
-        final_space, pending = wait_for_apps(space, [name])
+        tab, pending = _reported_tab(space, name, known_ids)
     except TorchaError:
         if strict:
             raise
-        final_space, pending = None, []
-    named = [t for t in (tabs_of(final_space) if final_space else [])
-             if (tab_name(t) or "") == name]
-    fresh = [t for t in named
-             if not known_ids or (tab_id(t) or "") not in known_ids]
-    tab = (fresh or named or [None])[0]
+        tab, pending = None, []
     if strict:
         return _tab_report(tab, pending)
     if tab is not None:

@@ -47,11 +47,12 @@ is a usage error, exit 2.
 
 Where it exists it prints one JSON object on stdout, with nothing else on
 stdout; human-facing notes still go to stderr. It exists on `init`, `discover`,
-`status`, `ls`, `doctor`, `templates`, `save` and `handoff validate`. It is not a
-global flag — `torcha start --json` and `torcha handoff run --json` are usage
-errors. `init` is the one command whose normal output is a narration of what it
-did rather than a report, so with `--json` that narration moves to stderr and the
-object is left alone on stdout. The exit code does not change with `--json`.
+`status`, `ls`, `doctor`, `templates`, `save`, `resume` and `handoff validate`.
+It is not a global flag — `torcha start --json` and `torcha handoff run --json`
+are usage errors. `init`, `save` and `resume` are the commands whose normal
+output is a narration of what they did rather than a report, so with `--json`
+that narration moves to stderr and the object is left alone on stdout. The exit
+code does not change with `--json`.
 
 ## `torcha`
 
@@ -60,7 +61,7 @@ dispatches to one subcommand; with no subcommand at all it prints the same help
 `--help` prints; it never runs a command of its own.
 
 ```text
-usage: torcha [-h] [--version] [--project PATH] {init,migrate,discover,status,ls,doctor,start,recover,rename,templates,save,handoff} ...
+usage: torcha [-h] [--version] [--project PATH] {init,migrate,discover,status,ls,doctor,start,recover,rename,templates,save,resume,handoff} ...
 ```
 
 ### Arguments and options
@@ -629,7 +630,7 @@ Copy the pinned terminals out before the pin dies with them. The pin is a label
 on the terminal in herdr-core, not a field of `herdr-app ls`, and it disappears
 with the terminal: the live label answers "what is pinned now" and nothing about
 tomorrow. `save` reads that set once and writes it down, outside every project,
-because the set spans projects; nothing reads the snapshot back yet.
+because the set spans projects, and `torcha resume` is its reader.
 
 The snapshot is one file for the whole machine —
 `$XDG_STATE_HOME/torcha/saved.json`, which is
@@ -708,6 +709,79 @@ usage: torcha save [-h] [--project PATH] [--json] [--no-memory]
 | --- | --- |
 | 0 | The snapshot was written, the file names where, and every ask was accepted (or nobody was asked). |
 | 1 | herdr-core was not asked or did not answer: `hc` is not on PATH, `hc ls --label herdr.pinned=1 --json` returned a failure or something that is not a list of terminals, no terminal carries the pin, or the snapshot could not be written. Nothing is written on any of those. Also 1 when the snapshot was written but herdr-core refused at least one send: the other agents were still asked, and each failed terminal says so on its line. |
+| 2 | Usage error. |
+
+## `torcha resume`
+
+Bring the pinned agents back, project by project. `torcha save` wrote the pinned
+set outside every project because the pin dies with its terminal; `resume` is the
+reader of that file. It walks the snapshot in the order it was written and, for
+every entry that is a role of a project that still exists, ensures the project's
+space in Herdr, opens the role's tab with its bootstrap, and continues the
+conversation the snapshot recorded — its `session_id`, never a new one.
+
+Per entry, in this order:
+
+- **No role or no session** — `skipped: saved as a plain terminal, nothing to
+  resume`. A pinned terminal that is nobody's role was never an agent, and
+  nothing is started for it.
+- **The project is not there**, or its `agents.json` no longer declares that
+  role — skipped, saying which: `/home/ana/old-proj is gone`,
+  `project gba-server no longer declares role coach`. A role is never invented
+  from a stale record.
+- **The role already runs the recorded session** — `already running`, and
+  nothing is touched.
+- **The role's tab runs another conversation** — skipped, naming both sessions,
+  and the tab is left alone. A tab that holds a conversation is never closed or
+  replaced to satisfy a snapshot: that covers a Pi running a different
+  `--session-id`, and one started by hand, whose argv carries no id at all, so
+  which conversation it holds cannot be read. Only a terminal holding a shell —
+  no conversation at all — is replaced with the resumed one, which is the same
+  rule `torcha start` applies. A tab this very command runs in is not replaced
+  either: replacing it would kill the resume halfway through.
+- **Otherwise** — the tab comes back with the role's bootstrap and the recorded
+  session: `resumed coach of gba-server (session 01a1f453-…)`. A project whose
+  space Herdr no longer has gets it back, created with that tab already in it,
+  and the line says `, in a new space`.
+
+Everything is re-read per entry. The snapshot spans projects and torcha's project
+paths are per-process, so each entry re-points them and reads that project's
+`agents.json`, `registry.json`, bootstrap file and `herdr-app ls` again: nothing
+read for one project decides anything about the next.
+
+The snapshot records when it was written and from which machine, and a pin that
+died and was recreated is a different terminal even under the same address. So
+the run warns — on stdout, or on stderr with `--json` — when the snapshot came
+from another machine, and when none of the terminals it names is live any more.
+A warning is not a refusal: the role and the session can still be resumed.
+
+`--dry-run` prints the plan for every entry and touches nothing: no space, no
+tab, no registry write. It is the way to check five projects before trusting the
+command with them. Its exit code is the one the real run would give, and a role
+it would bring back reads `would resume …`.
+
+A file that is not a snapshot — nothing at that path, something that is not
+JSON, or a JSON object with no `entries` list — is a failure, never an empty
+success.
+
+```text
+usage: torcha resume [-h] [--project PATH] [--json] [--dry-run]
+```
+
+### Arguments and options
+
+| Name | What it does |
+| --- | --- |
+| `--project` | `--project PATH`, the project directory to act on; the current one by default. Shared by every command (see above). The snapshot names the projects that are resumed, so this one only has to exist: it is where the run starts, not what it resumes. |
+| `--json` | Print one object on stdout — `dry_run`, `snapshot`, `entries` and `summary` — and move the per-entry lines and the warnings to stderr. [`json.md`](json.md) lists every field. |
+| `--dry-run` | Print what every entry would do and touch nothing: no space, no tab, no `tab.close`, no registry write. The exit code is the one the real run would give. |
+
+### Exit codes
+
+| Code | Meaning |
+| --- | --- |
+| 0 | Every entry either came back, was already running, or had nothing to resume. |
+| 1 | An entry that had a conversation was not brought back — its project is gone, the role is no longer declared, the role's tab runs another session, its bootstrap no longer matches `agents.json`, its tab could not be created, the agent did not appear, or the space and registry it needed could not be read. The other entries were still attempted and each says what happened. Also 1 when there is no snapshot, it is not JSON, it has no `entries` list: nothing is resumed and nothing is printed on stdout. |
 | 2 | Usage error. |
 
 ## `torcha handoff`

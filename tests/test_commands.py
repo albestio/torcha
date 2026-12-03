@@ -48,6 +48,7 @@ from support import (
     ls_live_tabs,
     ls_registry_tabs,
     ls_rows,
+    made_tabs,
     make_old_layout,
     nested_handoff,
     no_author_anywhere,
@@ -60,6 +61,7 @@ from support import (
     record_sends,
     recover_registry,
     registry_bytes,
+    render_bootstrap,
     repo_head_now,
     reusable_handoff,
     run_cli,
@@ -71,13 +73,16 @@ from support import (
     snapshot_tree,
     start_registry,
     status_roles,
+    status_space,
     team_registry,
     valid_handoff,
     without_binaries,
+    without_prefix,
     write_agent,
     write_registry,
     write_status_handoff,
     write_transcript,
+    written_snapshot,
 )
 
 
@@ -4011,3 +4016,396 @@ def test_an_agent_that_cannot_be_read_is_not_asked(project, tmp_path, capsys,
 
     assert memory_asks(project) == []
     assert "not asked: the foreground process could not be read" in out
+
+
+# --- resume -----------------------------------------------------------------
+
+B_SESSION = "22222222-2222-4222-8222-222222222222"
+
+
+def snapshot_entry(cwd, *, role="worker_1", session=SESSION, address="t-role",
+                   agent="pi", where="proj / Worker 1"):
+    """One entry of the file `save` writes: what `resume` reads and nothing more."""
+    return {"address": address, "cwd": str(cwd), "agent": agent,
+            "where": where, "role": role, "session_id": session}
+
+
+def resumable_role(project, tmp_path, *, session=None, role="worker_1",
+                   space="sp01", names=None):
+    """A second project with one role, and the live space `resume` must reopen it in.
+
+    The registry records a tab and a terminal that are gone, and no session: the
+    conversation to bring back is the one in the snapshot, so a run that resumes
+    anything but that id has minted one. `orchestrator` is always declared first,
+    because `agents.json` that `resume` loads has to be a file torcha reads.
+    """
+    missing = {"tab_id": "tb-gone", "terminal_id": "t-gone",
+               "pane_id": "p-gone", "session_id": session}
+    roles = {"orchestrator": {"name": "Orquestador", **missing}}
+    roles[role] = {"name": (names or {}).get(role,
+                                              role.replace("_", " ").title()),
+                   **missing}
+    other = other_project(tmp_path / "other", roles, space=space, names=names)
+    seed_live(project, [live_tab("tb1", "Scratch", "t1", app=None,
+                                 cwd=str(other))], space=space)
+    return other
+
+
+def registry_of(folder):
+    return json.loads((Path(folder) / ".torcha" / "registry.json").read_text())
+
+
+def created_argv(project, name):
+    """The `--argv` the run passed to the tab it created with that name."""
+    made = [item for item in made_tabs(project) if item.get("name") == name]
+    assert len(made) == 1, made
+    return json.loads(made[0]["argv"])
+
+
+def test_resume_brings_back_the_recorded_session(project, tmp_path, state_home):
+    """S6: the tab comes back with the bootstrap and the snapshot's session."""
+    other = resumable_role(project, tmp_path)
+    render_bootstrap(project, other, "worker_1")
+    written_snapshot(state_home, [snapshot_entry(other)])
+
+    result = run_cli(project, "resume")
+
+    assert result.returncode == 0, result.stderr
+    argv = created_argv(project, "Worker 1")
+    assert argv[argv.index("--session-id") + 1] == SESSION
+    assert "@.torcha/bootstrap/worker_1.md" in argv
+    made = made_tabs(project)[0]
+    assert made["space"] == "sp01"
+    assert made["folder"] == str(other)
+    assert [call[1] for call in project.calls()
+            if len(call) > 1 and call[0] == "do"] == ["tab.new"]
+    entry = registry_of(other)["herdr"]["tabs"]["worker_1"]
+    assert entry["session_id"] == SESSION
+    assert entry["tab_id"] == created_tab(project, "Worker 1")["id"]
+    assert f"resumed worker_1 of other (session {SESSION})" in result.stdout
+    assert "1 resumed, 0 already running, 0 skipped" in result.stdout
+
+
+def test_an_entry_with_nothing_to_resume_is_skipped_with_its_reason(
+        project, state_home):
+    """S6: no role, or no session, is "a plain terminal", not a guess."""
+    written_snapshot(state_home, [
+        {"address": "t-shell", "cwd": "/somewhere/notes", "agent": "bash",
+         "where": "notes / shell", "role": None, "session_id": None},
+        {"address": "t-role", "cwd": "/somewhere/other", "agent": "pi",
+         "where": "other / Worker 1", "role": "worker_1", "session_id": None},
+    ])
+
+    result = run_cli(project, "resume")
+
+    assert result.returncode == 0, result.stderr
+    lines = [line for line in without_prefix(result.stdout).splitlines()
+             if line.startswith("  t-")]
+    assert lines == [
+        "  t-shell  skipped: saved as a plain terminal, nothing to resume",
+        "  t-role  skipped: saved as a plain terminal, nothing to resume"]
+    assert project.commands() == []
+
+
+def test_a_project_whose_directory_is_gone_is_skipped(project, tmp_path,
+                                                     state_home):
+    """S6: a pin of a project that no longer exists is reported, never guessed."""
+    gone = tmp_path / "gone"
+    written_snapshot(state_home, [snapshot_entry(gone)])
+
+    result = run_cli(project, "resume")
+
+    assert result.returncode == 1
+    assert f"skipped: {gone} is gone" in result.stdout
+    assert "1 could not be brought back" in result.stdout
+    assert project.commands() == []
+
+
+def test_a_role_the_project_no_longer_declares_is_skipped(project, tmp_path,
+                                                          state_home):
+    """S6: the project exists, its agents.json dropped the role: nothing invented."""
+    other = resumable_role(project, tmp_path)
+    written_snapshot(state_home, [snapshot_entry(other, role="worker_2")])
+
+    result = run_cli(project, "resume")
+
+    assert result.returncode == 1
+    assert "skipped: project other no longer declares role worker_2" in result.stdout
+    assert made_tabs(project) == []
+
+
+def test_a_tab_running_another_session_is_skipped_and_nothing_is_closed(
+        project, tmp_path, state_home):
+    """S7: a live conversation is never replaced to satisfy a snapshot."""
+    other = other_project(tmp_path / "other", {
+        "orchestrator": {"name": "Orquestador", "tab_id": "tb-o",
+                         "terminal_id": "t-o", "pane_id": "p-o",
+                         "session_id": None},
+        "worker_1": {"name": "Worker 1", "tab_id": "tb9",
+                     "terminal_id": "t-role", "pane_id": "p9",
+                     "session_id": SESSION}})
+    seed_live(project, [live_tab("tb9", "Worker 1", "t-role", cwd=str(other),
+                                 session=B_SESSION)])
+    written_snapshot(state_home, [snapshot_entry(other)])
+    before = (other / ".torcha/registry.json").read_bytes()
+
+    result = run_cli(project, "resume")
+
+    assert result.returncode == 1
+    assert (f"skipped: the tab of worker_1 of other runs session {B_SESSION}, "
+            f"not {SESSION}; nothing was closed") in result.stdout
+    assert "tab.close" not in project.commands()
+    assert made_tabs(project) == []
+    assert (other / ".torcha/registry.json").read_bytes() == before
+
+
+def test_a_role_already_running_its_recorded_session_is_left_alone(
+        project, tmp_path, state_home):
+    """S7: the recorded conversation is up, so there is nothing to bring back."""
+    other = other_project(tmp_path / "other", {
+        "orchestrator": {"name": "Orquestador", "tab_id": "tb-o",
+                         "terminal_id": "t-o", "pane_id": "p-o",
+                         "session_id": None},
+        "worker_1": {"name": "Worker 1", "tab_id": "tb9",
+                     "terminal_id": "t-role", "pane_id": "p9",
+                     "session_id": SESSION}})
+    seed_live(project, [live_tab("tb9", "Worker 1", "t-role", cwd=str(other),
+                                 session=SESSION)])
+    written_snapshot(state_home, [snapshot_entry(other)])
+
+    result = run_cli(project, "resume")
+
+    assert result.returncode == 0, result.stderr
+    assert f"already running worker_1 of other (session {SESSION})" in result.stdout
+    assert project.commands() == []
+
+
+def test_a_project_whose_space_is_gone_gets_it_back_with_the_role_in_it(
+        project, tmp_path, state_home):
+    """S6: the space is ensured, and it is created with the tab, not empty."""
+    other = resumable_role(project, tmp_path, space="sp09")
+    render_bootstrap(project, other, "worker_1")
+    seed_live(project, [live_tab("tb1", "Scratch", "t1", app=None,
+                                 cwd=str(other))], space="sp01")
+    written_snapshot(state_home, [snapshot_entry(other)])
+
+    result = run_cli(project, "resume")
+
+    assert result.returncode == 0, result.stderr
+    made = project.options_for("space.new")
+    assert len(made) == 1
+    assert made[0]["name"] == "other"
+    assert made[0]["folder"] == str(other)
+    assert made[0]["tab"] == "Worker 1"
+    argv = json.loads(made[0]["argv"])
+    assert argv[argv.index("--session-id") + 1] == SESSION
+    assert made_tabs(project) == []
+    entry = registry_of(other)["herdr"]
+    assert entry["space_id"] == "sp02"
+    assert entry["tabs"]["worker_1"]["session_id"] == SESSION
+    assert f"resumed worker_1 of other (session {SESSION}), in a new space" \
+        in result.stdout
+
+
+def test_dry_run_prints_the_plan_and_touches_nothing(project, tmp_path, state_home):
+    """S6/S7: the plan for every entry, with no space, no tab and no write."""
+    other = resumable_role(project, tmp_path)
+    render_bootstrap(project, other, "worker_1")
+    written_snapshot(state_home, [snapshot_entry(other),
+                                 snapshot_entry(other, role="worker_2",
+                                                address="t-two")])
+    before = (other / ".torcha/registry.json").read_bytes()
+    snapshot_before = (state_home / "torcha" / "saved.json").read_bytes()
+
+    result = run_cli(project, "resume", "--dry-run")
+
+    # The exit code is the one the real run would give: this plan loses an entry.
+    assert result.returncode == 1, result.stderr
+    assert f"would resume worker_1 of other (session {SESSION})" in result.stdout
+    assert "skipped: project other no longer declares role worker_2" in result.stdout
+    assert "--dry-run: nothing was created, closed or written." in result.stdout
+    assert project.commands() == []
+    assert (other / ".torcha/registry.json").read_bytes() == before
+    assert (state_home / "torcha" / "saved.json").read_bytes() == snapshot_before
+
+
+def test_a_dry_run_over_a_missing_space_creates_no_space(project, tmp_path,
+                                                         state_home):
+    """The dry run is the way a human tests this: it must be free of side effects."""
+    other = resumable_role(project, tmp_path, space="sp09")
+    render_bootstrap(project, other, "worker_1")
+    seed_live(project, [live_tab("tb1", "Scratch", "t1", app=None,
+                                 cwd=str(other))], space="sp01")
+    written_snapshot(state_home, [snapshot_entry(other)])
+
+    result = run_cli(project, "resume", "--dry-run")
+
+    assert result.returncode == 0, result.stderr
+    assert "in a new space" in result.stdout
+    assert project.commands() == []
+    assert registry_of(other)["herdr"]["space_id"] == "sp09"
+
+
+@pytest.mark.parametrize("content, message", [
+    (None, "There is no snapshot to resume from"),
+    ("{not json", "Could not read the snapshot"),
+    ('{"written_at": "2026-12-03T09:00:00+00:00", "machine": "m"}',
+     "has no 'entries' list"),
+])
+def test_a_snapshot_that_is_not_one_is_a_reported_failure(project, state_home,
+                                                          content, message):
+    """An empty success would claim five projects were brought back."""
+    if content is not None:
+        path = state_home / "torcha" / "saved.json"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(content)
+
+    result = run_cli(project, "resume")
+
+    assert result.returncode == 1
+    assert message in result.stderr
+    assert result.stdout == ""
+
+
+def test_two_projects_in_one_run_each_see_their_own_config(project, tmp_path,
+                                                           state_home):
+    """The hazard: the paths are globals, so every entry re-reads its own project."""
+    other = other_project(tmp_path / "other", {"orchestrator": {
+        "name": "Coordinador", "tab_id": "tb-b-gone", "terminal_id": "t-b-gone",
+        "pane_id": "p-b-gone", "session_id": None}}, space="sp02",
+        names={"orchestrator": "Coordinador"}, bootstrap="recover")
+    render_bootstrap(project, other, "orchestrator")
+    seed_bootstrap_file(project, "worker_1")
+    write_registry(project, space="sp01", tabs={"worker_1": {
+        "name": "Worker 1", "tab_id": "tb-a-gone", "terminal_id": "t-a-gone",
+        "pane_id": "p-a-gone", "session_id": None}})
+    project.state.write_text(json.dumps({"spaces": [
+        status_space("sp01", [live_tab("tb-a", "Scratch", "t-a", app=None,
+                                       cwd=str(project.root))]),
+        status_space("sp02", [live_tab("tb-b", "Notes", "t-b", app=None,
+                                       cwd=str(other))]),
+    ], "calls": []}))
+    written_snapshot(state_home, [snapshot_entry(project.root),
+                                 snapshot_entry(other, role="orchestrator",
+                                                session=B_SESSION,
+                                                address="t-b-role")])
+
+    result = run_cli(project, "resume")
+
+    assert result.returncode == 0, result.stderr
+    made = {item["name"]: item for item in made_tabs(project)}
+    # Each tab is named after its own project's declaration, and opened in its
+    # own space and folder: a cached config or a cached PROJECT_DIR fails here.
+    assert sorted(made) == ["Coordinador", "Worker 1"]
+    assert made["Worker 1"]["space"] == "sp01"
+    assert made["Worker 1"]["folder"] == str(project.root)
+    assert made["Coordinador"]["space"] == "sp02"
+    assert made["Coordinador"]["folder"] == str(other)
+    assert json.loads(made["Coordinador"]["argv"]).count(B_SESSION) == 1
+    assert json.loads(made["Worker 1"]["argv"]).count(SESSION) == 1
+    # And each registry got its own launch, with its own conversation.
+    first = registry_of(project.root)["herdr"]
+    second = registry_of(other)["herdr"]
+    assert first["tabs"]["worker_1"]["session_id"] == SESSION
+    assert second["tabs"]["orchestrator"]["session_id"] == B_SESSION
+    assert first["space_id"] == "sp01" and second["space_id"] == "sp02"
+
+
+def test_a_snapshot_older_than_the_terminals_it_describes_warns(project, tmp_path,
+                                                               state_home):
+    """S9: the pin died and was recreated, so the addresses are not the same ones."""
+    other = resumable_role(project, tmp_path)
+    render_bootstrap(project, other, "worker_1")
+    written_snapshot(state_home, [snapshot_entry(other)],
+                     written_at="2026-01-02T03:04:05+00:00",
+                     machine="ana-old-laptop")
+
+    result = run_cli(project, "resume")
+
+    assert "written on ana-old-laptop" in result.stdout
+    assert "none of the 1 terminal(s) this snapshot records is live any more" \
+        in result.stdout
+
+
+def test_resume_json_reports_every_entry_on_stdout(project, tmp_path, state_home):
+    """`--json`: one object on stdout, and the narration on stderr."""
+    other = resumable_role(project, tmp_path)
+    render_bootstrap(project, other, "worker_1")
+    written_snapshot(state_home, [snapshot_entry(other), snapshot_entry(
+        tmp_path / "gone", address="t-gone-project")])
+
+    result = run_cli(project, "resume", "--json")
+
+    payload = json.loads(result.stdout)
+    assert [entry["outcome"] for entry in payload["entries"]] == [
+        "resumed", "skipped"]
+    assert payload["entries"][0]["role"] == "worker_1"
+    assert payload["entries"][0]["performed"] is True
+    assert payload["entries"][1]["performed"] is False
+    assert payload["summary"] == {"resumed": 1, "already_running": 0,
+                                  "skipped": 1, "not_restored": 1}
+    assert payload["dry_run"] is False
+    assert payload["snapshot"]["machine"]
+    assert result.returncode == 1
+    assert "resumed worker_1 of other" in result.stderr
+
+def test_a_role_tab_holding_a_pi_with_no_session_is_not_replaced(project, tmp_path,
+                                                                 state_home):
+    """A hand-started Pi carries no id: the tab is left alone, not closed."""
+    other = other_project(tmp_path / "other", {
+        "orchestrator": {"name": "Orquestador", "tab_id": "tb-o",
+                         "terminal_id": "t-o", "pane_id": "p-o",
+                         "session_id": None},
+        "worker_1": {"name": "Worker 1", "tab_id": "tb9",
+                     "terminal_id": "t-role", "pane_id": "p9",
+                     "session_id": SESSION}})
+    seed_live(project, [live_tab("tb9", "Worker 1", "t-role", cwd=str(other),
+                                 fg=["pi"])])
+    written_snapshot(state_home, [snapshot_entry(other)])
+
+    result = run_cli(project, "resume")
+
+    assert result.returncode == 1
+    assert ("skipped: the tab of worker_1 of other holds a Pi whose session "
+            "cannot be read; nothing was closed") in result.stdout
+    assert "tab.close" not in project.commands()
+    assert made_tabs(project) == []
+
+
+def test_a_tab_this_command_runs_in_is_never_replaced(project, tmp_path,
+                                                      state_home, capsys):
+    """Replacing it would kill the resume halfway through, so it is reported."""
+    other = other_project(tmp_path / "other", {
+        "orchestrator": {"name": "Orquestador", "tab_id": "tb-o",
+                         "terminal_id": "t-o", "pane_id": "p-o",
+                         "session_id": None},
+        "worker_1": {"name": "Worker 1", "tab_id": "tb9",
+                     "terminal_id": "t-role", "pane_id": "p9",
+                     "session_id": SESSION}})
+    seed_live(project, [live_tab("tb9", "Worker 1", "t-role", app=None,
+                                 pid=os.getpid(), cwd=str(other))])
+    written_snapshot(state_home, [snapshot_entry(other)])
+
+    assert project.module.resume() == 1
+    out = capsys.readouterr().out
+
+    assert ("skipped: this command runs in the tab of worker_1 of other, so "
+            "that tab is not replaced") in out
+    assert "tab.close" not in project.commands()
+    assert made_tabs(project) == []
+
+
+def test_a_dry_run_json_says_nothing_was_performed(project, tmp_path, state_home):
+    """The payload of a plan: what it would do, and `performed` false everywhere."""
+    other = resumable_role(project, tmp_path)
+    render_bootstrap(project, other, "worker_1")
+    written_snapshot(state_home, [snapshot_entry(other)])
+
+    result = run_cli(project, "resume", "--dry-run", "--json")
+
+    payload = json.loads(result.stdout)
+    assert payload["dry_run"] is True
+    assert payload["entries"][0]["outcome"] == "resumed"
+    assert payload["entries"][0]["performed"] is False
+    assert payload["entries"][0]["tab_id"] is None
+    assert project.commands() == []
