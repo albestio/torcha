@@ -3534,6 +3534,24 @@ def test_the_notice_is_never_typed_into_a_shell(project, monkeypatch):
 # --- the bootstrap refusal: one sentence, one home --------------------------
 
 
+def test_no_command_reaches_a_sibling_through_the_package_root():
+    """A helper in the same package is imported with '.', never '..commands.'.
+
+    `init_launch` used to write `from ..commands.init_team import recorded_sessions`:
+    it climbs to `torcha` and comes back down into the package it is already in.
+    The import works, but it reads as a command reaching across to another
+    command, which is the coupling this phase removed everywhere else, and it
+    hides that these modules are helpers rather than commands. Asserting the
+    shape keeps the difference visible.
+    """
+    offenders = [(path.relative_to(SRC_DIR).as_posix(), number, line.strip())
+                 for path in sorted((SRC_DIR / "torcha").rglob("*.py"))
+                 for number, line in enumerate(path.read_text(encoding="utf-8")
+                                               .splitlines(), 1)
+                 if "..commands." in line]
+    assert offenders == [], offenders
+
+
 def test_the_bootstrap_refusal_has_one_home(project):
     """T4a: one sentence, one object, and no command module keeps a copy.
 

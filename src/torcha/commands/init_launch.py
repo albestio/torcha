@@ -6,7 +6,7 @@ import sys
 
 from .. import preflight
 from ..bootstrap import bootstrap_mode, pi_argv, write_bootstrap_files
-from ..commands.init_team import recorded_sessions
+from .init_team import recorded_sessions
 from ..config import load_config
 from ..errors import TorchaError
 # Cerrar una tab y abrirla con `--argv` es una operación, y vive en la primitiva
