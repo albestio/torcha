@@ -3872,7 +3872,7 @@ def test_an_answer_that_is_not_json_is_a_reported_failure(project, state_home):
     assert not (state_home / "torcha" / "saved.json").exists()
 
 
-# --- save asks the pinned agents to write their memory, only with `--ask` ----
+# --- save asks the pinned agents to write their memory, only with `--memory` ----
 
 
 def pinned_role(project, tmp_path, *, role="worker_1", terminal="t-role",
@@ -3897,11 +3897,11 @@ def memory_asks(project):
 
 def test_a_pinned_agent_is_asked_once_for_its_memory(project, tmp_path, capsys,
                                                      state_home):
-    """S4: `--ask`, one ask through the channel `handoff run` uses, naming the
+    """S4: `--memory`, one ask through the channel `handoff run` uses, naming the
     project."""
     three_pinned(project, tmp_path)
 
-    assert project.module.save(ask=True) == 0
+    assert project.module.save(memory=True) == 0
     out = capsys.readouterr().out
 
     asks = memory_asks(project)
@@ -3916,7 +3916,7 @@ def test_the_ask_states_the_duty_and_the_no_file_rule(project, tmp_path, capsys,
     """S4: the project is named, Engram is the destination, no file may change."""
     three_pinned(project, tmp_path)
 
-    assert project.module.save(ask=True) == 0
+    assert project.module.save(memory=True) == 0
     capsys.readouterr()
 
     _address, text = memory_asks(project)[0]
@@ -3935,7 +3935,7 @@ def test_a_pinned_shell_is_not_asked_and_the_line_says_why(project, tmp_path,
     """S5: a shell in the foreground is not an agent, and is never typed into."""
     pinned_role(project, tmp_path, app=None, fg=["/usr/bin/bash"])
 
-    assert project.module.save(ask=True) == 0
+    assert project.module.save(memory=True) == 0
     out = capsys.readouterr().out
 
     assert memory_asks(project) == []
@@ -3948,7 +3948,7 @@ def test_a_working_agent_is_not_asked_and_the_line_says_why(project, tmp_path,
     """S4: a prompt sent into a running turn lands in the middle of somebody's edit."""
     pinned_role(project, tmp_path, state="working")
 
-    assert project.module.save(ask=True) == 0
+    assert project.module.save(memory=True) == 0
     out = capsys.readouterr().out
 
     assert memory_asks(project) == []
@@ -3957,10 +3957,10 @@ def test_a_working_agent_is_not_asked_and_the_line_says_why(project, tmp_path,
 
 def test_ask_writes_the_snapshot_then_asks_the_agents(project, tmp_path,
                                                       state_home):
-    """`--ask`: the snapshot as always, and only then the one agent it may type into."""
+    """`--memory`: the snapshot as always, and only then the one agent it may type into."""
     three_pinned(project, tmp_path)
 
-    result = run_cli(project, "save", "--ask")
+    result = run_cli(project, "save", "--memory")
 
     assert result.returncode == 0
     assert [address for address, _ in memory_asks(project)] == ["t-role"]
@@ -3991,8 +3991,24 @@ def test_save_without_ask_writes_the_snapshot_and_types_into_no_terminal(
         "t-role", "t-notes", "t-unrecorded"]
 
 
+def test_ask_is_no_longer_an_option(project, tmp_path, state_home):
+    """The flag is named for what it does: it asks the agents to write memory.
+
+    `--ask` said who was addressed but not what for, and the human asked for
+    `--memory` instead. The old spelling exits 2 rather than being silently
+    ignored, the same way `--no-memory` did before it.
+    """
+    three_pinned(project, tmp_path)
+
+    result = run_cli(project, "save", "--ask")
+
+    assert result.returncode == 2
+    assert "--ask" in result.stderr
+    assert not (state_home / "torcha" / "saved.json").exists()
+
+
 def test_no_memory_is_no_longer_an_option(project, tmp_path, state_home):
-    """The flag that used to make asking opt-out is gone; `--ask` replaced it."""
+    """The flag that used to make asking opt-out is gone; `--memory` replaced it."""
     three_pinned(project, tmp_path)
 
     result = run_cli(project, "save", "--no-memory")
@@ -4016,7 +4032,7 @@ def test_a_failed_send_is_reported_and_the_rest_are_still_asked(project, tmp_pat
     project.state.write_text(json.dumps({
         **project.read_state(), "hc_send_fails_for": ["t-one"]}))
 
-    result = run_cli(project, "save", "--ask")
+    result = run_cli(project, "save", "--memory")
 
     assert result.returncode == 1
     assert [address for address, _ in memory_asks(project)] == ["t-two"]
@@ -4031,7 +4047,7 @@ def test_the_snapshot_is_written_even_when_every_ask_fails(project, tmp_path,
     project.state.write_text(json.dumps({
         **project.read_state(), "hc_send_fails": True}))
 
-    result = run_cli(project, "save", "--ask")
+    result = run_cli(project, "save", "--memory")
 
     assert result.returncode == 1
     entries = saved_snapshot(state_home)["entries"]
@@ -4044,7 +4060,7 @@ def test_an_agent_that_cannot_be_read_is_not_asked(project, tmp_path, capsys,
     """No foreground is a missing verdict, not the permission to type anyway."""
     pinned_role(project, tmp_path, fg=[])
 
-    assert project.module.save(ask=True) == 0
+    assert project.module.save(memory=True) == 0
     out = capsys.readouterr().out
 
     assert memory_asks(project) == []

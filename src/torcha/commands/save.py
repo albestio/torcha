@@ -12,7 +12,7 @@ that is nobody's role is stored as a terminal, and said so: "pinned agent" and
 "pinned terminal running a shell" are different facts, and a role is never
 derived from a tab name or a cwd (S3).
 
-Once the snapshot is on disk, `--ask` asks the pinned agents of torcha projects
+Once the snapshot is on disk, `--memory` asks the pinned agents of torcha projects
 -- one at a time, in the order the snapshot stores them -- to write their
 session memory to Engram (S4). Without it no terminal is typed into at all, and
 the run says so once: writing into a live terminal is never the default. Two
@@ -193,11 +193,11 @@ def _ask(address: str, found: Found) -> tuple[str, str]:
     return ASKED, f"asked {found.role} of {found.project}"
 
 
-def save(as_json: bool = False, ask: bool = False) -> int:
+def save(as_json: bool = False, memory: bool = False) -> int:
     """Write the pinned set to the machine's state file, report each, then ask.
 
-    `ask` is off by default: the snapshot is a record and a record types into
-    nobody's terminal. Only an explicit `--ask` sends the prompt.
+    `memory` is off by default: the snapshot is a record and a record types into
+    nobody's terminal. Only an explicit `--memory` sends the prompt.
     """
     say = note if as_json else log
 
@@ -227,8 +227,8 @@ def save(as_json: bool = False, ask: bool = False) -> int:
     say(f"{len(entries)} pinned terminal(s) saved to {path}")
 
     failed = 0
-    if not ask:
-        say("no agent was asked to write its memory: pass --ask to ask them.")
+    if not memory:
+        say("no agent was asked to write its memory: pass --memory to ask them.")
     else:
         counts = {ASKED: 0, SKIPPED: 0, FAILED: 0}
         for item in saved:

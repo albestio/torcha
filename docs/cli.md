@@ -659,11 +659,11 @@ different facts, and only the project's own registry can turn one into the
 other. A registry that cannot be read does not abort the run; the terminal is
 saved without a role and the reason is on its line.
 
-The snapshot is written first, and only then, **and only with `--ask`**, are
+The snapshot is written first, and only then, **and only with `--memory`**, are
 the pinned agents of torcha projects asked to write their session memory to
-Engram: a slow or unreachable agent must not cost the record. Without `--ask`
+Engram: a slow or unreachable agent must not cost the record. Without `--memory`
 the run writes the snapshot, types into no terminal, and says so once:
-`no agent was asked to write its memory: pass --ask to ask them.` Typing into a
+`no agent was asked to write its memory: pass --memory to ask them.` Typing into a
 live terminal is never the default. The ask is one short prompt per agent, sent
 one at a time in the order the snapshot stores them, through the same channel
 `torcha handoff run` uses to talk to a live tab. It names the project, says what
@@ -695,7 +695,7 @@ An answer with no pinned terminals is a failure, not an empty snapshot: a file
 that says "nothing was pinned" would later bring nothing back and hide why.
 
 ```text
-usage: torcha save [-h] [--project PATH] [--json] [--ask]
+usage: torcha save [-h] [--project PATH] [--json] [--memory]
 ```
 
 ### Arguments and options
@@ -704,7 +704,7 @@ usage: torcha save [-h] [--project PATH] [--json] [--ask]
 | --- | --- |
 | `--project` | `--project PATH`, the project directory to act on; the current one by default. Shared by every command (see above). `save` reads the pinned set from herdr-core and writes one file for the machine, so the project only has to exist; it is not part of the snapshot. |
 | `--json` | Print the snapshot that was written — `written_at`, `machine` and `entries` — as one object on stdout, and move the per-terminal lines to stderr. The object is exactly the file, so nothing has to be read twice. The ask outcomes are narrated on stderr and never go into the object: the file is written before the first ask. |
-| `--ask` | Ask the pinned agents of torcha projects to write their session memory to Engram, one at a time, with every guard above. Without it no terminal is typed into: the run writes the snapshot, says `no agent was asked to write its memory: pass --ask to ask them.` once, and exits 0. The snapshot is identical either way. |
+| `--memory` | Ask the pinned agents of torcha projects to write their session memory to Engram, one at a time, with every guard above. Without it no terminal is typed into: the run writes the snapshot, says `no agent was asked to write its memory: pass --memory to ask them.` once, and exits 0. The snapshot is identical either way. |
 
 ### Exit codes
 
