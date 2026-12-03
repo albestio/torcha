@@ -223,10 +223,9 @@ def report_tabs_without_agent(tabs: list[LiveTab], own_tab_id: str | None = None
         note(f"Named tab(s) with no agent running: "
              f"{', '.join(tab.name for tab in fresh)}. They stay pending: run "
              f"'torcha start <role> --recreate' to reopen each one with its "
-             f"role's bootstrap, or 'torcha init' again so the interview asks "
-             f"them. Starting Pi in there by hand does not help: that Pi has no "
-             f"session, so 'torcha start' counts the role as running and never "
-             f"resumes it.")
+             f"role's bootstrap. Starting Pi in there by hand does not help: that "
+             f"Pi has no session, so 'torcha start' counts the role as running "
+             f"and never resumes it.")
     return idle
 
 

@@ -547,13 +547,16 @@ def init(plain: bool = False, as_json: bool = False,
             # así que avisar no cuesta ningún probe; `seen` evita que otra ruta lo
             # repita en la misma ejecución.
             live_tabs = inspect_space(space, candidates)
-            report_tabs_without_agent(live_tabs, None, seen)
+            # The tab running this command is not a role: passing the id here
+            # keeps the report from naming the pane the human is typing in, which
+            # is what every other caller of this function does.
+            own = _own_tab()
+            report_tabs_without_agent(live_tabs, tab_id(own or {}), seen)
             # El nombre de la tab se pone aquí también, no solo cuando hay
             # entrevista: si el comando reconcilia sin preguntar nada, la tab
             # seguía llamándose como Herdr la nombró y no había forma de
             # identificarla. `_mark_setup_tab` no toca tabs de equipo y no
             # repite el renombrado.
-            own = _own_tab()
             team_ids = {tab.tab_id for tab in role_tabs(live_tabs) if tab.tab_id}
             _mark_setup_tab(own, team_ids, say)
         else:

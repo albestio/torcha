@@ -1914,7 +1914,12 @@ def test_skipping_the_launch_leaves_the_roles_pending_with_the_way_forward(
     assert len(reported) == 1
     assert "Junior" in reported[0]
     assert "torcha start <role> --recreate" in reported[0]
-    assert "torcha init' again" in reported[0]
+    # The note used to add "or run 'torcha init' again so the interview asks
+    # them". That is unsatisfiable in the state that prints it: the reconcile
+    # path prints this note only when the team is complete, and a complete team
+    # opens no interview, so the next run asks nothing. --recreate is the only
+    # command in the sentence that repairs the role.
+    assert "torcha init' again" not in reported[0]
     assert project.options_for("tab.close") == []
     assert project.options_for("tab.new") == []
     if not interactive:
