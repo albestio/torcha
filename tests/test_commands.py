@@ -321,7 +321,8 @@ def test_alive_needs_the_recorded_session_and_not_only_the_executable(project,
 
 def test_the_session_is_read_in_either_spelling_and_never_invented(project,
                                                                   capsys):
-    """`--session-id=<id>` counts as the id; a flag after it counts as none.
+    """`--session-id=<id>` counts as the id; a flag where an id belongs counts as
+    no id at all, which is evidence of nothing rather than of another conversation.
 
     The verdict reads the argv the program was given, and a command line is not
     always the one torcha wrote.
@@ -337,11 +338,16 @@ def test_the_session_is_read_in_either_spelling_and_never_invented(project,
                         live_tab("tb2", "Worker 1", "t2", pid=501,
                                  fg=["pi", "--session-id", "--verbose"])])
 
-    assert project.module.status(as_json=True) == 1
+    # Both roles are on the recorded conversation as far as anything can tell,
+    # so nothing diverges and the command succeeds.
+    assert project.module.status(as_json=True) == 0
 
     roles = status_roles(capsys)
     assert (roles[0]["state"], roles[0]["detail"]) == ("alive", "pid 500")
-    assert roles[1]["detail"] == f"the session changed: {SESSION} → none"
+    # An id that is not there says nothing about which conversation runs: a Pi
+    # resumed by hand looks exactly like this and may well be on the recorded
+    # session. Claiming otherwise called a healthy role broken.
+    assert (roles[1]["state"], roles[1]["detail"]) == ("alive", "pid 501")
 
 
 def test_a_pi_running_another_session_is_moved_naming_both(project, capsys):
@@ -360,13 +366,16 @@ def test_a_pi_running_another_session_is_moved_naming_both(project, capsys):
     assert role["detail"] == f"the session changed: {SESSION} → {other}"
 
 
-def test_a_pi_started_by_hand_is_moved_and_the_detail_names_the_absence(
+def test_a_pi_started_by_hand_is_not_accused_of_another_conversation(
         project, capsys):
-    """The career-ops failure: a `pi` typed by hand carries no `--session-id`.
+    """A `pi` typed by hand carries no `--session-id`, and that proves nothing.
 
-    The tab is the role's tab, an agent is running in it, and the conversation
-    the registry recorded is not the one in front of the human. Saying `alive`
-    there is what let `start` skip the tab and `init` call it recovered.
+    This test used to assert the opposite, on the reading that a hand-started Pi
+    is running some other conversation. A real case in career-ops disproved it:
+    the human started Pi by hand **and resumed the role's session inside it**, so
+    the tab held exactly the recorded conversation while its argv carried no id.
+    The argv says how a program was started, never which conversation it holds, so
+    an absent id is no evidence and only an id that is there can be compared.
     """
     write_registry(project, tabs={"orchestrator": {
         "name": "Orquestador", "tab_id": "tb1", "terminal_id": "t1",
@@ -374,11 +383,10 @@ def test_a_pi_started_by_hand_is_moved_and_the_detail_names_the_absence(
     seed_live(project, [live_tab("tb1", "Orquestador", "t1", pid=500,
                                  fg=["pi"])])
 
-    assert project.module.status(as_json=True) == 1
+    assert project.module.status(as_json=True) == 0
 
     role = status_roles(capsys)[0]
-    assert role["state"] == "moved"
-    assert role["detail"] == f"the session changed: {SESSION} → none"
+    assert (role["state"], role["detail"]) == ("alive", "pid 500")
 
 
 def test_nothing_recorded_leaves_the_executable_as_the_only_evidence(
@@ -999,22 +1007,27 @@ def test_start_leaves_alone_a_tab_another_pi_session_occupies(project, capsys):
     assert "hc_sent" not in project.read_state()
 
 
-def test_start_leaves_alone_a_tab_a_hand_started_pi_occupies(project, capsys):
-    """The failure itself: `pi` typed by hand, no `--session-id`, no bootstrap.
+def test_start_leaves_a_hand_started_pi_alone_and_calls_it_running(
+        project, capsys):
+    """A bare `pi` in the role's tab: left alone, and not accused of anything.
 
-    `start` used to read that as "an agent runs here" and skip the tab, which is
-    how a role ended up never resuming its recorded session.
+    This test used to require the leave-alone message and exit 1, on the reading
+    that a hand-started Pi must be another conversation. career-ops disproved it:
+    the human started Pi by hand and resumed the role's own session inside it, so
+    the argv carries no id while the tab holds exactly the right conversation.
+    With no id there is nothing to compare, so `start` does what it did before —
+    it skips the tab — and the explicit `--recreate` path stays available.
     """
     start_registry(project, pid=500)
     seed_bootstrap_file(project)
     seed_live(project, [live_tab("tb1", "Orquestador", "t1", pid=777,
                                  fg=["pi"])])
 
-    assert project.module.start(timeout=0.2, interval=0.01) == 1
+    assert project.module.start(timeout=0.2, interval=0.01) == 0
 
-    err = capsys.readouterr().err
-    assert f"the session changed: {SESSION} → none" in err
-    assert "torcha start orchestrator --recreate" in err
+    captured = capsys.readouterr()
+    assert "already running" in captured.out
+    assert "the session changed" not in captured.out + captured.err
     assert project.options_for("tab.close") == []
     assert project.options_for("tab.new") == []
 

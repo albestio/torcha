@@ -161,9 +161,12 @@ def argv_session(argv: list[str]) -> str | None:
 
     Torcha launches every agent with `--session-id <uuid>` (`pi_argv`), which is
     what makes the running conversation readable from the argv the verdict
-    already holds. A `pi` started by hand carries none, and that absence is the
-    answer, not a missing one. Both spellings are read, because the program does
-    not promise which one a command line came in as.
+    already holds. A `pi` started by hand carries none -- and that absence says
+    nothing about which conversation it holds, because a hand-started Pi can
+    resume any session, including the recorded one. Absence is therefore `None`
+    here and no evidence anywhere; only an id that is present can be compared.
+    Both spellings are read, because the program does not promise which one a
+    command line came in as.
     """
     for index, part in enumerate(argv):
         if part.startswith("--session-id="):
@@ -172,7 +175,7 @@ def argv_session(argv: list[str]) -> str | None:
             following = argv[index + 1] if index + 1 < len(argv) else ""
             if following and not following.startswith("-"):
                 return following
-            # A flag where the id should be is not an id: that is an absence.
+            # A flag where the id should be is not an id: absence, not a value.
             return None
     return None
 
@@ -266,7 +269,10 @@ def session_changed(entry: dict[str, Any], foregrounds: Foregrounds,
     The second is the legacy entry -- a registry written before sessions were
     recorded cannot say which conversation a role should be running, so the
     executable alone decides, exactly as it did before. A rule applied to an
-    empty record, not a hole in the rule.
+    empty record, not a hole in the rule. The third is a foreground whose argv
+    carries no session at all: a Pi resumed by hand looks exactly like that, and
+    the argv does not say which conversation it holds, so there is nothing to
+    report.
 
     One home for the comparison, so `role_state` and `start` cannot disagree
     about what "the same conversation" means: `start` asks this before it closes
@@ -278,9 +284,13 @@ def session_changed(entry: dict[str, Any], foregrounds: Foregrounds,
     if not recorded:
         return None
     running = foregrounds.session(terminal_id)
-    if running == recorded:
+    # No id in the argv is not evidence of another conversation. A Pi resumed by
+    # hand starts as a bare `pi` and holds whatever session the human picked,
+    # which may well be the recorded one; claiming otherwise would call a healthy
+    # role broken. Only an id that is there and differs is a fact.
+    if not running or running == recorded:
         return None
-    return f"the session changed: {recorded} → {running or 'none'}"
+    return f"the session changed: {recorded} → {running}"
 
 
 def role_state(entry: dict[str, Any], snapshot: Snapshot) -> tuple[str, str]:

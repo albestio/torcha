@@ -370,7 +370,10 @@ configured executable **and** carries the `--session-id` the registry recorded.
 The executable alone is not the role: a `pi` somebody started by hand in the
 role's tab runs another conversation, or one with no id at all, and is reported
 as `moved` with the difference in the detail — `the session changed: <recorded>
-→ <running>`, or `→ none`. A registry entry with no recorded session has nothing
+→ <running>`. A foreground whose argv carries no session id at all is **not**
+reported as another conversation: a Pi resumed by hand starts as a bare `pi` and
+may well hold the recorded session, so an absent id is evidence of nothing. A
+registry entry with no recorded session has nothing
 to compare, so the executable alone decides for it, as it always did.
 
 ```text
@@ -503,7 +506,7 @@ one started elsewhere carries another one; either way the role's recorded sessio
 is not the conversation in front of the human, and the tab is **left alone**:
 
 ```text
-[torcha] orchestrator: the session changed: 11111111-1111-4111-8111-111111111111 → none; the tab is left alone. Run 'torcha start orchestrator --recreate' to bring the role back.
+[torcha] orchestrator: the session changed: 11111111-1111-4111-8111-111111111111 → 01a21214-4e63-7118-9a50-74009be0c4b9; the tab is left alone. Run 'torcha start orchestrator --recreate' to bring the role back.
 ```
 
 Closing the tab would delete live work to satisfy a verdict, so the run reports
