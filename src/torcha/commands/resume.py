@@ -25,6 +25,13 @@ read before the re-pointing describes the project the run started in. No
 inside `_one()` for the entry being resumed, and the run puts the globals back
 where it found them when it is done (`_restores_the_project_it_started_in`).
 
+**The second hazard: an id is not a conversation.** `pi --session-id <id>` does
+not fail on an id whose transcript Pi no longer holds: it starts an *empty*
+conversation under that id, which looks exactly like a resume and is the opposite
+of one. So the store is asked before anything is launched (`find_transcript`, the
+lookup `status` already makes), and a recorded id it does not hold is skipped
+with its reason (S10). A resume is a continuation or it is nothing.
+
 A tab that holds a conversation is never closed to make room for the recorded
 one (S7, the rule of the `alive-is-the-session` work): a role already running
 its own session is left alone and reported as `already running`, and a tab
@@ -55,6 +62,9 @@ from ..herdr import (create_space, create_tab, get_spaces, live_terminals,
 from ..output import log, note
 from ..registry import load_registry, save_registry
 from ..team import Snapshot, launch_plan, runs_inside, session_changed
+# Is the recorded id still a conversation Pi can continue? The lookup is the one
+# `status` already makes, not a second reading of Pi's store.
+from .status import find_transcript
 
 # The wait `start` gives an agent whose tab has just been reopened, kept in
 # module constants so a run and a test can shorten it without a second launcher.
@@ -295,6 +305,15 @@ def _one(entry: dict[str, Any], *, dry_run: bool) -> Outcome:
                 restored=False, name=name, role=role, session=session)
         # A shell: the agent is gone and the tab is not holding a conversation.
         previous_tab = role_entry.get("tab_id")
+
+    # S10, before anything is launched: Pi accepts `--session-id` for an id whose
+    # transcript is gone and silently starts an empty conversation under it, so
+    # an id the store does not hold is not a resume. Nothing is created, closed
+    # or written for this entry; the run says why and keeps going.
+    if find_transcript(session) is None:
+        return _skipped(
+            entry, f"the recorded session is not in Pi's store: {session}",
+            restored=False, name=name, role=role, session=session)
 
     # The plan decides the prompt and the session, and it is asked for only where
     # its answer is used: a role already running never reaches this line.

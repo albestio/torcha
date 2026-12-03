@@ -392,6 +392,14 @@ whose `agents.json` no longer declares that role is skipped too
 from a stale record, and a session id is never minted: the one in the snapshot is
 the conversation that comes back.
 
+And an id is not a conversation: `pi --session-id <id>` on a session Pi no longer
+has starts an *empty* one under that id, which looks like a resume and is the
+opposite of it. So before launching, the run checks that Pi's store still holds
+the recorded session; if it does not, the entry is skipped with its reason
+(`the recorded session is not in Pi's store: 01a1f453-…`), nothing is created or
+closed, and the run exits 1. The launch itself carries the skill, the snapshot's
+`--session-id` and the role's bootstrap — no handoff document, no `--fresh`.
+
 A tab that holds a conversation is never closed to make room for the recorded
 one. A role already running its recorded session is reported as
 `already running` and left alone; a role whose tab runs a *different* session is

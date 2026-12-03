@@ -723,6 +723,13 @@ every entry that is a role of a project that still exists, ensures the project's
 space in Herdr, opens the role's tab with its bootstrap, and continues the
 conversation the snapshot recorded — its `session_id`, never a new one.
 
+A resume is a continuation or it is nothing. `pi --session-id <id>` does not fail
+on an id whose transcript Pi no longer holds: it starts an *empty* conversation
+under that id, which looks exactly like a resume and is the opposite of one. So
+before anything is launched the run asks Pi's store whether the recorded session
+is still there, and the launched command carries the skill, the snapshot's
+`--session-id` and the role's bootstrap — no handoff document, no `--fresh`.
+
 Per entry, in this order:
 
 - **No role or no session** — `skipped: saved as a plain terminal, nothing to
@@ -742,6 +749,12 @@ Per entry, in this order:
   no conversation at all — is replaced with the resumed one, which is the same
   rule `torcha start` applies. A tab this very command runs in is not replaced
   either: replacing it would kill the resume halfway through.
+- **The recorded session is no longer in Pi's store** — `skipped: the recorded
+  session is not in Pi's store: 01a1f453-…`, and nothing is created, closed or
+  written for that entry. The check comes before the launch, because an id whose
+  transcript is gone is not a conversation to continue. The run carries on with
+  the remaining entries and exits 1: an entry that had a conversation and did not
+  come back is a failure.
 - **Otherwise** — the tab comes back with the role's bootstrap and the recorded
   session: `resumed coach of gba-server (session 01a1f453-…)`. A project whose
   space Herdr no longer has gets it back, created with that tab already in it,
@@ -784,7 +797,7 @@ usage: torcha resume [-h] [--project PATH] [--json] [--dry-run]
 | Code | Meaning |
 | --- | --- |
 | 0 | Every entry either came back, was already running, or had nothing to resume. |
-| 1 | An entry that had a conversation was not brought back — its project is gone, the role is no longer declared, the role's tab runs another session, its bootstrap no longer matches `agents.json`, its tab could not be created, the agent did not appear, or the space and registry it needed could not be read. The other entries were still attempted and each says what happened. Also 1 when there is no snapshot, it is not JSON, it has no `entries` list: nothing is resumed and nothing is printed on stdout. |
+| 1 | An entry that had a conversation was not brought back — its project is gone, the role is no longer declared, the recorded session is no longer in Pi's store, the role's tab runs another session, its bootstrap no longer matches `agents.json`, its tab could not be created, the agent did not appear, or the space and registry it needed could not be read. The other entries were still attempted and each says what happened. Also 1 when there is no snapshot, it is not JSON, it has no `entries` list: nothing is resumed and nothing is printed on stdout. |
 | 2 | Usage error. |
 
 ## `torcha handoff`

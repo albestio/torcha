@@ -718,7 +718,7 @@ Each entry has nine fields, always all nine; a field the run could not learn is
 | `role` | string or null | The role **key** the entry was saved as. |
 | `session_id` | string or null | The session the entry resumes. For a `resumed` entry it is the snapshot's id, which is also what the registry now records: `resume` never mints one. |
 | `outcome` | string | One of `resumed`, `already running`, `skipped`. The three the human lines use, unchanged. |
-| `reason` | string or null | The sentence after `skipped:` when `outcome` is `skipped`; `null` otherwise. This is the text the human line carries, so a script never has to parse the line. |
+| `reason` | string or null | The sentence after `skipped:` when `outcome` is `skipped`; `null` otherwise. This is the text the human line carries, so a script never has to parse the line. One of the reasons is `the recorded session is not in Pi's store: <id>`: the entry had a role and a conversation, but Pi's store no longer holds that transcript, so launching would start an empty conversation under that id. An entry skipped for it is counted in `not_restored`, and the id appears in `session_id` unchanged — `resume` never mints one. |
 | `performed` | boolean | Whether this entry changed something: `true` only for a `resumed` entry of a real run. A `--dry-run` reports `false` everywhere, and `already running` is `false` because nothing was touched. |
 | `tab_id` | string or null | The tab the role ends up in: the new one when it was created, the recorded one when it was `already running`. `null` when the tab is unknown. |
 | `terminal_id` | string or null | The terminal inside that tab, from `ls`, never from the echo of `tab.new`. |
