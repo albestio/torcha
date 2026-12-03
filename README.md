@@ -358,16 +358,18 @@ pinned shell look the same from the outside and are not the same fact. The
 command launches nothing and changes no file inside any project; `--json` prints
 the exact snapshot that was written.
 
-The snapshot is written first, and then the pinned agents of torcha projects are
-asked — one at a time, through the channel `torcha handoff run` already uses — to
-write their session memory to Engram. The prompt names the project, says what
-the session must not lose, and says that no file is to be changed; each line
-reports `asked worker_1 of other`, never `saved`, because what an agent writes
-cannot be seen from outside. A terminal whose foreground is a shell instead of
-that project's configured agent is never typed into (`not asked: no agent in the
-foreground`), and neither is an agent that is `working`: a prompt into a running
-turn lands in the middle of somebody's edit. `--no-memory` writes the snapshot
-and asks nobody.
+The snapshot is written first, and then, only with `--ask`, the pinned agents
+of torcha projects are asked — one at a time, through the channel
+`torcha handoff run` already uses — to write their session memory to Engram.
+The prompt names the project, says what the session must not lose, and says
+that no file is to be changed; each line reports `asked worker_1 of other`,
+never `saved`, because what an agent writes cannot be seen from outside. A
+terminal whose foreground is a shell instead of that project's configured agent
+is never typed into (`not asked: no agent in the foreground`), and neither is an
+agent that is `working`: a prompt into a running turn lands in the middle of
+somebody's edit. Without `--ask` the command writes the snapshot, types into no
+terminal at all and says so once: writing into a live terminal is never the
+default.
 
 An answer with no pinned terminals is a failure and no file is written: a
 snapshot of nothing is not a smaller snapshot, it is one that would bring

@@ -652,15 +652,15 @@ session 1111…` and `terminal only: not a torcha project` — goes to stderr un
 `--json`, as does the final `N pinned terminal(s) saved to <path>` line, so
 stdout holds the object and nothing else.
 
-**The asks are not in the object.** After the file is written, `save` asks the
-pinned agents of torcha projects to write their session memory to Engram, and
-narrates each outcome — `asked worker_1 of other`, `not asked: the agent is
+**The asks are not in the object.** After the file is written, `save --ask`
+asks the pinned agents of torcha projects to write their session memory to
+Engram, and narrates each outcome — `asked worker_1 of other`, `not asked: the agent is
 working`, `not asked: no agent in the foreground`, `ask failed: herdr-core did
 not accept the send` — on stderr, never in the payload. The file is written
 before the first ask, so there is no field that could report one, and no field
 claims an agent wrote anything: what an agent writes to Engram cannot be
-verified from outside. `--no-memory` writes exactly the same object and asks
-nobody. A refused send does not remove the snapshot, and it is the only `save`
+verified from outside. Without `--ask` the run writes exactly the same object
+and asks nobody. A refused send does not remove the snapshot, and it is the only `save`
 failure that leaves a file behind: the exit code is 1 and the object is printed.
 
 ```json

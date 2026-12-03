@@ -70,9 +70,10 @@ def main() -> int:
             child.add_argument("--json", action="store_true",
                                help="JSON output for scripts: the snapshot that "
                                     "was written.")
-            child.add_argument("--no-memory", action="store_true",
-                               help="Write the snapshot only: do not ask the "
-                                    "pinned agents to write their memory.")
+            child.add_argument("--ask", action="store_true",
+                               help="Ask the pinned agents of torcha projects to "
+                                    "write their memory to Engram. Without it, "
+                                    "no terminal is typed into.")
         if name == "resume":
             child.add_argument("--json", action="store_true",
                                help="JSON output for scripts: one outcome per "
@@ -166,7 +167,7 @@ def main() -> int:
     elif args.command == "save":
         def call():
             return save(as_json=getattr(args, "json", False),
-                        memory=not getattr(args, "no_memory", False))
+                        ask=getattr(args, "ask", False))
     elif args.command == "resume":
         def call():
             return resume(as_json=getattr(args, "json", False),
