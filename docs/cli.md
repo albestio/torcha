@@ -658,14 +658,40 @@ different facts, and only the project's own registry can turn one into the
 other. A registry that cannot be read does not abort the run; the terminal is
 saved without a role and the reason is on its line.
 
-The command launches nothing, types into nothing and resumes nothing: it only
-records, and the snapshot it writes is the record.
+The snapshot is written first, and only then are the pinned agents of torcha
+projects asked to write their session memory to Engram: a slow or unreachable
+agent must not cost the record. The ask is one short prompt per agent, sent one
+at a time in the order the snapshot stores them, through the same channel
+`torcha handoff run` uses to talk to a live tab. It names the project, says what
+this session must not lose (its decisions, its state, its next steps), says that
+**no file is to be changed**, and asks for the keys written as the reply.
+
+Who is asked is decided by two rules, and both are about not breaking live
+work:
+
+- The terminal's foreground has to be the agent its own project configures
+  (`pi.executable`), the rule `status`, `ls` and `handoff` already apply. A shell
+  is not an agent and is never typed into: `not asked: no agent in the
+  foreground`. A foreground that cannot be read at all is
+  `not asked: the foreground process could not be read` — a missing verdict is
+  not permission.
+- An agent whose OSC state is `working` is in the middle of a turn, where a
+  prompt lands inside somebody's edit: `not asked: the agent is working`.
+
+A terminal that is nobody's role is not asked, and says why. Every line reports
+**asked**, never **saved**: `asked worker_1 of other`. What an agent writes to
+Engram cannot be verified from outside, so no line claims it. If herdr-core
+refuses one send, that terminal's line says so and the rest are still asked; the
+run then exits 1.
+
+The command launches nothing, closes nothing and changes no file inside any
+project: it records, and it asks.
 
 An answer with no pinned terminals is a failure, not an empty snapshot: a file
 that says "nothing was pinned" would later bring nothing back and hide why.
 
 ```text
-usage: torcha save [-h] [--project PATH] [--json]
+usage: torcha save [-h] [--project PATH] [--json] [--no-memory]
 ```
 
 ### Arguments and options
@@ -673,14 +699,15 @@ usage: torcha save [-h] [--project PATH] [--json]
 | Name | What it does |
 | --- | --- |
 | `--project` | `--project PATH`, the project directory to act on; the current one by default. Shared by every command (see above). `save` reads the pinned set from herdr-core and writes one file for the machine, so the project only has to exist; it is not part of the snapshot. |
-| `--json` | Print the snapshot that was written — `written_at`, `machine` and `entries` — as one object on stdout, and move the per-terminal lines to stderr. The object is exactly the file, so nothing has to be read twice. |
+| `--json` | Print the snapshot that was written — `written_at`, `machine` and `entries` — as one object on stdout, and move the per-terminal lines to stderr. The object is exactly the file, so nothing has to be read twice. The ask outcomes are narrated on stderr and never go into the object: the file is written before the first ask. |
+| `--no-memory` | Write the snapshot and ask nobody. Use it when the agents must not be interrupted at all; the snapshot is identical, and the run says `--no-memory: no agent was asked to write its memory.` |
 
 ### Exit codes
 
 | Code | Meaning |
 | --- | --- |
-| 0 | The snapshot was written, and the file names where. |
-| 1 | herdr-core was not asked or did not answer: `hc` is not on PATH, `hc ls --label herdr.pinned=1 --json` returned a failure or something that is not a list of terminals, no terminal carries the pin, or the snapshot could not be written. Nothing is written on any of those. |
+| 0 | The snapshot was written, the file names where, and every ask was accepted (or nobody was asked). |
+| 1 | herdr-core was not asked or did not answer: `hc` is not on PATH, `hc ls --label herdr.pinned=1 --json` returned a failure or something that is not a list of terminals, no terminal carries the pin, or the snapshot could not be written. Nothing is written on any of those. Also 1 when the snapshot was written but herdr-core refused at least one send: the other agents were still asked, and each failed terminal says so on its line. |
 | 2 | Usage error. |
 
 ## `torcha handoff`

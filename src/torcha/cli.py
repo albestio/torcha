@@ -68,6 +68,9 @@ def main() -> int:
             child.add_argument("--json", action="store_true",
                                help="JSON output for scripts: the snapshot that "
                                     "was written.")
+            child.add_argument("--no-memory", action="store_true",
+                               help="Write the snapshot only: do not ask the "
+                                    "pinned agents to write their memory.")
         if name in ("status", "ls"):
             child.add_argument("--json", action="store_true",
                                help="JSON output for scripts.")
@@ -153,7 +156,8 @@ def main() -> int:
             return templates(as_json=getattr(args, "json", False))
     elif args.command == "save":
         def call():
-            return save(as_json=getattr(args, "json", False))
+            return save(as_json=getattr(args, "json", False),
+                        memory=not getattr(args, "no_memory", False))
     elif args.command == "rename":
         def call():
             return rename(args.role, args.name)

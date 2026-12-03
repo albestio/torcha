@@ -62,8 +62,9 @@ from typing import Any
 
 from .bootstrap import bootstrap_disagreement, bootstrap_mode, pi_argv
 from .config import configured_executable
-from .herdr import (argv_is_shell, argv_runs, foreground_process, pid_is_ancestor,
-                    space_id, tab_id, tab_name, tabs_of, terminal_info)
+from .herdr import (argv_is_shell, argv_runs, foreground_process, osc_state,
+                    pid_is_ancestor, space_id, tab_id, tab_name, tabs_of,
+                    terminal_info)
 
 
 class RoleState:
@@ -154,6 +155,15 @@ class Foregrounds:
     def session(self, terminal_id: str | None) -> str | None:
         """The Pi session the foreground carries, from that same answer."""
         return argv_session(self.argv(terminal_id))
+
+    def state(self, terminal_id: str | None) -> str | None:
+        """The OSC state the program reported, from that same answer.
+
+        `working` is a turn in flight, and a prompt sent into one lands in the
+        middle of whatever that turn is doing; the state rides the same `hc get`
+        the guards above already paid, so asking it costs no read.
+        """
+        return osc_state(self._info(terminal_id))
 
 
 def argv_session(argv: list[str]) -> str | None:

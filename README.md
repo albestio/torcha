@@ -355,8 +355,19 @@ why: `terminal only: not a torcha project`, or
 `terminal only: no role of <project> records this terminal`. A role is never
 worked out from a tab name or a directory name, because a pinned agent and a
 pinned shell look the same from the outside and are not the same fact. The
-command launches nothing and types into nothing; `--json` prints the exact
-snapshot that was written.
+command launches nothing and changes no file inside any project; `--json` prints
+the exact snapshot that was written.
+
+The snapshot is written first, and then the pinned agents of torcha projects are
+asked — one at a time, through the channel `torcha handoff run` already uses — to
+write their session memory to Engram. The prompt names the project, says what
+the session must not lose, and says that no file is to be changed; each line
+reports `asked worker_1 of other`, never `saved`, because what an agent writes
+cannot be seen from outside. A terminal whose foreground is a shell instead of
+that project's configured agent is never typed into (`not asked: no agent in the
+foreground`), and neither is an agent that is `working`: a prompt into a running
+turn lands in the middle of somebody's edit. `--no-memory` writes the snapshot
+and asks nobody.
 
 An answer with no pinned terminals is a failure and no file is written: a
 snapshot of nothing is not a smaller snapshot, it is one that would bring

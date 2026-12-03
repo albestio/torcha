@@ -319,7 +319,11 @@ def main(argv):
         return 1
 
     if argv[:1] == ["send"] and len(argv) >= 3:
-        if state.get("hc_send_fails"):
+        # `hc_send_fails` refuses every send; `hc_send_fails_for` refuses only
+        # the terminals it names, so one unreachable agent does not stand for a
+        # core that answers nobody.
+        if state.get("hc_send_fails") \
+                or argv[1] in (state.get("hc_send_fails_for") or []):
             _save(state)
             print(json.dumps({"error": "the core refused the send"}))
             return 1
@@ -383,13 +387,17 @@ def main(argv):
                     # keeps the old derivation so no existing test changes
                     # meaning. The verdict reads the process, never the claim,
                     # which is the defect tabcabin showed and the reason this
-                    # fake must be able to tell the two apart.
+                    # fake must be able to tell the two apart. An explicit
+                    # `fg_argv: []` is a terminal whose foreground could not be
+                    # read at all: it is not the `["pi"]` default.
                     running = bool(terminal.get("app"))
-                    fg = terminal.get("fg_argv") or (
-                        ["pi"] if running else ["/usr/bin/bash"])
+                    if "fg_argv" in terminal:
+                        fg = terminal["fg_argv"]
+                    else:
+                        fg = ["pi"] if running else ["/usr/bin/bash"]
                     print(json.dumps({"address": argv[1],
                                       "labels": terminal.get("labels") or {},
-                                      "foreground": {"name": fg[0],
+                                      "foreground": {"name": fg[0] if fg else None,
                                                      "pid": terminal.get("pid"),
                                                      "argv": fg},
                                       "status": {"app": terminal.get("app"),
@@ -642,7 +650,7 @@ def write_registry(project, space="sp01", tabs=None, status="ready"):
 
 
 def live_tab(tab_id_value, name, terminal, app="pi", pid=None, fg=None,
-             session=None, cwd=None, pinned=False):
+             session=None, cwd=None, pinned=False, state=None):
     """A live tab. `fg` is the argv in the terminal's foreground, when a test
     needs it to differ from what `app` claims: the two are separable on purpose
     (see `FAKE_HC`), and a test that only wants the usual case omits it.
@@ -652,9 +660,15 @@ def live_tab(tab_id_value, name, terminal, app="pi", pid=None, fg=None,
     `--session-id <that id>`. Omitting both leaves the default `[\"pi\"]`, which
     is a Pi started by hand -- the state no command repairs, and a state a test
     asks for on purpose rather than by accident.
+
+    `state` is what the program reports over OSC 7501 (`working`, `done`,
+    `idle`, `blocked`). It defaults to `idle` for a terminal that claims an
+    agent, so a test that cares about a turn in flight says `working`.
     """
     terminal_view = {"terminal": terminal, "pane": "p", "cwd": None,
-                     "app": app, "status": "idle" if app else None,
+                     "app": app,
+                     "status": state if state is not None
+                     else ("idle" if app else None),
                      "pid": pid}
     if session is not None:
         fg = ["pi", "--session-id", session]

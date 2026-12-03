@@ -163,14 +163,23 @@ def terminal_pid(terminal: str) -> int | None:
     return foreground_process(terminal_info(terminal))[1]
 
 
-def agent_state(terminal: str) -> str | None:
-    """What the program reports over OSC 7501: working, done, idle, blocked."""
-    data = terminal_info(terminal) or {}
-    status = data.get("status")
+def osc_state(data: dict[str, Any] | None) -> str | None:
+    """What the program reports over OSC 7501: working, done, idle, blocked.
+
+    Reading the answer is split from buying it, like `foreground_process`: a
+    caller that already holds one `hc get` (`team.Foregrounds`) asks this about
+    that answer instead of paying for a second one.
+    """
+    status = (data or {}).get("status")
     if not isinstance(status, dict):
         return None
     state = status.get("state")
     return state if isinstance(state, str) else None
+
+
+def agent_state(terminal: str) -> str | None:
+    """What the program reports over OSC 7501: working, done, idle, blocked."""
+    return osc_state(terminal_info(terminal))
 
 
 def wait_for_agent(terminal: str, executable: str, timeout: float = 60.0,
