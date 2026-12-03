@@ -391,13 +391,13 @@ be measured", never zero:
 | `session_id` | string\|null | The Pi session id the registry recorded for the role. |
 | `transcript` | string\|null | Absolute path of the Pi transcript found for that session id, or `null` when none was found. Never a guessed path: the id must match `[A-Za-z0-9._-]{4,}` and the file must exist under one of Pi's session roots. |
 | `model` | string\|null | The model of the last message that carries a usage block, else the model the last presence record names. |
-| `total_tokens` | integer\|null | `usage.totalTokens` of that message. `null` when there is no transcript, no such message, or no session id. |
-| `context_window` | integer\|null | The role's own presence record (`contextWindow`) when the transcript has one for this session, else the model's `contextWindow` from Pi's catalogue. `null` when neither states it. A percentage stated without a window is still reported, with `context_window` `null`. |
-| `percent` | integer 0–100\|null | The percentage Pi itself wrote for this session when there is one — it wins over anything torcha could divide out — else `round(100 * total_tokens / context_window)`. `null` when neither is available. |
-| `detail` | string | The sentence: `176,283 tokens · model demo-model · about 88% of a 200,000-token window`, or one of the honest refusals (`no session id in the registry: the tokens are unknown`, `no transcript for session 3f2a91cc: the tokens are unknown`, `no message of the transcript carries a usage block: the tokens are unknown`, `model unknown`, `no context window known: no percentage`). |
+| `total_tokens` | integer\|null | `usage.totalTokens` of that message — what that turn cost, not how full the context is. `null` when there is no transcript, no such message, or no session id. |
+| `context_window` | integer\|null | The role's own presence record (`contextWindow`) when the transcript has one for this session, else the model's `contextWindow` from Pi's catalogue. `null` when neither states it. This is a size, never a divisor for a percentage. |
+| `percent` | integer 0–100\|null | The percentage Pi itself wrote in this session's own presence record, or `null`. It is never derived: `total_tokens` divided by a window from the catalogue is a bill, not an occupancy, so no percentage Pi did not state is printed. |
+| `detail` | string | The sentence. Without a Pi percentage it says what the number is — `176,283 tokens on the last turn · model demo-model · no percentage stated by Pi for this session` — and names the cache re-read when the usage block carries it above zero: `865,487 tokens on the last turn · 861,184 of them cache re-read · model deepseek-v4.1-flash · no percentage stated by Pi for this session`. With a Pi percentage it is `176,283 tokens on the last turn · model deepseek-v4.1-flash · about 47% of a 1,000,000-token window`. It can also be one of the honest refusals (`no session id in the registry: the tokens are unknown`, `no transcript for session 3f2a91cc: the tokens are unknown`, `no message of the transcript carries a usage block: the tokens are unknown`); `model unknown` and `window 1,000,000 tokens as Pi states it` join the sentence when those are what the transcript says. |
 
 None of the three blocks can fail the command. A missing handoff, session id,
-transcript, model window or git answer is stated per role and the exit code
+transcript, window or git answer is stated per role and the exit code
 depends only on divergence.
 
 ```json
@@ -435,8 +435,8 @@ depends only on divergence.
         "model": "demo-model",
         "total_tokens": 176283,
         "context_window": 200000,
-        "percent": 88,
-        "detail": "176,283 tokens · model demo-model · about 88% of a 200,000-token window"
+        "percent": null,
+        "detail": "176,283 tokens on the last turn · model demo-model · no percentage stated by Pi for this session"
       }
     }
   ],

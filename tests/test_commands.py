@@ -572,9 +572,10 @@ def test_status_reports_the_tokens_of_the_last_turn(project, pi_agent, capsys):
 
     assert project.module.status() == 0
     out = capsys.readouterr().out
-    assert "176,283" in out
-    assert "test-model" in out
-    assert "no percentage" in out               # no hay ventana legible
+    assert "176,283 tokens on the last turn" in out
+    assert "model test-model" in out
+    assert "no percentage" in out               # Pi no dijo ninguno
+    assert "%" not in out                      # ni se divide por una ventana
 
     assert project.module.status(as_json=True) == 0
     usage = status_roles(capsys)[0]["usage"]
@@ -585,8 +586,33 @@ def test_status_reports_the_tokens_of_the_last_turn(project, pi_agent, capsys):
     assert usage["percent"] is None
 
 
-def test_status_shows_the_percentage_only_when_the_window_is_known(
+def test_status_says_how_much_of_the_last_turn_was_cache_re_read(
         project, pi_agent, capsys):
+    """865k parecían ocupación: 861k eran caché releída, y la línea lo dice."""
+    session = SESSION
+    one_role(project, session_id=session)
+    write_transcript(pi_agent, session, model="deepseek-v4.1-flash",
+                     total=865487, cache_read=861184)
+    (pi_agent / "models-store.json").write_text(json.dumps({
+        "opencode-go": {"models": [
+            {"id": "deepseek-v4.1-flash", "contextWindow": 1000000}]}}))
+
+    assert project.module.status() == 0
+    out = capsys.readouterr().out
+    assert "865,487 tokens on the last turn" in out
+    assert "861,184 of them cache re-read" in out
+    assert "model deepseek-v4.1-flash" in out
+    assert "%" not in out                      # el catálogo no es una ocupación
+    assert "1,000,000" not in out               # la ventana no entra en la frase
+
+    assert project.module.status(as_json=True) == 0
+    usage = status_roles(capsys)[0]["usage"]
+    assert usage["total_tokens"] == 865487
+    assert usage["percent"] is None
+
+
+def test_a_catalogue_window_is_a_size_not_a_percentage(project, pi_agent, capsys):
+    """La ventana del catálogo queda como tamaño: no se divide por ella."""
     session = "01a1f453-0174-7369-9a3a-222222222222"
     one_role(project, session_id=session)
     write_transcript(pi_agent, session)
@@ -595,13 +621,34 @@ def test_status_shows_the_percentage_only_when_the_window_is_known(
 
     assert project.module.status() == 0
     out = capsys.readouterr().out
-    assert "88%" in out
-    assert "200,000" in out
+    assert "176,283 tokens on the last turn" in out
+    assert "%" not in out
+    assert "200,000" not in out
 
     assert project.module.status(as_json=True) == 0
     usage = status_roles(capsys)[0]["usage"]
-    assert usage["context_window"] == 200000
-    assert usage["percent"] == 88
+    assert usage["context_window"] == 200000    # el tamaño sigue disponible
+    assert usage["percent"] is None
+
+
+def test_a_stated_window_without_a_stated_percentage_is_not_divided(
+        project, pi_agent, capsys):
+    """Pi dijo la ventana y ningún porcentaje: se nombra la ventana, no se divide."""
+    session = SESSION
+    one_role(project, session_id=session)
+    write_transcript(pi_agent, session, model="deepseek-v4.1-flash",
+                     total=473271, presence=presence_block(contextWindow=1000000))
+
+    assert project.module.status() == 0
+    out = capsys.readouterr().out
+    assert "window 1,000,000 tokens as Pi states it" in out
+    assert "no percentage stated by Pi" in out
+    assert "%" not in out
+
+    assert project.module.status(as_json=True) == 0
+    usage = status_roles(capsys)[0]["usage"]
+    assert usage["context_window"] == 1000000
+    assert usage["percent"] is None
 
 
 def test_status_prefers_the_percentage_the_transcript_states(
@@ -664,15 +711,17 @@ def test_status_ignores_a_presence_block_of_another_session(
 
     assert project.module.status() == 0
     out = capsys.readouterr().out
-    assert "about 47% of a 1,000,000-token window" in out
+    assert "473,271 tokens on the last turn" in out
+    assert "%" not in out                     # no se toma el ajeno ni se divide
     assert "6%" not in out                     # el porcentaje del bloque ajeno
     assert "200,000" not in out                 # ni la ventana del bloque ajeno
+    assert "1,000,000" not in out               # ni la del catálogo, como ocupación
 
     assert project.module.status(as_json=True) == 0
     usage = status_roles(capsys)[0]["usage"]
     assert usage["total_tokens"] == 473271
     assert usage["context_window"] == 1000000
-    assert usage["percent"] == 47
+    assert usage["percent"] is None
 
 
 def test_status_trusts_the_transcript_window_over_the_catalogue(
@@ -707,13 +756,14 @@ def test_status_falls_back_to_the_model_store_outside_the_providers_block(
 
     assert project.module.status() == 0
     out = capsys.readouterr().out
-    assert "about 47% of a 1,000,000-token window" in out
+    assert "473,271 tokens on the last turn" in out
+    assert "%" not in out
     assert "32,000" not in out
 
     assert project.module.status(as_json=True) == 0
     usage = status_roles(capsys)[0]["usage"]
     assert usage["context_window"] == 1000000
-    assert usage["percent"] == 47
+    assert usage["percent"] is None
 
 
 def test_status_prefers_the_store_over_the_hand_written_model_file(
@@ -729,8 +779,14 @@ def test_status_prefers_the_store_over_the_hand_written_model_file(
 
     assert project.module.status() == 0
     out = capsys.readouterr().out
-    assert "about 44% of a 400,000-token window" in out
+    assert "176,283 tokens on the last turn" in out
+    assert "%" not in out
     assert "200,000" not in out
+
+    assert project.module.status(as_json=True) == 0
+    usage = status_roles(capsys)[0]["usage"]
+    assert usage["context_window"] == 400000   # el store gana al models.json
+    assert usage["percent"] is None
 
 
 @pytest.mark.parametrize("window", [0, -1, "1000000", True, 2.5])
@@ -745,7 +801,7 @@ def test_a_catalogue_window_that_is_not_a_positive_integer_is_ignored(
 
     assert project.module.status() == 0
     out = capsys.readouterr().out
-    assert "no context window known: no percentage" in out
+    assert "no percentage stated by Pi" in out
 
     assert project.module.status(as_json=True) == 0
     usage = status_roles(capsys)[0]["usage"]

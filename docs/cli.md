@@ -376,6 +376,12 @@ may well hold the recorded session, so an absent id is evidence of nothing. A
 registry entry with no recorded session has nothing
 to compare, so the executable alone decides for it, as it always did.
 
+The `tokens` line names what its number is — `<n> tokens on the last turn`, how
+much of it Pi re-read from cache, and the model — and adds a context percentage
+only when Pi itself stated one for this session in the transcript. The last
+turn's total is the bill for that turn, not how full the context is, so it is
+never divided by a window from the model catalogue.
+
 ```text
 usage: torcha status [-h] [--project PATH] [--json]
 ```

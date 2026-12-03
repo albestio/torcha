@@ -732,7 +732,8 @@ def presence_line(block, shape="details"):
 
 
 def write_transcript(agent_dir, session_id, *, model="test-model", total=176283,
-                     project_dir="proj", presence=None, presence_shape="details"):
+                     cache_read=0, project_dir="proj", presence=None,
+                     presence_shape="details"):
     """One Pi transcript: one JSON object per line, as Pi writes them."""
     store = Path(agent_dir) / "sessions" / project_dir
     store.mkdir(parents=True, exist_ok=True)
@@ -742,7 +743,7 @@ def write_transcript(agent_dir, session_id, *, model="test-model", total=176283,
             {"type": "text", "text": "go"}]}},
         {"type": "message", "message": {
             "role": "assistant", "model": model,
-            "usage": {"input": 10, "output": 20, "cacheRead": 0,
+            "usage": {"input": 10, "output": 20, "cacheRead": cache_read,
                       "reasoning": 0, "totalTokens": total}}},
         # La última línea no lleva `usage`: se toma el último mensaje que sí.
         {"type": "message", "message": {"role": "user", "content": [

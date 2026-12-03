@@ -8,8 +8,10 @@ On top of it, and without ever changing the verdict, it prints the detail that
 decides a handoff: the newest handoff of the role with its age and the `git.head`
 it recorded, how far the repository has moved since that head and whether the
 working tree is dirty, and the tokens the role spent on its last turn read from
-its Pi session transcript, with the context percentage only when the model's
-window is resolvable.
+its Pi session transcript. Those tokens are a bill, not an occupancy: the line
+names what they are, says how much of them Pi re-read from cache, and states a
+context percentage only when Pi itself stated one for that session. A window
+from the model catalogue is a size, never a divisor.
 
 Every one of those sources is optional and read-only. A missing handoff, session
 id, transcript, model window or git answer is said per role: it never fails the
@@ -288,7 +290,9 @@ def last_turn(path: Path) -> dict | None:
     """The last message of a transcript that carries a `usage` block.
 
     The last line is not necessarily the one: Pi writes other events after it,
-    so the block is searched for instead of assumed to be the newest line.
+    so the block is searched for instead of assumed to be the newest line. The
+    cache re-read is reported beside the total, because most of a large total is
+    often cache and a total alone reads like occupancy.
     """
     found: dict | None = None
     try:
@@ -311,6 +315,7 @@ def last_turn(path: Path) -> dict | None:
                 model = message.get("model")
                 found = {
                     "total_tokens": tokens,
+                    "cache_read": _positive_int(usage.get("cacheRead")),
                     "model": model if isinstance(model, str) and model.strip() else None,
                 }
     except OSError:
@@ -355,9 +360,9 @@ def _windows(document: object) -> dict[str, int]:
 def context_window(model: str | None) -> int | None:
     """The window a Pi model file states for a model, or None.
 
-    The transcript is asked first (see `last_presence`); this is the fallback for
-    a transcript that carries no presence record. When neither says anything the
-    caller states that it is unknown instead of inventing a number.
+    This is a size for whatever needs one, not an occupancy: the last turn's
+    tokens are never divided by it to produce a percentage. When nothing states
+    a size the caller says it is unknown instead of inventing a number.
     """
     if not isinstance(model, str) or not model.strip():
         return None
@@ -492,27 +497,33 @@ def _usage(entry: dict) -> dict:
 
     presence = last_presence(path, block["session_id"]) or {}
     model = turn["model"] or presence.get("model")
-    window = presence.get("window") or context_window(model)
-    block["context_window"] = window
-    # The stated percentage wins over the one this code could divide out: Pi
-    # counted what it actually holds, and a second, disagreeing number would be
-    # a number nobody asked for.
+    # A window is a size, not a divisor: it stays in the payload for anything
+    # that needs one and is never turned into a percentage here.
+    block["context_window"] = presence.get("window") or context_window(model)
+    # The percentage Pi stated for this session is the only one printed: Pi
+    # counted what it actually holds, and a bill divided by an assumed window
+    # would be a number nobody measured.
     percent = presence.get("percent")
-    if percent is None and window:
-        percent = round(100 * turn["total_tokens"] / window)
     block["percent"] = percent
 
-    parts = [f"{turn['total_tokens']:,} tokens"]
+    parts = [f"{turn['total_tokens']:,} tokens on the last turn"]
+    if turn["cache_read"]:
+        parts.append(f"{turn['cache_read']:,} of them cache re-read")
     parts.append(f"model {turn['model']}" if turn["model"] else "model unknown")
-    if percent is not None and window:
-        parts.append(f"about {percent}% of a {window:,}-token window")
+    stated_window = presence.get("window")
+    if percent is not None and stated_window:
+        parts.append(f"about {percent}% of a {stated_window:,}-token window")
     elif percent is not None:
         # A window nobody stated is not invented, but the percentage Pi gave is
         # still the human's own reading, so it is shown without a size.
         parts.append(f"about {percent}% of its context window · "
                      "the window size is unknown")
     else:
-        parts.append("no context window known: no percentage")
+        # No Pi percentage for this session: the line states what the number is
+        # instead of passing a bill for an occupancy.
+        if stated_window:
+            parts.append(f"window {stated_window:,} tokens as Pi states it")
+        parts.append("no percentage stated by Pi for this session")
     block["detail"] = " · ".join(parts)
     return block
 
