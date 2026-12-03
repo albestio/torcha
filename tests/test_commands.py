@@ -281,16 +281,159 @@ def test_status_reports_a_terminal_that_no_longer_exists(project, capsys):
 
 
 def test_status_reports_a_replaced_session(project, capsys):
+    """The pid is the second reason for `moved`, and it survives on its own."""
     write_registry(project, tabs={"orchestrator": {
         "name": "Orquestador", "tab_id": "tb1", "terminal_id": "t1",
-        "pane_id": "p1", "app": "pi", "pid": 500}})
-    seed_live(project, [live_tab("tb1", "Orquestador", "t1", pid=777)])
+        "pane_id": "p1", "app": "pi", "pid": 500,
+        "session_id": SESSION}})
+    seed_live(project, [live_tab("tb1", "Orquestador", "t1", pid=777,
+                                 session=SESSION)])
 
     assert project.module.status(as_json=True) == 1
 
     payload = json.loads(capsys.readouterr().out)
     assert payload["roles"][0]["state"] == "moved"
-    assert "500" in payload["roles"][0]["detail"]
+    assert payload["roles"][0]["detail"] == "the pid changed: 500 → 777"
+
+
+def test_alive_needs_the_recorded_session_and_not_only_the_executable(project,
+                                                                     capsys):
+    """S2: a role is alive when the foreground runs the recorded conversation.
+
+    The argv is the one torcha launches, `--session-id` included, because that
+    is what makes the running conversation readable from the same `hc get` the
+    verdict already pays for.
+    """
+    write_registry(project, tabs={"orchestrator": {
+        "name": "Orquestador", "tab_id": "tb1", "terminal_id": "t1",
+        "pane_id": "p1", "pid": 500, "session_id": SESSION}})
+    seed_live(project, [live_tab("tb1", "Orquestador", "t1", pid=500,
+                                 fg=["pi", "--skill", "/team/SKILL.md",
+                                     "--session-id", SESSION,
+                                     "@.torcha/bootstrap/orchestrator.md"])])
+
+    assert project.module.status(as_json=True) == 0
+
+    role = status_roles(capsys)[0]
+    assert role["state"] == "alive"
+    assert role["detail"] == "pid 500"
+
+
+def test_the_session_is_read_in_either_spelling_and_never_invented(project,
+                                                                  capsys):
+    """`--session-id=<id>` counts as the id; a flag after it counts as none.
+
+    The verdict reads the argv the program was given, and a command line is not
+    always the one torcha wrote.
+    """
+    write_registry(project, tabs={
+        "orchestrator": {"name": "Orquestador", "tab_id": "tb1",
+                         "terminal_id": "t1", "pane_id": "p1", "pid": 500,
+                         "session_id": SESSION},
+        "worker_1": {"name": "Worker 1", "tab_id": "tb2", "terminal_id": "t2",
+                     "pane_id": "p2", "pid": 501, "session_id": SESSION}})
+    seed_live(project, [live_tab("tb1", "Orquestador", "t1", pid=500,
+                                 fg=["pi", f"--session-id={SESSION}"]),
+                        live_tab("tb2", "Worker 1", "t2", pid=501,
+                                 fg=["pi", "--session-id", "--verbose"])])
+
+    assert project.module.status(as_json=True) == 1
+
+    roles = status_roles(capsys)
+    assert (roles[0]["state"], roles[0]["detail"]) == ("alive", "pid 500")
+    assert roles[1]["detail"] == f"the session changed: {SESSION} → none"
+
+
+def test_a_pi_running_another_session_is_moved_naming_both(project, capsys):
+    """S3: a different conversation in the role's tab is `moved`, not `alive`."""
+    other = "01a21214-4e63-7118-9a50-74009be0c4b9"
+    write_registry(project, tabs={"orchestrator": {
+        "name": "Orquestador", "tab_id": "tb1", "terminal_id": "t1",
+        "pane_id": "p1", "pid": 500, "session_id": SESSION}})
+    seed_live(project, [live_tab("tb1", "Orquestador", "t1", pid=500,
+                                 session=other)])
+
+    assert project.module.status(as_json=True) == 1
+
+    role = status_roles(capsys)[0]
+    assert role["state"] == "moved"
+    assert role["detail"] == f"the session changed: {SESSION} → {other}"
+
+
+def test_a_pi_started_by_hand_is_moved_and_the_detail_names_the_absence(
+        project, capsys):
+    """The career-ops failure: a `pi` typed by hand carries no `--session-id`.
+
+    The tab is the role's tab, an agent is running in it, and the conversation
+    the registry recorded is not the one in front of the human. Saying `alive`
+    there is what let `start` skip the tab and `init` call it recovered.
+    """
+    write_registry(project, tabs={"orchestrator": {
+        "name": "Orquestador", "tab_id": "tb1", "terminal_id": "t1",
+        "pane_id": "p1", "pid": 500, "session_id": SESSION}})
+    seed_live(project, [live_tab("tb1", "Orquestador", "t1", pid=500,
+                                 fg=["pi"])])
+
+    assert project.module.status(as_json=True) == 1
+
+    role = status_roles(capsys)[0]
+    assert role["state"] == "moved"
+    assert role["detail"] == f"the session changed: {SESSION} → none"
+
+
+def test_nothing_recorded_leaves_the_executable_as_the_only_evidence(
+        project, capsys):
+    """No recorded session, nothing to compare: the legacy entry, as before.
+
+    A registry written before sessions were recorded cannot say which
+    conversation a role should be running, so whatever Pi runs in its tab is the
+    role. This is the rule applied to an empty record, not a hole in it.
+    """
+    write_registry(project, tabs={
+        "orchestrator": {"name": "Orquestador", "tab_id": "tb1",
+                         "terminal_id": "t1", "pane_id": "p1", "pid": 500,
+                         "session_id": None},
+        "worker_1": {"name": "Worker 1", "tab_id": "tb2", "terminal_id": "t2",
+                     "pane_id": "p2", "pid": 501, "session_id": None}})
+    seed_live(project, [live_tab("tb1", "Orquestador", "t1", pid=500,
+                                 fg=["pi"]),
+                        live_tab("tb2", "Worker 1", "t2", pid=501,
+                                 session="01a21214-4e63-7118")])
+
+    assert project.module.status(as_json=True) == 0
+
+    roles = status_roles(capsys)
+    assert [role["state"] for role in roles] == ["alive", "alive"]
+
+
+def test_moved_names_the_session_when_the_pid_changed_too(project, capsys):
+    """Two differences at once: one sentence, and it says which one it found."""
+    other = "01a21214-4e63-7118-9a50-74009be0c4b9"
+    write_registry(project, tabs={"orchestrator": {
+        "name": "Orquestador", "tab_id": "tb1", "terminal_id": "t1",
+        "pane_id": "p1", "pid": 500, "session_id": SESSION}})
+    seed_live(project, [live_tab("tb1", "Orquestador", "t1", pid=777,
+                                 session=other)])
+
+    assert project.module.status(as_json=True) == 1
+
+    role = status_roles(capsys)[0]
+    assert role["state"] == "moved"
+    assert role["detail"] == f"the session changed: {SESSION} → {other}"
+
+
+def test_a_shell_in_a_role_tab_stays_down_whatever_was_recorded(project, capsys):
+    """No agent in front: `down`, and the session is not compared at all."""
+    write_registry(project, tabs={"orchestrator": {
+        "name": "Orquestador", "tab_id": "tb1", "terminal_id": "t1",
+        "pane_id": "p1", "pid": 500, "session_id": SESSION}})
+    seed_live(project, [live_tab("tb1", "Orquestador", "t1", app=None)])
+
+    assert project.module.status(as_json=True) == 0
+
+    role = status_roles(capsys)[0]
+    assert role["state"] == "down"
+    assert role["detail"] == "no agent (shell)"
 
 
 def test_status_notes_a_renamed_tab_without_failing(project, capsys):
@@ -633,8 +776,10 @@ def test_the_tokens_degrade_per_role_not_per_command(project, pi_agent, capsys):
         "worker_1": {"name": "Worker 1", "tab_id": "tb2",
                      "terminal_id": "t2", "pane_id": "p2", "app": "pi",
                      "pid": 501, "session_id": absent}})
-    seed_live(project, [live_tab("tb1", "Orquestador", "t1", pid=500),
-                        live_tab("tb2", "Worker 1", "t2", pid=501)])
+    seed_live(project, [live_tab("tb1", "Orquestador", "t1", pid=500,
+                                 session=known),
+                        live_tab("tb2", "Worker 1", "t2", pid=501,
+                                 session=absent)])
     write_transcript(pi_agent, known, model="deepseek-v4.1-flash", total=473271,
                      presence=presence_block(contextPct=47, contextTokens=473271,
                                              contextWindow=1000000))
@@ -661,7 +806,8 @@ def test_status_says_which_source_is_missing_for_the_tokens(project, pi_agent, c
         "worker_1": {"name": "Worker 1", "tab_id": "tb2", "terminal_id": "t2",
                      "pane_id": "p2", "app": "pi", "pid": 501,
                      "session_id": None}})
-    seed_live(project, [live_tab("tb1", "Orquestador", "t1", pid=500),
+    seed_live(project, [live_tab("tb1", "Orquestador", "t1", pid=500,
+                                 session=known),
                         live_tab("tb2", "Worker 1", "t2", pid=501)])
 
     assert project.module.status() == 0
@@ -814,13 +960,86 @@ def test_start_fresh_uses_a_new_session_id(project):
     uuid.UUID(new_id)
 
 
-def test_start_skips_a_tab_that_already_runs_the_agent(project):
+def test_start_skips_a_tab_that_already_runs_the_agent(project, capsys):
+    """The recorded conversation is in the tab: nothing to do, nothing to close."""
     start_registry(project)
     seed_bootstrap_file(project)
-    seed_live(project, [live_tab("tb1", "Orquestador", "t1", app="pi", pid=500)])
+    seed_live(project, [live_tab("tb1", "Orquestador", "t1", pid=500,
+                                 session=SESSION)])
 
     assert project.module.start(timeout=0.5, interval=0.01) == 0
     assert "hc_sent" not in project.read_state()
+    assert "already running" in capsys.readouterr().out
+    assert project.options_for("tab.close") == []
+    assert project.options_for("tab.new") == []
+
+
+def test_start_leaves_alone_a_tab_another_pi_session_occupies(project, capsys):
+    """S4: a rule never deletes a conversation; the human is told the way back.
+
+    The career-ops case: the role's tab holds a Pi, and that Pi is not the
+    conversation the registry recorded. Closing the tab would delete live work
+    to satisfy a verdict, so `start` reports what it found and stops.
+    """
+    other = "01a21214-4e63-7118-9a50-74009be0c4b9"
+    start_registry(project, pid=500)
+    seed_bootstrap_file(project)
+    seed_live(project, [live_tab("tb1", "Orquestador", "t1", pid=777,
+                                 session=other)])
+    before = registry_bytes(project)
+
+    assert project.module.start(timeout=0.2, interval=0.01) == 1
+
+    err = capsys.readouterr().err
+    assert f"the session changed: {SESSION} → {other}" in err
+    assert "torcha start orchestrator --recreate" in err
+    assert project.options_for("tab.close") == []      # la tab no se toca
+    assert project.options_for("tab.new") == []
+    assert registry_bytes(project) == before
+    assert "hc_sent" not in project.read_state()
+
+
+def test_start_leaves_alone_a_tab_a_hand_started_pi_occupies(project, capsys):
+    """The failure itself: `pi` typed by hand, no `--session-id`, no bootstrap.
+
+    `start` used to read that as "an agent runs here" and skip the tab, which is
+    how a role ended up never resuming its recorded session.
+    """
+    start_registry(project, pid=500)
+    seed_bootstrap_file(project)
+    seed_live(project, [live_tab("tb1", "Orquestador", "t1", pid=777,
+                                 fg=["pi"])])
+
+    assert project.module.start(timeout=0.2, interval=0.01) == 1
+
+    err = capsys.readouterr().err
+    assert f"the session changed: {SESSION} → none" in err
+    assert "torcha start orchestrator --recreate" in err
+    assert project.options_for("tab.close") == []
+    assert project.options_for("tab.new") == []
+
+
+def test_start_recreate_is_the_explicit_way_to_take_the_tab_back(project, capsys):
+    """S4: `--recreate` is the human's choice, so it still closes and reopens.
+
+    The replacement resumes the recorded session: the tab that was holding a
+    stranger comes back as the role's conversation, not as a third one.
+    """
+    other = "01a21214-4e63-7118-9a50-74009be0c4b9"
+    start_registry(project, pid=500)
+    seed_bootstrap_file(project)
+    seed_live(project, [live_tab("tb1", "Orquestador", "t1", pid=777,
+                                 session=other)])
+
+    assert project.module.start(timeout=0.2, interval=0.01, recreate=True) == 0
+
+    assert [opts["id"] for opts in project.options_for("tab.close")] == ["tb1"]
+    created = project.options_for("tab.new")
+    assert created and SESSION in created[0]["argv"]
+    entry = project.registry()["herdr"]["tabs"]["orchestrator"]
+    assert entry["session_id"] == SESSION
+    assert entry["terminal_id"] != "t1"
+    assert "resumed" in capsys.readouterr().out
 
 
 def test_start_refuses_to_type_into_something_that_is_not_a_shell(project):
@@ -1037,8 +1256,10 @@ def test_start_does_not_read_the_prompt_of_a_role_that_already_runs(
                      "terminal_id": "t2", "pane_id": "p2",
                      "app": "pi", "pid": 501, "session_id": SESSION},
     })
-    seed_live(project, [live_tab("tb1", "Orquestador", "t1", app="pi", pid=500),
-                        live_tab("tb2", "Worker 1", "t2", app="pi", pid=501)])
+    seed_live(project, [live_tab("tb1", "Orquestador", "t1", pid=500,
+                                 session=SESSION),
+                        live_tab("tb2", "Worker 1", "t2", pid=501,
+                                 session=SESSION)])
     module = sys.modules[project.module.team.__name__]
     real = module.bootstrap_disagreement
     read = []

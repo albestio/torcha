@@ -80,7 +80,9 @@ def main() -> int:
             child.add_argument("--fresh", action="store_true",
                                help="A new session instead of resuming the existing one.")
             child.add_argument("--recreate", action="store_true",
-                               help="Recreate the tabs that have been closed.")
+                               help="Recreate the tabs that have been closed, or "
+                                    "that run a Pi which is not the role's "
+                                    "recorded session.")
     handoff_parser = sub.add_parser("handoff", help="Handoff documents.")
     handoff_parser.add_argument("--project", metavar="PATH", default=argparse.SUPPRESS,
                                 help="Project directory (the current one by default).")

@@ -17,7 +17,7 @@ from ..herdr import (create_tab, get_spaces, parse_json_output, run_app,
 from ..live import own_tab
 from ..output import log, note
 from ..registry import load_registry, save_registry
-from ..team import Snapshot, launch_plan
+from ..team import Snapshot, launch_plan, session_changed
 
 
 def _park_and_focus(wanted: str | None, entries: dict) -> None:
@@ -191,11 +191,24 @@ def start(role: str | None = None, fresh: bool = False, timeout: float = 60.0,
                 f"{'session resumed' if plan.resumed else 'new session'}")
             started += 1
             continue
-        if foregrounds.runs_agent(terminal):
+        changed = session_changed(entry, foregrounds, terminal)
+        if changed is None and foregrounds.runs_agent(terminal):
             log(f"{key}: already running")
             skipped += 1
             continue
-        if not foregrounds.is_shell(terminal):
+        # A tab can hold a Pi that is not this role: a `pi` started by hand
+        # carries no `--session-id` at all, so "an agent runs here" is not "the
+        # role runs here". Nothing is closed for that (S4): closing the tab would
+        # delete a live conversation to satisfy a verdict. The run reports what it
+        # found and names the way back; `--recreate` is the explicit choice, and
+        # only then is the tab replaced.
+        if changed is not None:
+            if not recreate:
+                note(f"{key}: {changed}; the tab is left alone. Run "
+                     f"'torcha start {key} --recreate' to bring the role back.")
+                failed += 1
+                continue
+        elif not foregrounds.is_shell(terminal):
             note(f"{key}: the terminal is not a shell; nothing is sent blindly.")
             failed += 1
             continue

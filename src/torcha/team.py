@@ -27,17 +27,23 @@ The verdict asks the terminal's foreground, and only that. `app` from
 `herdr-app ls` is a claim the workspace makes about a tab -- on 2026-12-02
 `tabcabin`'s porteador tab claimed `pi` over a `/usr/bin/bash` -- so it is never
 consulted: a role is alive when the program in the terminal's foreground is the
-configured executable. The price is one herdr-core read per terminal, which
-`Snapshot` pays once per run and never once per role.
+configured executable **and** that program runs the conversation the registry
+recorded. The executable alone is not the role: `torcha` launches every agent
+with `--session-id <uuid>`, so the running conversation is readable from the
+same answer, and a `pi` somebody started by hand in the role's tab carries none.
+The price is one herdr-core read per terminal, which `Snapshot` pays once per run
+and never once per role.
 
 That read is also the only place the question is asked. `Foregrounds` owns the
-three questions a run asks about one terminal -- does its foreground run the
-configured executable, is it a shell, which pid is in it -- and answers all three
-from one `hc get`, so a command that needs two of them pays for one. `herdr.py`
-keeps the parsers that read an answer (`foreground_process`, `argv_runs`,
-`argv_is_shell`) and the reads that must be fresh (`terminal_info`, `wait_for_agent`,
-which polls a world that is changing); it no longer exports a second decision
-about a terminal's foreground.
+questions a run asks about one terminal -- does its foreground run the configured
+executable, is it a shell, which pid is in it, which session it carries -- and
+answers all of them from one `hc get`, so a command that needs two of them pays
+for one. `herdr.py` keeps the parsers that read an answer (`foreground_process`,
+`argv_runs`, `argv_is_shell`) and the reads that must be fresh (`terminal_info`,
+`wait_for_agent`, which polls a world that is changing); it no longer exports a
+second decision about a terminal's foreground. The `--session-id` parser lives
+here, beside the rule that obeys it, because which session a foreground runs is
+the verdict's question and `herdr.py` reads the answer without owning it.
 
 A known second truth, left standing on purpose: `live.LiveTab.has_agent` still
 answers `bool(app)` for the discovery and proposal loops. Routing those through
@@ -93,12 +99,13 @@ class RoleState:
 class Foregrounds:
     """The questions one run asks about terminal foregrounds, asked once each.
 
-    One terminal answers three questions in a run: does the program in its
+    One terminal answers four questions in a run: does the program in its
     foreground run the configured executable, is that program an interactive
-    shell, and which pid is in it. Every one of them is read out of the same
-    `hc get`, and each of them used to buy its own: `handoff`'s notice to the
-    orchestrator paid three reads for one terminal. The answer is bought here,
-    once per terminal, and the questions are asked against it.
+    shell, which pid is in it, and which Pi session it carries. Every one of
+    them is read out of the same `hc get`, and each of them used to buy its own:
+    `handoff`'s notice to the orchestrator paid three reads for one terminal.
+    The answer is bought here, once per terminal, and the questions are asked
+    against it.
 
     Reading and deciding stay apart on purpose. `argv_runs` and `argv_is_shell`
     remain parsers in `herdr.py`, over an answer somebody else read; the decision
@@ -143,6 +150,31 @@ class Foregrounds:
         7501 looks identical, and sending text into it would type into live work.
         """
         return argv_is_shell(self.argv(terminal_id))
+
+    def session(self, terminal_id: str | None) -> str | None:
+        """The Pi session the foreground carries, from that same answer."""
+        return argv_session(self.argv(terminal_id))
+
+
+def argv_session(argv: list[str]) -> str | None:
+    """The `--session-id` an argv carries, when it carries one.
+
+    Torcha launches every agent with `--session-id <uuid>` (`pi_argv`), which is
+    what makes the running conversation readable from the argv the verdict
+    already holds. A `pi` started by hand carries none, and that absence is the
+    answer, not a missing one. Both spellings are read, because the program does
+    not promise which one a command line came in as.
+    """
+    for index, part in enumerate(argv):
+        if part.startswith("--session-id="):
+            return part.split("=", 1)[1] or None
+        if part == "--session-id":
+            following = argv[index + 1] if index + 1 < len(argv) else ""
+            if following and not following.startswith("-"):
+                return following
+            # A flag where the id should be is not an id: that is an absence.
+            return None
+    return None
 
 
 def runs_inside(foregrounds: Foregrounds, terminal_id: str | None) -> bool:
@@ -222,13 +254,43 @@ def _find_terminal(tab: dict[str, Any],
     return None
 
 
+def session_changed(entry: dict[str, Any], foregrounds: Foregrounds,
+                    terminal_id: str | None) -> str | None:
+    """The sentence for a foreground that runs another session, or None.
+
+    The executable is not yet the role: the conversation it runs has to be the
+    one the registry recorded (S2). `None` means there is nothing to compare and
+    nothing to report, in two cases that must not be confused with a match: the
+    foreground does not run the configured executable at all (a shell, or another
+    program: that is `down`, not `moved`), or the registry recorded no session.
+    The second is the legacy entry -- a registry written before sessions were
+    recorded cannot say which conversation a role should be running, so the
+    executable alone decides, exactly as it did before. A rule applied to an
+    empty record, not a hole in the rule.
+
+    One home for the comparison, so `role_state` and `start` cannot disagree
+    about what "the same conversation" means: `start` asks this before it closes
+    anything, and it closes nothing when there is a sentence here (S4).
+    """
+    if not foregrounds.runs_agent(terminal_id):
+        return None
+    recorded = entry.get("session_id")
+    if not recorded:
+        return None
+    running = foregrounds.session(terminal_id)
+    if running == recorded:
+        return None
+    return f"the session changed: {recorded} → {running or 'none'}"
+
+
 def role_state(entry: dict[str, Any], snapshot: Snapshot) -> tuple[str, str]:
     """What this role is right now, and the sentence that says why.
 
     The one verdict: `status` rules on it and `ls` reports it unchanged, so both
     always agree about what a state means. It reads the program in the terminal's
-    foreground and the pid herdr-core reports. It does not read `app`: that is
-    the workspace's claim about a tab, and a claim is not a process.
+    foreground, the `--session-id` it carries and the pid herdr-core reports. It
+    does not read `app`: that is the workspace's claim about a tab, and a claim
+    is not a process.
     """
     if snapshot.space is None:
         return RoleState.MISSING, "the space no longer exists"
@@ -254,6 +316,13 @@ def role_state(entry: dict[str, Any], snapshot: Snapshot) -> tuple[str, str]:
                   if foregrounds.is_shell(terminal_id)
                   else f"no agent ({os.path.basename(argv[0])})")
         return RoleState.DOWN, detail
+
+    # The conversation is checked before the pid, so two differences -- another
+    # session and another pid -- can never hide the one that decides what the
+    # role is; the sentence names whichever difference was found.
+    changed = session_changed(entry, foregrounds, terminal_id)
+    if changed is not None:
+        return RoleState.MOVED, changed
 
     live = foregrounds.pid(terminal_id)
     recorded = entry.get("pid")

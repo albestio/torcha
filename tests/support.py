@@ -617,13 +617,23 @@ def write_registry(project, space="sp01", tabs=None, status="ready"):
     return payload
 
 
-def live_tab(tab_id_value, name, terminal, app="pi", pid=None, fg=None):
+def live_tab(tab_id_value, name, terminal, app="pi", pid=None, fg=None,
+             session=None):
     """A live tab. `fg` is the argv in the terminal's foreground, when a test
     needs it to differ from what `app` claims: the two are separable on purpose
-    (see `FAKE_HC`), and a test that only wants the usual case omits it."""
+    (see `FAKE_HC`), and a test that only wants the usual case omits it.
+
+    `session` is the sugar for the usual case now that the verdict reads the
+    conversation and not only the executable: the argv torcha launches, with
+    `--session-id <that id>`. Omitting both leaves the default `[\"pi\"]`, which
+    is a Pi started by hand -- the state no command repairs, and a state a test
+    asks for on purpose rather than by accident.
+    """
     terminal_view = {"terminal": terminal, "pane": "p", "cwd": None,
                      "app": app, "status": "idle" if app else None,
                      "pid": pid}
+    if session is not None:
+        fg = ["pi", "--session-id", session]
     if fg is not None:
         terminal_view["fg_argv"] = list(fg)
     return {"id": tab_id_value, "name": name, "active": False,
@@ -745,10 +755,19 @@ def write_transcript(agent_dir, session_id, *, model="test-model", total=176283,
 
 
 def one_role(project, *, session_id=None, pid=500):
+    """One adopted role, alive: the foreground carries the recorded session.
+
+    A role whose session the registry recorded is running the argv torcha
+    launched, `--session-id` included, so that is what the fake foreground says.
+    A test that wants a hand-started `pi` -- no `--session-id` at all -- seeds its
+    own tab with `fg=["pi"]`, because that state is the subject of a test and
+    never the background.
+    """
     write_registry(project, tabs={"orchestrator": {
         "name": "Orquestador", "tab_id": "tb1", "terminal_id": "t1",
         "pane_id": "p1", "app": "pi", "pid": pid, "session_id": session_id}})
-    seed_live(project, [live_tab("tb1", "Orquestador", "t1", pid=pid)])
+    seed_live(project, [live_tab("tb1", "Orquestador", "t1", pid=pid,
+                                 session=session_id)])
 
 
 def status_roles(capsys):
@@ -853,16 +872,25 @@ def parking_space(project, caller_index=1, dead="orchestrator", lead=None,
     state = {"spaces": [space], "calls": []}
     if tab_new_position is not None:
         state["tab_new_position"] = tab_new_position
-    project.state.write_text(json.dumps(state))
-    seed_bootstrap_file(project)
-    write_registry(project, tabs={
+    entries = {
         "orchestrator": {"name": "Orquestador", "tab_id": "tb-01",
                          "terminal_id": "t-01", "pane_id": "p-01",
                          "app": None, "pid": None, "session_id": SESSION},
         "worker_1": {"name": "Worker 1", "tab_id": "tb-02",
                      "terminal_id": "t-02", "pane_id": "p-02",
                      "app": "pi", "pid": os.getpid(), "session_id": SESSION},
-    })
+    }
+    # Todo rol cuyo agente sigue vivo corre la sesión que el registro grabó: este
+    # escenario mide el aparcado de la tab, no el veredicto, y un `pi` a secas
+    # aquí sería justo el caso que `start` deja en paz en vez de arrancar.
+    for entry in entries.values():
+        terminal = next(tab["terminals"][0] for tab in space["tabs"]
+                        if tab["id"] == entry["tab_id"])
+        if terminal["app"]:
+            terminal["fg_argv"] = ["pi", "--session-id", entry["session_id"]]
+    project.state.write_text(json.dumps(state))
+    seed_bootstrap_file(project)
+    write_registry(project, tabs=entries)
     return space, caller
 
 
@@ -1334,9 +1362,18 @@ def ls_registry_tabs():
 
 
 def ls_live_tabs():
-    return [live_tab("tb1", "Orquestador", "t1", pid=500),
+    """The live world the five-state table reads: each tab runs what was recorded.
+
+    The two tabs whose foreground the table rules on carry the recorded
+    `--session-id`, so the table still says `alive` and `moved` for the reasons it
+    was written for (a pid that changed, a shell with no agent) and not because a
+    bare `pi` was mistaken for the role's conversation.
+    """
+    return [live_tab("tb1", "Orquestador", "t1", pid=500,
+                     session="01a1f453-0174-7369"),
             live_tab("tb2", "Worker 1", "t2", app=None),
-            live_tab("tb3", "Worker 3", "t3", pid=777)]
+            live_tab("tb3", "Worker 3", "t3", pid=777,
+                     session="03c3c3c3-3333-4333")]
 
 
 def ls_rows(stdout):

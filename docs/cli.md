@@ -365,6 +365,14 @@ usage: torcha discover [-h] [--project PATH] [--live] [--json]
 Compare the registry with what Herdr reports now, and add per role the newest
 handoff, the drift since it, and the tokens the role's last turn used.
 
+A role is `alive` when the program in its terminal's foreground is the
+configured executable **and** carries the `--session-id` the registry recorded.
+The executable alone is not the role: a `pi` somebody started by hand in the
+role's tab runs another conversation, or one with no id at all, and is reported
+as `moved` with the difference in the detail — `the session changed: <recorded>
+→ <running>`, or `→ none`. A registry entry with no recorded session has nothing
+to compare, so the executable alone decides for it, as it always did.
+
 ```text
 usage: torcha status [-h] [--project PATH] [--json]
 ```
@@ -478,13 +486,31 @@ usage: torcha start [-h] [--project PATH] [--fresh] [--recreate] [role]
 | `--project` | `--project PATH`, the project directory to act on; the current one by default. Shared by every command (see above). |
 | `role` | Start only this role. Optional: without it every registered role is visited. A role that is not in the registry is a failure, exit 1. |
 | `--fresh` | A new session instead of resuming the recorded one. It decides between the two on both paths that create a tab: replacing the tab of a role whose agent died, and `--recreate`. |
-| `--recreate` | Recreate the tabs that have been closed. Without it a missing tab is reported as a failure naming the flag, and nothing is created. The parser accepts it together with `--fresh`; the pair means "recreate the tab and start a new session". |
+| `--recreate` | Recreate the tabs that have been closed, and replace a tab whose foreground runs a Pi that is not the role's recorded session. Without it a missing tab, or a tab holding another conversation, is reported as a failure naming the flag, and nothing is closed or created. The parser accepts it together with `--fresh`; the pair means "recreate the tab and start a new session". |
 
 Both paths that launch compare the prompt on disk with what `pi.bootstrap`
 renders: a role whose file holds another mode's text, or has no file at all, is
 refused — naming the file and the mode it was written with — and nothing is
 closed, created or written. `torcha init` reconciles the file; with
 `pi.bootstrap: "none"` no session is launched, so nothing is compared.
+
+### A tab that holds another conversation
+
+`start` decides whether a role is running by the same evidence `status` uses: the
+configured executable in the terminal's foreground **and** the `--session-id` it
+carries. A `pi` started by hand in the role's tab carries no `--session-id`, and
+one started elsewhere carries another one; either way the role's recorded session
+is not the conversation in front of the human, and the tab is **left alone**:
+
+```text
+[torcha] orchestrator: the session changed: 11111111-1111-4111-8111-111111111111 → none; the tab is left alone. Run 'torcha start orchestrator --recreate' to bring the role back.
+```
+
+Closing the tab would delete live work to satisfy a verdict, so the run reports
+what it found, names the way back, and exits 1. `torcha start <role> --recreate`
+is the explicit choice: it closes the tab and opens it again on the recorded
+session. A registry entry with no recorded session has nothing to compare, so the
+executable alone decides for it and the tab is skipped as already running.
 
 ### After the run
 
@@ -513,8 +539,8 @@ exit code: the roles are already started by then.
 
 | Code | Meaning |
 | --- | --- |
-| 0 | No role reported a problem. A role already running is counted as skipped, and skipping is not a failure. |
-| 1 | At least one role failed: a tab or terminal missing without `--recreate`, a terminal that is not a shell, a bootstrap file that does not hold the configured mode, a tab that could not be created, an agent that did not appear in time, a role that is not in the registry, a space the registry names but Herdr no longer has, or a live workspace that could not be read at all. |
+| 0 | No role reported a problem. A role already running the session the registry recorded is counted as skipped, and skipping is not a failure. |
+| 1 | At least one role failed: a tab or terminal missing without `--recreate`, a tab whose foreground runs a different Pi session than the recorded one (reported and left alone, never closed without `--recreate`), a terminal that is not a shell, a bootstrap file that does not hold the configured mode, a tab that could not be created, an agent that did not appear in time, a role that is not in the registry, a space the registry names but Herdr no longer has, or a live workspace that could not be read at all. |
 | 2 | Usage error. |
 
 ## `torcha recover`
