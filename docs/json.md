@@ -33,9 +33,10 @@ covers only what a command prints.
 | `torcha ls --json` | always, once `agents.json` was read | yes |
 | `torcha doctor --json` | always | yes |
 | `torcha templates --json` | only when at least one template was found | no |
+| `torcha save --json` | always, once the pinned set was read and the snapshot written | no (nothing is written, and no payload, when the pinned set cannot be read or is empty) |
 | `torcha handoff validate --json` | always, once the file was read | yes |
 
-`--json` is **not** a global flag. It exists on exactly those seven command
+`--json` is **not** a global flag. It exists on exactly those eight command
 lines. `torcha --json discover`, `torcha start --json`, `torcha handoff run
 --json`, `torcha rename --json`, `torcha recover --json` and `torcha migrate
 --json` are argparse usage errors: stderr, exit code 2, nothing executed, no
@@ -75,7 +76,7 @@ commands:
 
 A consumer of `init --json` should decode the first JSON value it finds rather
 than the whole stream (`json.JSONDecoder().raw_decode` over stdout is the same
-technique torcha itself uses to read `herdr-app`). The other six commands have no
+technique torcha itself uses to read `herdr-app`). The other seven commands have no
 such writer.
 
 ### Exit codes
@@ -615,6 +616,68 @@ name, skipping any file that is not a JSON object with a `tabs` list.
 
 When no template was found there is no payload: a note on stderr and exit code 1.
 
+## `torcha save --json`
+
+3 top-level fields, always all three, and they are **exactly the file that was
+written** — `$XDG_STATE_HOME/torcha/saved.json`, or
+`~/.local/state/torcha/saved.json` when that variable is unset. Nothing was read
+back from disk to build the object, so what stdout prints is what the next
+reader of the file gets.
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `written_at` | string | When the snapshot was written, ISO-8601 in UTC (`datetime.now(timezone.utc).isoformat()`), the same clock `registry.json`'s `updated_at` uses. |
+| `machine` | string | The hostname that wrote it (`socket.gethostname()`). A snapshot comes from one machine, and a pin that died and was recreated is a different terminal even under the same address. |
+| `entries` | array of object | One entry per pinned terminal, in the order `hc ls --label herdr.pinned=1 --json` reported them. |
+
+Each entry has six fields, always all six; `role` and `session_id` are `null`
+together when the terminal is nobody's role, and are never guessed.
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `address` | string | herdr-core's address of the terminal — the thing a terminal is addressed by, and the only field `resume` could launch on. Never null. |
+| `cwd` | string or null | The directory the terminal's foreground is in, as herdr-core reports it. A terminal with no foreground reports `null`. |
+| `agent` | string or null | What herdr-core calls the program in the terminal (`pi`, `bash`). It **is not** the role: an agent in a pinned terminal that is nobody's registry entry stays a terminal. |
+| `where` | string or null | herdr-core's human locator for the terminal (`<space> / <tab>`), kept because it is what the human recognises, never parsed. |
+| `role` | string or null | The role **key** whose registry entry in that `cwd`'s project records this exact `terminal_id`. `null` when the `cwd` is not a torcha project, or no entry of its registry names this terminal. |
+| `session_id` | string or null | The `session_id` of that same registry entry; `null` when the entry recorded none. Never a session id read from the terminal's argv. |
+
+The per-terminal narration of a human run — `role worker_1 of project other,
+session 1111…` and `terminal only: not a torcha project` — goes to stderr under
+`--json`, as does the final `N pinned terminal(s) saved to <path>` line, so
+stdout holds the object and nothing else.
+
+```json
+{
+  "written_at": "2026-12-03T09:15:42.117000+00:00",
+  "machine": "ana-laptop",
+  "entries": [
+    {
+      "address": "t1q",
+      "cwd": "/home/ana/projects/career-ops",
+      "agent": "pi",
+      "where": "career-ops / Coach",
+      "role": "orchestrator",
+      "session_id": "01a1f453-0174-7369-9a50-74009be0c4b9"
+    },
+    {
+      "address": "t2b",
+      "cwd": "/home/ana/notes",
+      "agent": "bash",
+      "where": "notes / shell",
+      "role": null,
+      "session_id": null
+    }
+  ]
+}
+```
+
+An answer with no pinned terminals, `hc` missing from `PATH`, and a
+`hc ls --label herdr.pinned=1 --json` that failed or answered something that is
+not a list of terminals are all failures with **no payload**: stderr carries
+`[torcha] ERROR: <reason>`, the exit code is 1, and no file is written — an
+empty snapshot would be read as "there was nothing pinned" later.
+
 ## `torcha handoff validate --json`
 
 3 top-level fields, always all three.
@@ -730,6 +793,12 @@ failure in band; `status` fails with no payload, and `status.registry` has no
 `handoff validate`'s `path` is the argument echoed back unchanged;
 `templates[].path` and `candidates[].path` are absolute paths inside the package
 or the project.
+
+**`save.entries[].agent` is not a role, and `role` is not a name.** The `agent`
+field is herdr-core's name for the program in the terminal, and a pinned `pi`
+that is nobody's registry entry is stored with `role: null`. The `role` field is
+a key from that project's `registry.json`, so it matches `status.roles[].role`
+and `ls.roles[].key` — when the project's registry was readable at save time.
 
 **`app` is never null in `init.outside_team` and can be null in
 `ls.undeclared`.** The two lists answer a similar question — which live tabs are

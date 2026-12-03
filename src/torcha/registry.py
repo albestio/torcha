@@ -51,16 +51,25 @@ def save_registry(registry: dict[str, Any]) -> None:
     write_json_atomic(project.REGISTRY_FILE, registry)
 
 
+def read_registry_file(path: Path) -> dict[str, Any]:
+    """The registry at that path, or the reason it cannot be read.
+
+    The path is a parameter because the registry of *another* project is also
+    read (`save` asks each pinned terminal's own project who its role is), and
+    one reader keeps every answer about a registry identical.
+    """
+    if not path.exists():
+        raise TorchaError(
+            f"The registry does not exist: {path}. Run 'torcha init'.")
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise TorchaError(f"Could not read {path}: {exc}") from exc
+    if not isinstance(data, dict):
+        raise TorchaError(f"The registry is not a JSON object: {path}")
+    return data
+
+
 def load_registry() -> dict[str, Any]:
     """Read the registry, or fail with the reason it cannot be read."""
-    if not project.REGISTRY_FILE.exists():
-        raise TorchaError(
-            f"The registry does not exist: {project.REGISTRY_FILE}. Run 'torcha init'.")
-    try:
-        data = json.loads(project.REGISTRY_FILE.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as exc:
-        raise TorchaError(
-            f"Could not read {project.REGISTRY_FILE}: {exc}") from exc
-    if not isinstance(data, dict):
-        raise TorchaError(f"The registry is not a JSON object: {project.REGISTRY_FILE}")
-    return data
+    return read_registry_file(project.REGISTRY_FILE)

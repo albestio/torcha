@@ -15,6 +15,7 @@ from .commands.ls import ls
 from .commands.migrate import migrate
 from .commands.recover import recover as recover_command
 from .commands.rename import rename
+from .commands.save import save
 from .commands.start import start
 from .commands.status import status
 from .commands.templates import templates
@@ -41,6 +42,7 @@ def main() -> int:
         ("recover", "Ask a running agent to catch up without replacing its session."),
         ("rename", "Rename a role's tab."),
         ("templates", "List the bundled teams."),
+        ("save", "Snapshot the pinned terminals outside every project."),
     ):
         child = sub.add_parser(name, help=help_text)
         if name == "init":
@@ -62,6 +64,10 @@ def main() -> int:
         if name == "templates":
             child.add_argument("--json", action="store_true",
                                help="JSON output for scripts.")
+        if name == "save":
+            child.add_argument("--json", action="store_true",
+                               help="JSON output for scripts: the snapshot that "
+                                    "was written.")
         if name in ("status", "ls"):
             child.add_argument("--json", action="store_true",
                                help="JSON output for scripts.")
@@ -145,6 +151,9 @@ def main() -> int:
     elif args.command == "templates":
         def call():
             return templates(as_json=getattr(args, "json", False))
+    elif args.command == "save":
+        def call():
+            return save(as_json=getattr(args, "json", False))
     elif args.command == "rename":
         def call():
             return rename(args.role, args.name)

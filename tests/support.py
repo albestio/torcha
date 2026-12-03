@@ -263,15 +263,32 @@ def main(argv):
         print(json.dumps({"ok": True}))
         return 0
 
-    if argv == ["ls"]:
+    if argv[:1] == ["ls"]:
         if state.get("hc_down"):
             _save(state)
             print(json.dumps({"error": "core not running"}))
             return 1
+        # `hc ls --label key=value` filters by the label on the terminal, which
+        # is how the pin is read from outside (`--json` is accepted and changes
+        # nothing here: this fake always answers JSON).
+        wanted = None
+        rest = list(argv[1:])
+        while rest:
+            token = rest.pop(0)
+            if token == "--json":
+                continue
+            if token == "--label" and rest:
+                wanted = rest.pop(0)
+            elif token.startswith("--label="):
+                wanted = token[len("--label="):]
+        key, _, value = (wanted or "").partition("=")
         terminals = []
         for space in state["spaces"]:
             for tab in space["tabs"]:
                 for terminal in tab["terminals"]:
+                    labels = terminal.get("labels") or {}
+                    if wanted and labels.get(key) != value:
+                        continue
                     terminals.append({
                         "address": terminal["terminal"],
                         "cwd": terminal.get("cwd"),
@@ -280,6 +297,9 @@ def main(argv):
                         "where": "%s / %s" % (space.get("name"), tab.get("name")),
                     })
         _save(state)
+        if state.get("hc_ls_not_json"):
+            print("herdr-core: 3 terminals")
+            return 0
         print(json.dumps({"terminals": terminals}))
         return 0
 
@@ -368,6 +388,7 @@ def main(argv):
                     fg = terminal.get("fg_argv") or (
                         ["pi"] if running else ["/usr/bin/bash"])
                     print(json.dumps({"address": argv[1],
+                                      "labels": terminal.get("labels") or {},
                                       "foreground": {"name": fg[0],
                                                      "pid": terminal.get("pid"),
                                                      "argv": fg},
@@ -401,6 +422,7 @@ def load_modules():
     import torcha.commands.migrate
     import torcha.commands.recover
     import torcha.commands.rename
+    import torcha.commands.save
     import torcha.commands.start
     import torcha.commands.status
     import torcha.commands.templates
@@ -445,6 +467,8 @@ def load_modules():
         recover=torcha.commands.recover.recover,
         recover_module=torcha.commands.recover,
         rename=torcha.commands.rename.rename,
+        save=torcha.commands.save.save,
+        save_module=torcha.commands.save,
         templates=torcha.templates,
         templates_command=torcha.commands.templates.templates,
         doctor=torcha.commands.doctor.doctor,
@@ -618,7 +642,7 @@ def write_registry(project, space="sp01", tabs=None, status="ready"):
 
 
 def live_tab(tab_id_value, name, terminal, app="pi", pid=None, fg=None,
-             session=None):
+             session=None, cwd=None, pinned=False):
     """A live tab. `fg` is the argv in the terminal's foreground, when a test
     needs it to differ from what `app` claims: the two are separable on purpose
     (see `FAKE_HC`), and a test that only wants the usual case omits it.
@@ -636,8 +660,36 @@ def live_tab(tab_id_value, name, terminal, app="pi", pid=None, fg=None,
         fg = ["pi", "--session-id", session]
     if fg is not None:
         terminal_view["fg_argv"] = list(fg)
+    if cwd is not None:
+        terminal_view["cwd"] = cwd
+    # The pin is a label on the terminal in herdr-core, not a field of
+    # `herdr-app ls`: `hc ls --label herdr.pinned=1` is what reports it.
+    if pinned:
+        terminal_view["labels"] = {"herdr.pinned": "1"}
     return {"id": tab_id_value, "name": name, "active": False,
             "terminals": [terminal_view]}
+
+
+def other_project(directory, roles, *, name=None):
+    """A second torcha project on disk: its agents.json and its registry.
+
+    `roles` maps a role key to the registry entry that records it, so a test
+    can say whether a pinned terminal is one of that project's roles without
+    this helper knowing anything about save.
+    """
+    data = directory / ".torcha"
+    data.mkdir(parents=True, exist_ok=True)
+    (data / "agents.json").write_text(json.dumps({
+        "schema": 1,
+        "pi": {"executable": "pi", "bootstrap": "greet"},
+        "tabs": [{"key": key, "name": key.replace("_", " ").title()}
+                 for key in roles],
+    }))
+    (data / "registry.json").write_text(json.dumps({
+        "status": "ready",
+        "herdr": {"space_id": "sp01", "tabs": roles},
+    }))
+    return directory
 
 
 def status_space(space_id_value, tabs):

@@ -12,10 +12,12 @@ from __future__ import annotations
 import json
 import os
 import re
+import socket
 import subprocess
 import sys
 import time
 import uuid
+from datetime import datetime
 from pathlib import Path
 
 import pytest
@@ -51,6 +53,7 @@ from support import (
     no_author_anywhere,
     notice_sends,
     one_role,
+    other_project,
     parking_space,
     pinned_repository,
     presence_block,
@@ -3675,3 +3678,190 @@ def test_match_tab_entry_is_asked_from_live_not_from_a_command(project):
     entry = sys.modules["torcha.live"].match_tab_entry
     for name in ("torcha.commands.init", "torcha.commands.init_launch"):
         assert sys.modules[name].match_tab_entry is entry, name
+
+
+# --- save -------------------------------------------------------------------
+
+
+@pytest.fixture
+def state_home(tmp_path, monkeypatch):
+    """An XDG state home inside the test: no run of `save` reaches this machine."""
+    directory = tmp_path / "xdg-state"
+    monkeypatch.setenv("XDG_STATE_HOME", str(directory))
+    return directory
+
+
+def three_pinned(project, tmp_path):
+    """Three pinned terminals: one role of a project, a stranger, and a lost one.
+
+    `other` is a second torcha project whose registry records `worker_1` in the
+    terminal `t-role`. `notes` is a directory that is not a torcha project at
+    all, and `t-unrecorded` works in `other` without being any of its roles: the
+    three facts `save` has to keep apart.
+    """
+    other = other_project(tmp_path / "other", {"worker_1": {
+        "name": "Worker 1", "tab_id": "tb9", "terminal_id": "t-role",
+        "pane_id": "p9", "session_id": SESSION}})
+    notes = tmp_path / "notes"
+    notes.mkdir()
+    seed_live(project, [
+        live_tab("tb1", "Worker 1", "t-role", cwd=str(other), pinned=True),
+        live_tab("tb2", "Notes", "t-notes", app=None, cwd=str(notes), pinned=True),
+        live_tab("tb3", "Unrecorded", "t-unrecorded", cwd=str(other), pinned=True),
+    ])
+    return other, notes
+
+
+def saved_snapshot(state_home):
+    return json.loads((state_home / "torcha" / "saved.json").read_text())
+
+
+def test_save_stores_the_role_and_session_of_a_pinned_terminal(project, tmp_path,
+                                                               capsys, state_home):
+    """S1: the registry of the terminal's own project names the role and session."""
+    other, _notes = three_pinned(project, tmp_path)
+
+    assert project.module.save() == 0
+    out = capsys.readouterr().out
+
+    entries = {entry["address"]: entry for entry in saved_snapshot(state_home)["entries"]}
+    assert entries["t-role"] == {
+        "address": "t-role", "cwd": str(other), "agent": "pi",
+        "where": "proj / Worker 1", "role": "worker_1", "session_id": SESSION}
+    assert f"role worker_1 of project other, session {SESSION}" in out
+    assert "3 pinned terminal(s) saved to" in out
+
+
+def test_a_pinned_terminal_outside_torcha_is_stored_as_a_plain_terminal(
+        project, tmp_path, capsys, state_home):
+    """S3: a cwd that is not a torcha project gets no role and no session."""
+    _other, notes = three_pinned(project, tmp_path)
+
+    assert project.module.save() == 0
+    out = capsys.readouterr().out
+
+    entries = {entry["address"]: entry for entry in saved_snapshot(state_home)["entries"]}
+    assert entries["t-notes"]["cwd"] == str(notes)
+    assert entries["t-notes"]["role"] is None
+    assert entries["t-notes"]["session_id"] is None
+    assert "terminal only: not a torcha project" in out
+
+
+def test_a_pinned_terminal_no_role_records_stores_no_role(project, tmp_path,
+                                                          capsys, state_home):
+    """S3: a torcha project is not enough; the registry must name this terminal."""
+    three_pinned(project, tmp_path)
+
+    assert project.module.save() == 0
+    out = capsys.readouterr().out
+
+    entries = {entry["address"]: entry for entry in saved_snapshot(state_home)["entries"]}
+    assert entries["t-unrecorded"]["role"] is None
+    assert entries["t-unrecorded"]["session_id"] is None
+    assert "terminal only: no role of other records this terminal" in out
+
+
+def test_a_project_without_a_registry_stores_the_terminal_only(project, tmp_path,
+                                                               capsys, state_home):
+    """A project that never launched has no registry: still no invented role."""
+    fresh = tmp_path / "fresh"
+    (fresh / ".torcha").mkdir(parents=True)
+    (fresh / ".torcha" / "agents.json").write_text(json.dumps(
+        {"tabs": [{"key": "orchestrator", "name": "Orchestrator"}]}))
+    seed_live(project, [live_tab("tb1", "Fresh", "t-fresh", cwd=str(fresh),
+                                 pinned=True)])
+
+    assert project.module.save() == 0
+    out = capsys.readouterr().out
+
+    entry = saved_snapshot(state_home)["entries"][0]
+    assert entry["role"] is None and entry["session_id"] is None
+    assert "terminal only: The registry does not exist" in out
+
+
+def test_the_snapshot_is_written_where_xdg_state_home_says(project, tmp_path,
+                                                           capsys, state_home):
+    """S2: the snapshot lives outside every project, because the pins span them."""
+    three_pinned(project, tmp_path)
+
+    assert project.module.save() == 0
+    out = capsys.readouterr().out
+
+    path = state_home / "torcha" / "saved.json"
+    snapshot = saved_snapshot(state_home)
+    assert datetime.fromisoformat(snapshot["written_at"]).tzinfo is not None
+    assert snapshot["machine"] == socket.gethostname()
+    assert [entry["address"] for entry in snapshot["entries"]] == [
+        "t-role", "t-notes", "t-unrecorded"]
+    assert str(path) in out
+    assert not (project.root / ".torcha" / "saved.json").exists()
+    # Written by the repository's atomic writer: no temp file survives it.
+    assert [item.name for item in path.parent.iterdir()] == ["saved.json"]
+
+
+def test_the_snapshot_defaults_to_local_state_under_home(project, monkeypatch,
+                                                         tmp_path):
+    """S2: with XDG_STATE_HOME unset, `~/.local/state/torcha/saved.json`."""
+    monkeypatch.delenv("XDG_STATE_HOME", raising=False)
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+
+    assert project.module.paths.saved_snapshot_file() == (
+        tmp_path / "home" / ".local" / "state" / "torcha" / "saved.json")
+
+
+def test_save_json_prints_the_snapshot_and_narrates_on_stderr(
+        project, tmp_path, capsys, state_home):
+    """`--json`: one object on stdout, exactly the file, and the why on stderr."""
+    three_pinned(project, tmp_path)
+
+    assert project.module.save(as_json=True) == 0
+    captured = capsys.readouterr()
+
+    assert json.loads(captured.out) == saved_snapshot(state_home)
+    assert "role worker_1 of project other" in captured.err
+    assert "term-in" not in captured.out  # no prose in the object
+
+
+def test_save_asks_herdr_core_for_the_pin_label(project, tmp_path, capsys,
+                                                state_home):
+    """S1: the pin is read through the existing transport, with that exact argv."""
+    three_pinned(project, tmp_path)
+
+    assert project.module.save() == 0
+    capsys.readouterr()
+
+    reads = [call for call in project.read_state()["hc_calls"]
+             if call[:1] == ["ls"]]
+    assert reads == [["ls", "--label", "herdr.pinned=1", "--json"]]
+
+
+def test_an_empty_pin_set_is_a_failure_that_writes_nothing(project, state_home):
+    """A snapshot of nothing would resume nothing, so it is not written."""
+    result = run_cli(project, "save")
+
+    assert result.returncode == 1
+    assert "no pinned terminals" in result.stderr
+    assert not (state_home / "torcha" / "saved.json").exists()
+
+
+def test_herdr_core_not_answering_is_a_reported_failure(project, state_home):
+    project.state.write_text(json.dumps({"spaces": [], "calls": [],
+                                         "hc_down": True}))
+
+    result = run_cli(project, "save")
+
+    assert result.returncode == 1
+    assert "herdr-core could not list the pinned terminals" in result.stderr
+    assert not (state_home / "torcha" / "saved.json").exists()
+
+
+def test_an_answer_that_is_not_json_is_a_reported_failure(project, state_home):
+    """`hc` speaks JSON on stdout; anything else is a failure, not an empty set."""
+    project.state.write_text(json.dumps({"spaces": [], "calls": [],
+                                         "hc_ls_not_json": True}))
+
+    result = run_cli(project, "save")
+
+    assert result.returncode == 1
+    assert "not JSON" in result.stderr
+    assert not (state_home / "torcha" / "saved.json").exists()

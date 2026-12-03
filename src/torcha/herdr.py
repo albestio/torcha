@@ -41,6 +41,62 @@ def run_hc(args: list[str]) -> subprocess.CompletedProcess:
     return subprocess.run(["hc", *args], text=True, capture_output=True, check=False)
 
 
+PIN_LABEL = "herdr.pinned"
+"""The core label that marks a terminal as pinned (Herdr's `docs/labels.md`)."""
+
+
+def pinned_terminals() -> list[dict[str, Any]]:
+    """The pinned terminals herdr-core reports, or why it could not say.
+
+    The pin is a label on the terminal, not a field of `herdr-app ls`, and it
+    dies with the terminal, so this read is the only place the live set is
+    known. It therefore fails loudly instead of answering a list it did not
+    observe: an empty answer and a broken one are different facts, and the
+    caller decides what an empty set means.
+    """
+    command = ["ls", "--label", f"{PIN_LABEL}=1", "--json"]
+    try:
+        result = run_hc(command)
+    except FileNotFoundError as exc:
+        raise TorchaError(
+            "'hc' (herdr-core) is not on PATH, so the pinned terminals cannot be "
+            "read. Install Herdr and make sure 'hc' is on PATH, then run the "
+            "command again.") from exc
+    if result.returncode != 0:
+        detail = (result.stderr or result.stdout).strip()
+        raise TorchaError(
+            "herdr-core could not list the pinned terminals: "
+            f"'hc {' '.join(command)}' returned code {result.returncode}."
+            + (f"\n{detail}" if detail else ""))
+    return _parse_pinned(result.stdout)
+
+
+def _parse_pinned(output: str) -> list[dict[str, Any]]:
+    """The terminal objects of one `hc ls` answer, or why it is not a listing."""
+    try:
+        data = json.loads(output or "")
+    except json.JSONDecodeError as exc:
+        raise TorchaError(
+            "herdr-core answered 'hc ls --label herdr.pinned=1 --json' with "
+            f"something that is not JSON: {(output or '').strip()[:300]!r}") from exc
+    terminals = data.get("terminals") if isinstance(data, dict) else data
+    if not isinstance(terminals, list):
+        raise TorchaError(
+            "The answer of 'hc ls --label herdr.pinned=1 --json' is not a list "
+            f"of terminals: {(output or '').strip()[:300]!r}")
+    found: list[dict[str, Any]] = []
+    for terminal in terminals:
+        if not isinstance(terminal, dict):
+            continue
+        address = terminal.get("address")
+        if not isinstance(address, str) or not address.strip():
+            raise TorchaError(
+                "herdr-core reported a pinned terminal with no address, so it "
+                f"cannot be saved: {terminal!r}")
+        found.append(terminal)
+    return found
+
+
 def terminal_info(terminal: str) -> dict[str, Any] | None:
     """Everything herdr-core reports about one terminal, or None."""
     try:

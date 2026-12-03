@@ -30,10 +30,10 @@ that the provider works, which only `/claude-code-status` inside Pi can say.
 ## Status
 
 Early prototype: `init`, `migrate`, `discover`, `status`, `ls`, `doctor`,
-`start`, `recover`, `rename`, `templates` and `handoff` exist, in the order
-`torcha --help` lists them. There is no memory of its own: durable knowledge
-belongs to Engram, `doctor` reports whether Pi is wired to it and `init` offers
-to do it. Do not expect stability.
+`start`, `recover`, `rename`, `templates`, `save` and `handoff` exist, in the
+order `torcha --help` lists them. There is no memory of its own: durable
+knowledge belongs to Engram, `doctor` reports whether Pi is wired to it and
+`init` offers to do it. Do not expect stability.
 
 [`docs/cli.md`](docs/cli.md) is the reference: every command, its exact usage,
 what each flag and positional does and the exit codes it can return. This README
@@ -334,6 +334,33 @@ closes, moves or focuses a tab and never writes the registry — and it does not
 replace `torcha status`, which stays the one that rules on divergence. When
 the registry or `herdr-app ls` cannot be read it prints what it can, shows `?`
 for the counts it cannot compute and exits non-zero.
+
+## Saving the pinned set
+
+In Herdr you pin the agents you supervise, across every project, and that pin is
+a label on the terminal — not a field of the workspace listing. Labels die with
+the terminal they are on, so being pinned today says nothing about tomorrow.
+`torcha save` copies the pinned set out before it can die: it reads
+`hc ls --label herdr.pinned=1 --json`, adds what torcha knows about each
+terminal, and writes one snapshot for the whole machine to
+`$XDG_STATE_HOME/torcha/saved.json` (`~/.local/state/torcha/saved.json` when that
+variable is unset). The file lives outside every project because the pins span
+projects, and it is written atomically, so a reader never sees half of it.
+
+What torcha adds is the fact herdr-core does not have: a pinned terminal whose
+`cwd` is a torcha project, whose registry records an entry with that exact
+`terminal_id`, is that project's role — its key and the session it was last
+launched with. Everything else is kept as a plain terminal, and the line says
+why: `terminal only: not a torcha project`, or
+`terminal only: no role of <project> records this terminal`. A role is never
+worked out from a tab name or a directory name, because a pinned agent and a
+pinned shell look the same from the outside and are not the same fact. The
+command launches nothing and types into nothing; `--json` prints the exact
+snapshot that was written.
+
+An answer with no pinned terminals is a failure and no file is written: a
+snapshot of nothing is not a smaller snapshot, it is one that would bring
+nothing back while hiding why.
 
 ## Asking for a handoff
 

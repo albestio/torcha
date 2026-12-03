@@ -26,8 +26,15 @@ LOCAL_FILE = TORCHA_DIR / "local.json"
 """The machine's own answers, never committed: the author among them."""
 
 
+DIR_NAME = ".torcha"
+"""The runtime data directory of a project, inside its root."""
+
+
 LEGACY_DIR_NAME = ".agentorch"
 """The runtime data directory before the rename, still present in adopted projects."""
+
+STATE_HOME_ENV = "XDG_STATE_HOME"
+"""The base of the machine's state directory; `~/.local/state` when it is unset."""
 
 
 CONFIG_FILE = TORCHA_DIR / "agents.json"
@@ -52,7 +59,7 @@ def configure_project(path: Path | None = None) -> None:
         raise TorchaError(f"The project directory does not exist: {target}")
     PROJECT_DIR = target
     PROJECT_NAME = target.name
-    TORCHA_DIR = target / ".torcha"
+    TORCHA_DIR = target / DIR_NAME
     CONFIG_FILE = TORCHA_DIR / "agents.json"
     REGISTRY_FILE = TORCHA_DIR / "registry.json"
     BOOTSTRAP_DIR = TORCHA_DIR / "bootstrap"
@@ -61,6 +68,22 @@ def configure_project(path: Path | None = None) -> None:
 def legacy_dir() -> Path:
     """The old data directory of the project being acted on."""
     return PROJECT_DIR / LEGACY_DIR_NAME
+
+
+def saved_snapshot_file() -> Path:
+    """The snapshot of the pinned terminals: one file for the whole machine.
+
+    The pinned set is a meta-workspace across projects, so the snapshot cannot
+    live inside any one of them (S2). It is the only global state torcha keeps,
+    and it holds only what `save` wrote. A relative `XDG_STATE_HOME` is ignored,
+    as the XDG specification requires, instead of being resolved against the
+    current directory.
+    """
+    base = os.environ.get(STATE_HOME_ENV, "").strip()
+    root = Path(base).expanduser() if base else None
+    if root is None or not root.is_absolute():
+        root = Path.home() / ".local" / "state"
+    return root / "torcha" / "saved.json"
 
 def require_current_layout() -> None:
     """Refuse a project that still keeps its data under the old directory name.

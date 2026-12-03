@@ -47,8 +47,8 @@ is a usage error, exit 2.
 
 Where it exists it prints one JSON object on stdout, with nothing else on
 stdout; human-facing notes still go to stderr. It exists on `init`, `discover`,
-`status`, `ls`, `doctor`, `templates` and `handoff validate`. It is not a global
-flag — `torcha start --json` and `torcha handoff run --json` are usage
+`status`, `ls`, `doctor`, `templates`, `save` and `handoff validate`. It is not a
+global flag — `torcha start --json` and `torcha handoff run --json` are usage
 errors. `init` is the one command whose normal output is a narration of what it
 did rather than a report, so with `--json` that narration moves to stderr and the
 object is left alone on stdout. The exit code does not change with `--json`.
@@ -60,7 +60,7 @@ dispatches to one subcommand; with no subcommand at all it prints the same help
 `--help` prints; it never runs a command of its own.
 
 ```text
-usage: torcha [-h] [--version] [--project PATH] {init,migrate,discover,status,ls,doctor,start,recover,rename,templates,handoff} ...
+usage: torcha [-h] [--version] [--project PATH] {init,migrate,discover,status,ls,doctor,start,recover,rename,templates,save,handoff} ...
 ```
 
 ### Arguments and options
@@ -621,6 +621,66 @@ usage: torcha templates [-h] [--project PATH] [--json]
 | --- | --- |
 | 0 | The templates were listed, or the JSON was printed. |
 | 1 | No template is available at all. |
+| 2 | Usage error. |
+
+## `torcha save`
+
+Copy the pinned terminals out before the pin dies with them. The pin is a label
+on the terminal in herdr-core, not a field of `herdr-app ls`, and it disappears
+with the terminal: the live label answers "what is pinned now" and nothing about
+tomorrow. `save` reads that set once and writes it down, outside every project,
+because the set spans projects; nothing reads the snapshot back yet.
+
+The snapshot is one file for the whole machine —
+`$XDG_STATE_HOME/torcha/saved.json`, which is
+`~/.local/state/torcha/saved.json` when that variable is unset, and a relative
+value is ignored as the XDG specification requires. It cannot live inside a
+project because the pinned set spans projects, and it holds only what `save`
+wrote: `written_at`, `machine` and one entry per pinned terminal. It is written
+atomically, so a reader never sees half a snapshot.
+
+Per terminal it stores what herdr-core reports — `address`, `cwd`, `agent` and
+`where` — and, when torcha knows more, the role and the session: a `cwd` that is
+a torcha project (it has `.torcha/agents.json`) whose registry records an entry
+with that exact `terminal_id`. A pinned terminal that is nobody's role is stored
+as a terminal, and the line says which case it is:
+
+```text
+  t1q  pi    gba-server / Orquestador  role orchestrator of project gba-server, session 01a1f453-0174-7369
+  t2b  bash  notes / shell            terminal only: not a torcha project
+  t3c  pi    gba-server / Scratch      terminal only: no role of gba-server records this terminal
+15 pinned terminal(s) saved to /home/ana/.local/state/torcha/saved.json
+```
+
+A role is never derived from a tab name, from a directory name or from the
+`agent` field: "pinned agent" and "pinned terminal running a shell" are
+different facts, and only the project's own registry can turn one into the
+other. A registry that cannot be read does not abort the run; the terminal is
+saved without a role and the reason is on its line.
+
+The command launches nothing, types into nothing and resumes nothing: it only
+records, and the snapshot it writes is the record.
+
+An answer with no pinned terminals is a failure, not an empty snapshot: a file
+that says "nothing was pinned" would later bring nothing back and hide why.
+
+```text
+usage: torcha save [-h] [--project PATH] [--json]
+```
+
+### Arguments and options
+
+| Name | What it does |
+| --- | --- |
+| `--project` | `--project PATH`, the project directory to act on; the current one by default. Shared by every command (see above). `save` reads the pinned set from herdr-core and writes one file for the machine, so the project only has to exist; it is not part of the snapshot. |
+| `--json` | Print the snapshot that was written — `written_at`, `machine` and `entries` — as one object on stdout, and move the per-terminal lines to stderr. The object is exactly the file, so nothing has to be read twice. |
+
+### Exit codes
+
+| Code | Meaning |
+| --- | --- |
+| 0 | The snapshot was written, and the file names where. |
+| 1 | herdr-core was not asked or did not answer: `hc` is not on PATH, `hc ls --label herdr.pinned=1 --json` returned a failure or something that is not a list of terminals, no terminal carries the pin, or the snapshot could not be written. Nothing is written on any of those. |
 | 2 | Usage error. |
 
 ## `torcha handoff`
