@@ -4168,7 +4168,7 @@ def test_a_project_whose_directory_is_gone_is_skipped(project, tmp_path,
 
     assert result.returncode == 1
     assert f"skipped: {gone} is gone" in result.stdout
-    assert "1 could not be brought back" in result.stdout
+    assert "1 of them not brought back" in result.stdout
     assert project.commands() == []
 
 
@@ -4499,7 +4499,7 @@ def test_an_entry_whose_transcript_is_gone_is_skipped_with_its_reason(
     assert result.returncode == 1
     assert (f"  t-role  skipped: the recorded session is not in Pi's store: "
             f"{SESSION}") in result.stdout
-    assert "0 resumed, 0 already running, 1 skipped, 1 could not be brought back" \
+    assert "0 resumed, 0 already running, 1 skipped, 1 of them not brought back" \
         in result.stdout
     assert project.commands() == []
     assert made_tabs(project) == []

@@ -462,7 +462,7 @@ def resume(as_json: bool = False, dry_run: bool = False) -> int:
     lost = sum(1 for item in outcomes if not item.restored)
     say(f"{counts[RESUMED]} resumed, {counts[ALREADY]} already running, "
         f"{counts[SKIPPED]} skipped"
-        + (f", {lost} could not be brought back" if lost else ""))
+        + (f", {lost} of them not brought back" if lost else ""))
     if dry_run:
         say("--dry-run: nothing was created, closed or written.")
     if as_json:
