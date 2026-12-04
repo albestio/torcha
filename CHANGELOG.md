@@ -3,6 +3,48 @@
 Notable changes to torcha. The format follows Keep a Changelog and the project
 uses semantic versioning.
 
+## [0.6.3] - 2026-12-03
+
+### Added
+
+- `torcha save` snapshots the terminals you have pinned in Herdr into
+  `$XDG_STATE_HOME/torcha/saved.json`. The pin is the `herdr.pinned` label on the
+  terminal in herdr-core, not a field of `herdr-app ls`, and it dies with the
+  terminal; this command is what makes the set outlive it. Each entry carries the
+  address, the cwd and, when the cwd is a torcha project whose registry knows that
+  terminal, the role and its session id. `--memory` also asks those agents to
+  write their session memory to Engram; without it, no terminal is typed into.
+- `torcha resume` brings the saved roles back, project by project, resuming each
+  recorded conversation through the same launcher `start` uses. It asks Pi's store
+  whether the conversation still exists first: an id whose transcript is gone is
+  skipped with its reason instead of starting an empty conversation under the old
+  id. It never closes a tab that runs another conversation, and never mints a
+  session id. `--dry-run` prints the plan and touches nothing.
+
+### Changed
+
+- `alive` now means that the terminal runs the configured executable **and** the
+  session the registry recorded. A role whose tab holds a different conversation
+  is `moved`, `status` exits 1, and `start` reports it and leaves the tab alone
+  instead of closing it.
+- `status` no longer derives a context percentage by dividing the last turn's
+  tokens by a window from the model catalogue. It shows a percentage only when Pi
+  states one for that session, and otherwise says how many tokens the last turn
+  used, how many of those were cache re-read, and that Pi stated no percentage.
+- The note about a named tab with no agent no longer suggests starting Pi by hand.
+  A Pi started that way carries no session and no bootstrap, so it is not the
+  role; the note names `torcha start <role> --recreate`.
+- The specification's historical banner no longer lists `torcha resume` among the
+  commands it describes and the code never built: it exists now.
+
+### Fixed
+
+- A pinned set that comes back empty, a missing `hc`, a failing `hc` and a
+  non-JSON answer are reported failures that write no snapshot, instead of an
+  empty file a later `resume` would read as a fact.
+- `init`, when it reports a named tab with no agent while reconciling, no longer
+  names the terminal the command itself is running in.
+
 ## [0.6.2] - 2026-12-02
 
 ### Changed
