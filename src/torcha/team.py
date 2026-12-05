@@ -166,6 +166,10 @@ class Foregrounds:
         return osc_state(self._info(terminal_id))
 
 
+SESSION_FLAGS = ("--session-id", "--session")
+"""Every spelling of the flag that names the conversation a Pi starts on."""
+
+
 def argv_session(argv: list[str]) -> str | None:
     """The `--session-id` an argv carries, when it carries one.
 
@@ -175,18 +179,22 @@ def argv_session(argv: list[str]) -> str | None:
     nothing about which conversation it holds, because a hand-started Pi can
     resume any session, including the recorded one. Absence is therefore `None`
     here and no evidence anywhere; only an id that is present can be compared.
-    Both spellings are read, because the program does not promise which one a
-    command line came in as.
+    Both spellings of the flag are read, because Pi accepts both: torcha writes
+    `--session-id`, and a Pi started by hand in a real workspace used
+    `--session <id>` (seen in `hc get t9y`, running the recorded conversation
+    while the verdict called it unreadable). A parser that knew one spelling
+    refused to resume a tab that was already on the right session.
     """
     for index, part in enumerate(argv):
-        if part.startswith("--session-id="):
-            return part.split("=", 1)[1] or None
-        if part == "--session-id":
-            following = argv[index + 1] if index + 1 < len(argv) else ""
-            if following and not following.startswith("-"):
-                return following
-            # A flag where the id should be is not an id: absence, not a value.
-            return None
+        for flag in SESSION_FLAGS:
+            if part.startswith(flag + "="):
+                return part.split("=", 1)[1] or None
+            if part == flag:
+                following = argv[index + 1] if index + 1 < len(argv) else ""
+                if following and not following.startswith("-"):
+                    return following
+                # A flag where the id should be is not an id: absence, not a value.
+                return None
     return None
 
 

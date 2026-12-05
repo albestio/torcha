@@ -327,6 +327,26 @@ def test_alive_needs_the_recorded_session_and_not_only_the_executable(project,
     assert role["detail"] == "pid 500"
 
 
+def test_the_session_flag_is_read_in_the_spelling_pi_accepts(project, capsys):
+    """A real tab ran `pi --session <id>`, and the verdict called it unreadable.
+
+    `hc get t9y` on this machine showed `["pi","--session","01a232fd-…","--skill",…]`:
+    the recorded conversation, spelled without `-id`. Torcha writes
+    `--session-id`, but Pi accepts both, so a parser that knew one spelling
+    refused to resume a tab that was already on the right session.
+    """
+    write_registry(project, tabs={"orchestrator": {
+        "name": "Orquestador", "tab_id": "tb1", "terminal_id": "t1",
+        "pane_id": "p1", "pid": 500, "session_id": SESSION}})
+    seed_live(project, [live_tab("tb1", "Orquestador", "t1", pid=500,
+                                 fg=["pi", "--session", SESSION])])
+
+    assert project.module.status(as_json=True) == 0
+
+    role = status_roles(capsys)[0]
+    assert (role["state"], role["detail"]) == ("alive", "pid 500")
+
+
 def test_the_session_is_read_in_either_spelling_and_never_invented(project,
                                                                   capsys):
     """`--session-id=<id>` counts as the id; a flag where an id belongs counts as
