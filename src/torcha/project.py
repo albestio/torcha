@@ -92,14 +92,14 @@ def require_current_layout() -> None:
     """Refuse a project that still keeps its data under the old directory name.
 
     The migration is explicit on purpose: copying a project behind the human's
-    back is worse than stopping. `torcha migrate` is the only command that runs
-    on that layout, so it never calls this.
+    back is worse than stopping. `torcha init --migrate` is the only run that
+    may happen on that layout, so it never calls this.
     """
     legacy, current = legacy_dir(), TORCHA_DIR
     if legacy.is_dir() and not current.is_dir():
         raise TorchaError(
-            f"This project still keeps its data in {legacy}: run 'torcha migrate' "
-            f"to copy it to {current}.")
+            f"This project still keeps its data in {legacy}: run "
+            f"'torcha init --migrate' to copy it to {current}.")
 
 
 def norm_path(value: Any) -> str | None:

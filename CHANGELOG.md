@@ -24,9 +24,22 @@ uses semantic versioning.
   `checks`/`summary` payload with the same field names, and the same exit-code
   rule (`fail` exits 1, `warn` stays 0). `docs/cli.md`, `docs/json.md` and the
   README describe it as `check`.
+- `torcha init --migrate` runs what `torcha migrate` ran: it copies
+  `.agentorch/` to `.torcha/`, verifies the copy byte by byte, reads the
+  configuration and the registry back through the loaders of the rest of the
+  tool, raises the project's schema one version at a time and leaves the
+  original in place. The same lines, the same refusals, the same exit codes.
+  It is a flag because `init` is now the only thing that may run on a project
+  whose data still lives in the old directory, and the sentence that refuses
+  that layout has to name something that exists. Nothing else `init` does
+  happens on this path: no git check, no `herdr-app`, no interview, no tab.
 
 ### Changed
 
+- The sentence that refuses a project whose data still lives in `.agentorch/`
+  names `run 'torcha init --migrate'` instead of the command that no longer
+  exists, and the refusal of two data directories names it too. The shape of the
+  sentence is the same; the command it names is one a human can actually run.
 - `torcha status` answers for all three sources that describe the team —
   `agents.json`, `registry.json` and the workspace — instead of the registry
   alone. A role the file declares and the registry never adopted is reported as
@@ -46,6 +59,10 @@ uses semantic versioning.
 
 ### Removed
 
+- `torcha migrate`, with no alias and no grace period: `torcha init --migrate`
+  absorbs it. The parser no longer defines it (so `torcha migrate` is a usage
+  error, exit 2, and nothing is copied or read), the module that ran it is gone,
+  and `docs/cli.md`, `docs/json.md` and the README describe the flag.
 - `torcha ls`, with no alias and no grace period: `torcha status` absorbs it.
   The parser no longer defines it (so `torcha ls` is a usage error, exit 2), and
   `docs/cli.md`, `docs/json.md` and the README describe the one command.

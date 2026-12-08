@@ -16,7 +16,6 @@ from .commands.handoff import validate as validate_handoff_command
 from .commands.init import init
 from .commands.inspect import DEFAULT_PORT
 from .commands.inspect import inspect as inspect_command
-from .commands.migrate import migrate
 from .commands.recover import recover as recover_command
 from .commands.rename import rename
 from .commands.resume import resume
@@ -38,7 +37,6 @@ def main() -> int:
     sub = parser.add_subparsers(dest="command")
     for name, help_text in (
         ("init", "Create or recover the space and its tabs."),
-        ("migrate", "Copy .agentorch/ to .torcha/ and verify the copy."),
         ("discover", "List declared agents and propose an agents.json."),
         ("status", "The declared team, the registry and what Herdr reports."),
         ("check", "Check the preconditions torcha needs."),
@@ -58,6 +56,11 @@ def main() -> int:
                                     "empty role or instructions.")
             child.add_argument("--fresh", action="store_true",
                                help="A new session instead of resuming the recorded one.")
+            child.add_argument("--migrate", action="store_true",
+                               help="Copy the old .agentorch/ data directory to "
+                                    ".torcha/, verify the copy and raise the "
+                                    "schema. The only run allowed on a project "
+                                    "that has not migrated yet.")
             child.add_argument("--json", action="store_true",
                                help="JSON output for scripts: the live tabs outside "
                                     "the team and the role each one would add.")
@@ -151,9 +154,10 @@ def main() -> int:
     args = parser.parse_args()
     try:
         configure_project(Path(args.project) if getattr(args, "project", None) else None)
-        # One place, after `--project` is applied, and never for `migrate`
-        # itself: every other command stops on a project that has not migrated.
-        if args.command not in (None, "migrate"):
+        # One place, after `--project` is applied, and never for `init --migrate`:
+        # every other command stops on a project that has not migrated yet.
+        migrating = args.command == "init" and getattr(args, "migrate", False)
+        if args.command is not None and not migrating:
             require_current_layout()
     except TorchaError as exc:
         error(str(exc))
@@ -162,10 +166,8 @@ def main() -> int:
         def call():
             return init(plain=getattr(args, "plain", False),
                         as_json=getattr(args, "json", False),
-                        fresh=getattr(args, "fresh", False))
-    elif args.command == "migrate":
-        def call():
-            return migrate()
+                        fresh=getattr(args, "fresh", False),
+                        migrate=getattr(args, "migrate", False))
     elif args.command == "discover":
         def call():
             return discover(live=getattr(args, "live", False),

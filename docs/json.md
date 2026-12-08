@@ -39,9 +39,8 @@ covers only what a command prints.
 
 `--json` is **not** a global flag. It exists on exactly those nine command
 lines. `torcha --json discover`, `torcha start --json`, `torcha handoff run
---json`, `torcha rename --json`, `torcha recover --json` and `torcha migrate
---json` are argparse usage errors: stderr, exit code 2, nothing executed, no
-payload.
+--json`, `torcha rename --json` and `torcha recover --json` are argparse usage
+errors: stderr, exit code 2, nothing executed, no payload.
 
 `torcha discover` is the one surface that writes JSON **without** a flag: with no
 `--json` its stdout is the `proposed` object alone, pretty-printed, or nothing at
@@ -105,8 +104,9 @@ A `TorchaError` escapes the command before its `print` and is caught once in
 `cli.main()`, which writes `[torcha] ERROR: <reason>` to stderr and returns 1.
 Nothing reaches stdout. This is the normal outcome for:
 
-- `--project` naming a directory that does not exist, or any command on a
-  project that still keeps its data under `.agentorch/`;
+- `--project` naming a directory that does not exist, or any command but
+  `init --migrate` on a project that still keeps its data under `.agentorch/`
+  (that flag is the only run allowed there, and it has no payload);
 - `init`: no `herdr-app` on `PATH`, no git repository and no answer to the
   prompt, more than one space claiming the project, the interview refusing the
   orchestrator, a role left unfilled by the interview, or any exception inside
@@ -146,6 +146,11 @@ older documents have no such key. That is a file, not a CLI payload, and the
 Prints one object, once, after the space, the tabs, the registry and the focus
 have all been dealt with, at the last step of the run. It is the only thing on
 stdout except for the two leaks described above.
+
+`torcha init --migrate --json` prints **no** payload: a migration reports what it
+copied and verified, and it has no object to describe. Its lines go to stderr,
+exactly as the rest of the `init` narration does under `--json`, and stdout stays
+empty. The exit code is the one the table above gives `init`.
 
 2 top-level fields:
 

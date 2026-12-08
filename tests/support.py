@@ -439,7 +439,6 @@ def load_modules():
     import torcha.commands.init
     import torcha.commands.init_launch
     import torcha.commands.inspect
-    import torcha.commands.migrate
     import torcha.commands.recover
     import torcha.commands.rename
     import torcha.commands.resume
@@ -482,7 +481,6 @@ def load_modules():
         team=torcha.team,
         init_module=torcha.commands.init,
         init_launch=torcha.commands.init_launch,
-        migrate_module=torcha.commands.migrate,
         status=torcha.commands.status.status,
         handoff=torcha.handoff,
         handoff_command=torcha.commands.handoff,

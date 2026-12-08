@@ -12,27 +12,36 @@ patches on this module. Those names are the reason the file is not shorter: a
 `monkeypatch.setattr(init_module, …)` aimed at a name that moved would write to
 something nothing calls, and every test touching it would pass while asserting
 nothing.
+
+The `--migrate` run lives here too, because `init` is now the only command that
+may run on a project whose data still lives in `.agentorch/` and the sentence
+that refuses that layout has to name something that exists. It is the one run in
+this file that never touches git, `herdr-app` or the interview: it copies,
+verifies the copy and raises the schema, and nothing else may stop it.
 """
 
 from __future__ import annotations
 
 import json
+import shutil
 import subprocess
 import sys
 
 from .. import __version__ as VERSION
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Callable
 
-from .. import preflight
+from .. import handoff, preflight
 from .. import project
 from .. import templates
 from ..bootstrap import bootstrap_mode, pi_argv, write_bootstrap_files
-from ..config import (SINGLE_ROLE_TABS, configured_max_tabs, default_config,
-                      load_config, write_default_config)
+from ..config import (SCHEMA_VERSION, SINGLE_ROLE_TABS, configured_max_tabs,
+                      default_config, load_config, write_default_config)
 from ..discovery import choose, scan
 from ..errors import TorchaError
 from ..git import ensure_git_repo
+from ..handoff import load_handoff
 from ..herdr import (extract_tab_ids, first_string, get_spaces,
                      parse_json_output, run_app, space_id, spaces_for_project,
                      tab_app, tab_id, tab_name, tabs_of, terminal_folders,
@@ -460,7 +469,13 @@ def start_interview(candidates,
 
 
 def init(plain: bool = False, as_json: bool = False,
-         fresh: bool = False) -> int:
+         fresh: bool = False, migrate: bool = False) -> int:
+    # `--migrate` is the one run allowed on a project whose data still lives in
+    # `.agentorch/`, and it only copies, verifies and raises the schema. Nothing
+    # below this point — git, `herdr-app`, the interview — may stop it: it is the
+    # only way out of that layout.
+    if migrate:
+        return migrate_layout(as_json=as_json)
     # With `--json` stdout carries one object and nothing else, so this run's
     # narration goes to stderr through `say`.
     def say(message: str) -> None:
@@ -798,3 +813,193 @@ def init(plain: bool = False, as_json: bool = False,
         error(str(exc))
         error(f"See the diagnosis and the registry in: {project.TORCHA_DIR}")
         return 1
+
+
+# --- `init --migrate`: the way out of the old layout ------------------------
+
+CONFIG_NAME = "agents.json"
+REGISTRY_NAME = "registry.json"
+HANDOFFS_DIR = "handoffs"
+
+
+def _migrate_1_to_1() -> None:
+    """Version 1 is the shape this tool writes: read it again, rewrite nothing.
+
+    A migration may rewrite the schema fields and nothing else (L6), and there is
+    nothing to rewrite here. The step exists so the next change to the format has
+    a version to arrive from, a place to land and a test that runs it (L4).
+    """
+
+
+MIGRATIONS: dict[int, tuple[int, Callable[[], None]]] = {
+    SCHEMA_VERSION: (SCHEMA_VERSION, _migrate_1_to_1),
+}
+"""Schema version -> the version it upgrades to, and the step that does it."""
+
+
+def _files(root: Path) -> list[Path]:
+    return sorted(path for path in root.rglob("*") if path.is_file())
+
+
+def _relative(root: Path, path: Path) -> str:
+    return path.relative_to(root).as_posix()
+
+
+def _verify(source: Path, copy: Path) -> list[str]:
+    """Check the copy against its source and return the copied relative names."""
+    original = _files(source)
+    copied = _files(copy)
+    if len(original) != len(copied):
+        raise TorchaError(
+            f"The copy is incomplete: {source} has {len(original)} file(s) and "
+            f"{copy} has {len(copied)}.")
+    for path in original:
+        relative = _relative(source, path)
+        target = copy / relative
+        if not target.is_file() or target.read_bytes() != path.read_bytes():
+            raise TorchaError(
+                f"The copy is wrong: {target} does not match {path}.")
+    return [_relative(source, path) for path in original]
+
+
+def _read_back(copy: Path) -> list[str]:
+    """Read through the loaders the tool depends on, when the copy carries them."""
+    checked = []
+    if (copy / CONFIG_NAME).exists():
+        load_config()
+        checked.append(CONFIG_NAME)
+    if (copy / REGISTRY_NAME).exists():
+        load_registry()
+        checked.append(REGISTRY_NAME)
+    return checked
+
+
+def _handoff_documents() -> list[Path]:
+    """Every handoff document of the project, at any depth under its directory.
+
+    Only `*.json`: the role directory holds the documents this tool writes, and a
+    migration must never decide that something else there is one of them.
+    """
+    root = project.TORCHA_DIR / HANDOFFS_DIR
+    if not root.is_dir():
+        return []
+    return sorted(path for path in root.rglob("*.json") if path.is_file())
+
+
+def upgrade_schema(say: Callable[[str], None]) -> None:
+    """Raise the project's schema one version at a time, and verify the result.
+
+    The version comes from the loader, so one this torcha does not know is
+    refused by name before anything is written. The result is then read back the
+    same way: "migrated" is what the loaders say, not what a step claims.
+    """
+    if not project.CONFIG_FILE.exists():
+        say(f"No {CONFIG_NAME} in {project.TORCHA_DIR}: no schema to upgrade.")
+        return
+    start = load_config()["schema"]
+    version, target = start, start
+    applied: list[tuple[int, int]] = []
+    while version in MIGRATIONS:
+        target, step = MIGRATIONS[version]
+        step()
+        applied.append((version, target))
+        if target == version:
+            break
+        if len(applied) > len(MIGRATIONS):
+            raise TorchaError(
+                f"The migration from schema {start} does not end: "
+                f"{' -> '.join(str(source) for source, _next in applied)}.")
+        version = target
+    if not applied:
+        raise TorchaError(
+            f"agents.json is at schema {start}, and there is no migration from "
+            f"it: this torcha knows {sorted(MIGRATIONS)}.")
+
+    documents = _handoff_documents()
+    version_now = load_config()["schema"]
+    if version_now != target:
+        raise TorchaError(
+            f"The migration from schema {start} was expected to leave "
+            f"{CONFIG_NAME} at schema {target}, and it reads {version_now}.")
+    # Un fichero sin versión no es un handoff: el formato empieza por ese campo, y
+    # una migración no puede decidir que algo ajeno bajo `handoffs/` es un
+    # documento suyo. Se deja intacto, se dice y se sigue: `init --migrate` es la
+    # única salida de un proyecto en el layout viejo, así que no puede quedarse
+    # cerrada por basura que no escribió.
+    not_handoffs: list[str] = []
+    readable = 0
+    for path in documents:
+        try:
+            data = load_handoff(path)
+        except TorchaError:
+            not_handoffs.append(f"{path}: not readable as a handoff document")
+            continue
+        if not isinstance(data, dict) or "schema_version" not in data:
+            not_handoffs.append(f"{path}: no schema_version, so not a handoff")
+            continue
+        # Un documento con versión sí es un handoff: si declara una que este
+        # torcha no lee, se nombra y no se sigue.
+        handoff.schema_version_of(data)
+        readable += 1
+
+    steps = " -> ".join(str(source) for source, _next in applied) + f" -> {target}"
+    if all(source == next_version for source, next_version in applied):
+        say(f"Schema {steps}: the shape this torcha writes, nothing to rewrite.")
+    else:
+        say(f"Schema {steps}: upgraded.")
+    verified = f"{CONFIG_NAME} read back at schema {version_now}"
+    if documents:
+        verified += f", {readable} handoff document(s) read back"
+    say(f"Verified the schema: {verified}.")
+    for line in not_handoffs:
+        say(f"Left alone, not a handoff document: {line}")
+
+
+def migrate_layout(as_json: bool = False) -> int:
+    """Copy the old data directory, verify the copy and raise the schema.
+
+    The rename moved the data directory from `.agentorch/` to `.torcha/`. An
+    adopted project still holds the old one, so this run copies it, verifies the
+    copy and leaves the original in place: nothing is moved, nothing is deleted,
+    and nothing migrates on its own. The copy is only trusted after the file
+    count matches, every copied file is byte-identical and the agents
+    configuration and the registry read back through the loaders the rest of the
+    tool uses.
+
+    It runs before anything else `init` does, and it is the only run the layout
+    gate lets through (see `project.require_current_layout`): a project in the
+    old layout has no other way out, so no interviewer, no `herdr-app` and no git
+    check may stand in front of it.
+    """
+    # With `--json` stdout carries one object and nothing else. This run prints
+    # no payload at all, so every line it narrates goes to stderr instead.
+    def say(message: str) -> None:
+        (note if as_json else log)(message)
+
+    legacy, current = project.legacy_dir(), project.TORCHA_DIR
+    if legacy.exists() and current.exists():
+        raise TorchaError(
+            f"Both {legacy} and {current} exist: refusing to guess which one is "
+            f"current. Remove one of them by hand and run 'torcha init "
+            f"--migrate' again.")
+    if not legacy.exists():
+        say(f"Nothing to migrate: {legacy} does not exist and {current} is "
+            f"already the project's data directory.")
+    else:
+        if not legacy.is_dir():
+            raise TorchaError(f"The old data path is not a directory: {legacy}")
+        shutil.copytree(legacy, current)
+        names = _verify(legacy, current)
+        checked = _read_back(current)
+
+        say(f"Copied {len(names)} file(s) from {legacy} to {current}:")
+        for name in names:
+            say(f"  {name}")
+        verified = f"{len(names)} file(s)"
+        if checked:
+            verified += f", with {', '.join(checked)} read back"
+        say(f"Verified the copy: {verified}.")
+        say(f"The original is still in place, unchanged: {legacy}.")
+
+    upgrade_schema(say)
+    return 0

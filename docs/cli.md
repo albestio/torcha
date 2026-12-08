@@ -62,7 +62,7 @@ dispatches to one subcommand; with no subcommand at all it prints the same help
 `--help` prints; it never runs a command of its own.
 
 ```text
-usage: torcha [-h] [--version] [--project PATH] {init,migrate,discover,status,check,inspect,start,recover,rename,templates,save,resume,handoff} ...
+usage: torcha [-h] [--version] [--project PATH] {init,discover,status,check,inspect,start,recover,rename,templates,save,resume,handoff} ...
 ```
 
 ### Arguments and options
@@ -294,46 +294,25 @@ the run continues. It never claims a working provider: loading depends on projec
 trust and on `claude` being logged in, and the message says so and points at
 `/claude-code-status` inside Pi.
 
-```text
-usage: torcha init [-h] [--plain] [--fresh] [--json] [--project PATH]
-```
+### `--migrate`
 
-### Arguments and options
+`init --migrate` is the only run allowed on a project adopted before the rename,
+when its data still lives in `.agentorch/`. It copies that directory to
+`.torcha/`, verifies the copy and leaves the original untouched. Nothing is
+moved or deleted, and nothing migrates on its own: every other command refuses
+that layout with `This project still keeps its data in <path>: run 'torcha init
+--migrate' to copy it to <path>.` until this run has happened.
 
-| Name | What it does |
-| --- | --- |
-| `--plain` | Skip the interview and its offers and write the team directly. It refuses, with exit 1 and no change, when a role still has an empty `role` or `instructions` — a team materialised half-written is worse than a refusal. Without it, an interview is opened when there is no `agents.json` or a role is still empty, and only when both stdin and stdout are a terminal. On a project with no `agents.json` it writes a single `orchestrator` role and no worker tab. |
-| `--fresh` | A new session instead of resuming the recorded one, on every tab this run launches: the tabs it reopens, the tabs it creates, and the first tab of a space it has to create. Without it a role whose `session_id` the registry records is resumed, and a role with none starts a new conversation because there is nothing to resume. Once a run has resumed a session there is nothing left for `torcha start` to replace, because `start` skips a tab that is already running: this flag is the way back. |
-| `--json` | Print one JSON object on stdout — `{"space_id": …, "outside_team": […]}` — and move the run's progress lines to stderr, so stdout holds nothing else. Each `outside_team` entry carries the tab's `name`, `tab_id`, `terminal_id` and `app`, plus `suggested_role` with the `key` and `name` `init` would add. The list is empty when every live tab belongs to the team. The exit code does not change. |
-| `--project` | `--project PATH`, the project directory to act on; the current one by default. Shared by every command (see above). |
-
-### Exit codes
-
-| Code | Meaning |
-| --- | --- |
-| 0 | Space and tabs reconciled, the registry says `ready`. |
-| 1 | A precondition failed (not a git repository and the input is not interactive, `git` or `herdr-app` not on PATH), Herdr refused a step, the configuration is invalid, or roles are still unfilled — the interview closed without writing them, or no Pi provider was ready, so no interview was opened — in those cases nothing is applied. A memory setup that was declined, or one that failed, is not a failure: the run continues. A tab that the offer started and that failed is reported, and is not a failure of the run either. |
-| 2 | Usage error. |
-
-## `torcha migrate`
-
-Copy the runtime data directory of a project adopted before the rename,
-`.agentorch/`, to its new name, `.torcha/`, verify the copy and leave the
-original untouched. Nothing is moved or deleted, and nothing migrates on its
-own: every other command refuses that layout with `This project still keeps its
-data in <path>: run 'torcha migrate' to copy it to <path>.` until this command
-has run.
-
-The copy is verified before the command reports success: the file count matches,
+The copy is verified before the run reports success: the file count matches,
 every copied file is byte-identical to its source, and `agents.json` and
 `registry.json`, when present, are read back with the same loaders the rest of
 the tool uses. The old directory stays where it was, so remove it yourself once
 the project works against `.torcha/`.
 
-A project with both directories is refused, naming both paths, because guessing
-which one is current is worse than asking. A project that already has `.torcha/`
-and no `.agentorch/` has nothing to copy: the command says so, still raises the
-schema and exits 0.
+A project with both directories is refused, naming both paths and this flag,
+because guessing which one is current is worse than asking. A project that
+already has `.torcha/` and no `.agentorch/` has nothing to copy: the run says so,
+still raises the schema and exits 0.
 
 Then it raises the project's schema, one version at a time. The version is read
 first, through the same loader, so a value this torcha does not know is refused
@@ -349,27 +328,36 @@ rewrite.`). The step exists so the next change to the format has a version to
 arrive from, a place to land and a test that runs it.
 
 A `*.json` under `.torcha/handoffs/` that is not a handoff document — no
-`schema_version`, or not readable as one — is named and left alone, because
-`migrate` is the only command allowed on the old layout and junk it did not write
-cannot be allowed to close that door. A document that *does* declare a version
-this torcha does not read stops the command, with the version in the message.
+`schema_version`, or not readable as one — is named and left alone, because this
+is the only run allowed on the old layout and junk it did not write cannot be
+allowed to close that door. A document that *does* declare a version this torcha
+does not read stops the run, with the version in the message.
+
+Nothing else `init` does happens on this path: no git check, no `herdr-app`, no
+interview, no tab. `--plain` and `--fresh` describe the run that writes a team
+and do not apply here, and with `--json` these lines go to stderr and no object
+is printed, because a migration has nothing to report as one.
 
 ```text
-usage: torcha migrate [-h] [--project PATH]
+usage: torcha init [-h] [--plain] [--fresh] [--migrate] [--json] [--project PATH]
 ```
 
 ### Arguments and options
 
 | Name | What it does |
 | --- | --- |
+| `--plain` | Skip the interview and its offers and write the team directly. It refuses, with exit 1 and no change, when a role still has an empty `role` or `instructions` — a team materialised half-written is worse than a refusal. Without it, an interview is opened when there is no `agents.json` or a role is still empty, and only when both stdin and stdout are a terminal. On a project with no `agents.json` it writes a single `orchestrator` role and no worker tab. |
+| `--fresh` | A new session instead of resuming the recorded one, on every tab this run launches: the tabs it reopens, the tabs it creates, and the first tab of a space it has to create. Without it a role whose `session_id` the registry records is resumed, and a role with none starts a new conversation because there is nothing to resume. Once a run has resumed a session there is nothing left for `torcha start` to replace, because `start` skips a tab that is already running: this flag is the way back. |
+| `--migrate` | Run the migration and nothing else: copy `.agentorch/` to `.torcha/`, verify the copy and raise the schema. It is the only run allowed on a project whose data still lives in the old directory, and the refusal every other command makes names this flag. `--plain` and `--fresh` do not apply to it. |
+| `--json` | Print one JSON object on stdout — `{"space_id": …, "outside_team": […]}` — and move the run's progress lines to stderr, so stdout holds nothing else. Each `outside_team` entry carries the tab's `name`, `tab_id`, `terminal_id` and `app`, plus `suggested_role` with the `key` and `name` `init` would add. The list is empty when every live tab belongs to the team. The exit code does not change. |
 | `--project` | `--project PATH`, the project directory to act on; the current one by default. Shared by every command (see above). |
 
 ### Exit codes
 
 | Code | Meaning |
 | --- | --- |
-| 0 | The data was copied and verified, or there was nothing to migrate. |
-| 1 | Both directories exist and the command refuses to guess, the old path is not a directory, or the copy did not match its source. |
+| 0 | Space and tabs reconciled, the registry says `ready`. With `--migrate`: the data was copied and verified and the schema raised, or there was nothing to migrate. |
+| 1 | A precondition failed (not a git repository and the input is not interactive, `git` or `herdr-app` not on PATH), Herdr refused a step, the configuration is invalid, or roles are still unfilled — the interview closed without writing them, or no Pi provider was ready, so no interview was opened — in those cases nothing is applied. A memory setup that was declined, or one that failed, is not a failure: the run continues. A tab that the offer started and that failed is reported, and is not a failure of the run either. With `--migrate`: both directories exist and the run refuses to guess, the old path is not a directory, the copy did not match its source, or a schema version could not be read back. |
 | 2 | Usage error. |
 
 ## `torcha discover`

@@ -4,7 +4,7 @@
 """Tests for the torcha commands, `init` excepted.
 
 `status`, `start`, `recover`, `rename`, `discover`, `templates`,
-`check`, `migrate` and `handoff`: each one is exercised as a command,
+`check` and `handoff`: each one is exercised as a command,
 through what it prints, sends, writes and exits with. The files and
 formats those commands read stay in `tests/test_torcha.py`; the harness
 they all share lives in `tests/support.py` and `tests/conftest.py`.
@@ -4035,11 +4035,28 @@ def test_status_still_reports_a_herdr_app_that_fails(project):
     assert "Traceback" not in result.stderr
 
 
-def test_migrate_copies_and_verifies_the_old_data_directory(project):
+def test_migrate_is_no_longer_a_command(project):
+    """The flag absorbed it with no alias: the old name is a usage error.
+
+    Nothing is copied either: a parser that refuses a command has not run it.
+    """
+    legacy = make_old_layout(project)
+    before = snapshot_tree(legacy)
+
+    result = run_cli(project, "migrate")
+
+    assert result.returncode == 2, result.stdout
+    assert result.stdout == ""
+    assert "invalid choice" in result.stderr
+    assert not (project.root / ".torcha").exists()
+    assert snapshot_tree(legacy) == before
+
+
+def test_init_migrate_copies_and_verifies_the_old_data_directory(project):
     legacy = make_old_layout(project)
     original = snapshot_tree(legacy)
 
-    result = run_cli(project, "migrate")
+    result = run_cli(project, "init", "--migrate")
 
     assert result.returncode == 0, result.stderr
     current = project.root / ".torcha"
@@ -4052,12 +4069,12 @@ def test_migrate_copies_and_verifies_the_old_data_directory(project):
     assert "agents.json" in result.stdout and "registry.json" in result.stdout
 
 
-def test_migrate_says_there_is_nothing_to_do_when_the_data_is_already_there(
+def test_init_migrate_says_there_is_nothing_to_do_when_the_data_is_already_there(
         project):
     current = project.root / ".torcha"
     before = snapshot_tree(current)
 
-    result = run_cli(project, "migrate")
+    result = run_cli(project, "init", "--migrate")
 
     assert result.returncode == 0, result.stderr
     assert "Nothing to migrate" in result.stdout
@@ -4065,7 +4082,7 @@ def test_migrate_says_there_is_nothing_to_do_when_the_data_is_already_there(
     assert not (project.root / ".agentorch").exists()
 
 
-def test_migrate_refuses_to_guess_when_both_directories_exist(project):
+def test_init_migrate_refuses_to_guess_when_both_directories_exist(project):
     current = project.root / ".torcha"
     legacy = project.root / ".agentorch"
     legacy.mkdir()
@@ -4073,22 +4090,23 @@ def test_migrate_refuses_to_guess_when_both_directories_exist(project):
     before_legacy = snapshot_tree(legacy)
     before_current = snapshot_tree(current)
 
-    result = run_cli(project, "migrate")
+    result = run_cli(project, "init", "--migrate")
 
     assert result.returncode == 1
     assert "refusing to guess" in result.stderr
+    assert "run 'torcha init --migrate' again" in result.stderr
     assert str(legacy) in result.stderr and str(current) in result.stderr
     assert snapshot_tree(legacy) == before_legacy
     assert snapshot_tree(current) == before_current
 
 
-def test_migrate_upgrades_the_schema_version_and_verifies_it(project):
-    """S4: version 1 is where a 0.5.0 project already is, and migrate says so."""
+def test_init_migrate_upgrades_the_schema_version_and_verifies_it(project):
+    """S4: version 1 is where a 0.5.0 project already is, and the run says so."""
     config_path = project.root / ".torcha" / "agents.json"
     before = config_path.read_bytes()
     assert "schema" not in json.loads(before)
 
-    result = run_cli(project, "migrate")
+    result = run_cli(project, "init", "--migrate")
 
     assert result.returncode == 0, result.stderr
     assert "Schema 1 -> 1" in result.stdout
@@ -4098,17 +4116,18 @@ def test_migrate_upgrades_the_schema_version_and_verifies_it(project):
             in result.stdout)
 
 
-def test_migrate_reads_the_handoff_documents_back_through_their_loader(project):
+def test_init_migrate_reads_the_handoff_documents_back_through_their_loader(
+        project):
     """S4: the result is verified with the loader of each file, handoffs included."""
     write_status_handoff(project, "orchestrator", "a" * 40)
 
-    result = run_cli(project, "migrate")
+    result = run_cli(project, "init", "--migrate")
 
     assert result.returncode == 0, result.stderr
     assert "1 handoff document(s) read back" in result.stdout
 
 
-def test_migrate_refuses_a_handoff_version_torcha_does_not_know(project):
+def test_init_migrate_refuses_a_handoff_version_torcha_does_not_know(project):
     """S3: the verification names the version the document arrived with."""
     directory = project.root / ".torcha" / "handoffs" / "orchestrator"
     directory.mkdir(parents=True)
@@ -4116,7 +4135,7 @@ def test_migrate_refuses_a_handoff_version_torcha_does_not_know(project):
     document["project"] = project.root.name
     (directory / "handoff-v9.json").write_text(json.dumps(document))
 
-    result = run_cli(project, "migrate")
+    result = run_cli(project, "init", "--migrate")
 
     assert result.returncode == 1, result.stdout
     assert ("schema_version 9 is not one this torcha reads: it reads schema 1"
@@ -4124,7 +4143,7 @@ def test_migrate_refuses_a_handoff_version_torcha_does_not_know(project):
     assert "Traceback" not in result.stderr
 
 
-def test_migrate_leaves_a_json_that_is_not_a_handoff_alone(project):
+def test_init_migrate_leaves_a_json_that_is_not_a_handoff_alone(project):
     """A foreign file under handoffs/ cannot lock the only way out of the old layout."""
     directory = project.root / ".torcha" / "handoffs" / "orchestrator"
     directory.mkdir(parents=True)
@@ -4133,7 +4152,7 @@ def test_migrate_leaves_a_json_that_is_not_a_handoff_alone(project):
     broken = directory / "broken.json"
     broken.write_text("{not json")
 
-    result = run_cli(project, "migrate")
+    result = run_cli(project, "init", "--migrate")
 
     assert result.returncode == 0, result.stderr
     assert "notes.json: no schema_version, so not a handoff" in result.stdout
@@ -4142,21 +4161,22 @@ def test_migrate_leaves_a_json_that_is_not_a_handoff_alone(project):
     assert broken.read_text() == "{not json"
 
 
-def test_migrate_refuses_an_agents_schema_version_torcha_does_not_know(project):
-    """S3: migrate reads the version before it upgrades anything."""
+def test_init_migrate_refuses_an_agents_schema_version_torcha_does_not_know(
+        project):
+    """S3: the run reads the version before it upgrades anything."""
     config_path = project.root / ".torcha" / "agents.json"
     config_path.write_text(json.dumps({
         "schema": 7,
         "pi": {"executable": "pi", "bootstrap": "greet"}, "tabs": TABS}))
 
-    result = run_cli(project, "migrate")
+    result = run_cli(project, "init", "--migrate")
 
     assert result.returncode == 1, result.stdout
     assert "agents.json declares schema 7" in result.stderr
     assert "Traceback" not in result.stderr
 
 
-def test_migrate_applies_the_step_the_table_names_for_the_version(
+def test_init_migrate_applies_the_step_the_table_names_for_the_version(
         project, monkeypatch, capsys):
     """S4: the table drives the upgrade, so the next format change lands there."""
     config_path = project.root / ".torcha" / "agents.json"
@@ -4166,10 +4186,10 @@ def test_migrate_applies_the_step_the_table_names_for_the_version(
         data["schema"] = 1
         config_path.write_text(json.dumps(data))
 
-    monkeypatch.setattr(project.module.migrate_module, "MIGRATIONS",
+    monkeypatch.setattr(project.module.init_module, "MIGRATIONS",
                         {1: (1, step)})
 
-    assert project.module.migrate_module.migrate() == 0
+    assert project.module.init_module.migrate_layout() == 0
 
     out = capsys.readouterr().out
     assert "Schema 1 -> 1" in out
@@ -4177,22 +4197,34 @@ def test_migrate_applies_the_step_the_table_names_for_the_version(
     assert json.loads(config_path.read_text())["schema"] == 1
 
 
-def test_migrate_refuses_a_step_whose_result_the_loader_does_not_confirm(
+def test_init_migrate_refuses_a_step_whose_result_the_loader_does_not_confirm(
         project, monkeypatch, capsys):
     """S4: 'upgraded' is what the loader reads, not what the step claims."""
 
     def step():
         """A step that claims version 2 and writes nothing at all."""
 
-    monkeypatch.setattr(project.module.migrate_module, "MIGRATIONS",
+    monkeypatch.setattr(project.module.init_module, "MIGRATIONS",
                         {1: (2, step)})
 
     with pytest.raises(project.module.TorchaError) as refused:
-        project.module.migrate_module.migrate()
+        project.module.init_module.migrate_layout()
 
     assert str(refused.value) == (
         "The migration from schema 1 was expected to leave agents.json at "
         "schema 2, and it reads 1.")
+
+
+def test_init_migrate_with_json_leaves_stdout_for_the_machine(project):
+    """`--json` promises a clean stdout, and a migration prints no payload."""
+    legacy = make_old_layout(project)
+
+    result = run_cli(project, "init", "--migrate", "--json")
+
+    assert result.returncode == 0, result.stderr
+    assert result.stdout == ""
+    assert "Verified the copy" in result.stderr
+    assert str(legacy) in result.stderr
 
 
 @pytest.mark.parametrize("args", [
@@ -4207,15 +4239,33 @@ def test_every_other_command_refuses_an_unmigrated_project(project, args):
     result = run_cli(project, *args)
 
     assert result.returncode == 1, result.stdout
-    assert "torcha migrate" in result.stderr
+    assert "run 'torcha init --migrate'" in result.stderr
     assert str(legacy) in result.stderr
     assert not (project.root / ".torcha").exists()   # never migrates on its own
 
 
-def test_the_readme_tells_an_old_project_to_run_migrate():
+def test_init_refuses_an_unmigrated_project_and_names_the_flag(project):
+    """The sentence a human in trouble reads names the command that gets out.
+
+    Keeping its shape would not have been enough: the command it named no longer
+    exists, so the sentence would have sent them to a usage error.
+    """
+    legacy = make_old_layout(project)
+
+    result = run_cli(project, "init", "--plain")
+
+    assert result.returncode == 1, result.stdout
+    assert result.stderr.strip() == (
+        f"[torcha] ERROR: This project still keeps its data in {legacy}: run "
+        f"'torcha init --migrate' to copy it to {project.root / '.torcha'}.")
+    assert not (project.root / ".torcha").exists()
+
+
+def test_the_readme_tells_an_old_project_to_run_init_migrate():
     readme = (Path(__file__).resolve().parent.parent / "README.md").read_text(
         encoding="utf-8")
-    assert "torcha migrate" in readme
+    assert "torcha init --migrate" in readme
+    assert "torcha migrate" not in readme
 
 
 def test_the_notice_is_never_typed_into_a_shell(project, monkeypatch):

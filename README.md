@@ -29,7 +29,7 @@ that the provider works, which only `/claude-code-status` inside Pi can say.
 
 ## Status
 
-Early prototype: `init`, `migrate`, `discover`, `status`, `check`,
+Early prototype: `init`, `discover`, `status`, `check`,
 `inspect`, `start`, `recover`, `rename`, `templates`, `save`, `resume` and
 `handoff` exist, in the order `torcha --help` lists them. There is no memory of
 its own: durable knowledge belongs to Engram, `check` reports whether Pi is
@@ -187,10 +187,12 @@ it, and neither does `torcha init`.
 
 A project set up before the rename still keeps its data in `.agentorch/`. The
 tool does not move it on its own: every command refuses that layout and points
-at `torcha migrate`, which copies `.agentorch/` to `.torcha/`, verifies the copy
-and leaves the original untouched. Run it once per project, check that the tool
-works against `.torcha/`, and remove the old directory yourself when you are
-satisfied.
+at `torcha init --migrate`, which copies `.agentorch/` to `.torcha/`, verifies
+the copy and leaves the original untouched. It is a flag rather than a command
+of its own because `init` is the only thing that may run on a project in that
+layout, and the refusal names the exact form that gets out. Run it once per
+project, check that the tool works against `.torcha/`, and remove the old
+directory yourself when you are satisfied.
 
 That file is seeded from what is on screen — every tab you renamed, whether or
 not a Pi is running in it, minus the setup tab and the tab running the command —
