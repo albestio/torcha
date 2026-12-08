@@ -81,6 +81,19 @@ def bootstrap_text(item: dict[str, str], mode: str) -> str:
 # writes a file and there is nothing to compare.
 RENDERED_MODES = ("greet", "recover")
 
+RECORDED_MODE_FIELD = "bootstrap_mode"
+"""The registry key that records the mode a role's file was rendered in.
+
+A swap renders `recover` for the successor of a session even when `agents.json`
+configures `greet`, and the successor is exactly the agent that has to read the
+recovery protocol, so the file and the configuration disagree on purpose. The
+next launch therefore cannot decide from `agents.json` alone which prompt the
+file is expected to hold; the mode travels with the tab, in the entry the swap
+already writes, and this key is where. Its absence means the configuration is
+the only truth, which is every registry written before this key existed and
+every role `init` has just rendered.
+"""
+
 # What a launch tells the human when `bootstrap: none` leaves no argv: a tab
 # opened without one is a bare shell, never a session. It lives here, with the
 # modes, because this is its one home; the commands that print it import it and
@@ -100,6 +113,23 @@ def bootstrap_mode(config: dict[str, Any]) -> str:
     return config["pi"]["bootstrap"]
 
 
+def recorded_bootstrap_mode(entry: dict[str, Any] | None) -> str | None:
+    """The mode the registry records for this role, when it records one.
+
+    Only a rendered mode can be recorded: `none` renders no file, so no file can
+    be said to hold it. A value this build does not know is ignored rather than
+    trusted, and the comparison falls back to `agents.json`: an unknown mode
+    names nothing, and guessing one would be the guard deciding a prompt nobody
+    rendered.
+
+    This is half of the rule, not the whole of it: `bootstrap_disagreement`
+    compares the file with `recorded or bootstrap_mode(config)`, so absence is the
+    configuration answering, never a mode invented here.
+    """
+    recorded = (entry or {}).get(RECORDED_MODE_FIELD)
+    return recorded if recorded in RENDERED_MODES else None
+
+
 def _shown_path(path: Path) -> str:
     try:
         return path.relative_to(project.PROJECT_DIR).as_posix()
@@ -108,8 +138,9 @@ def _shown_path(path: Path) -> str:
 
 
 def bootstrap_disagreement(key: str, item: dict[str, str],
-                           mode: str) -> str | None:
-    """Why `pi` would read a prompt other than the configured one, or None.
+                           config: dict[str, Any],
+                           entry: dict[str, Any] | None = None) -> str | None:
+    """Why `pi` would read a prompt other than the expected one, or None.
 
     The mode is not consulted at launch: it is rendered into this file, and the
     file is what `pi` reads as its first message. Editing `agents.json` from
@@ -117,8 +148,22 @@ def bootstrap_disagreement(key: str, item: dict[str, str],
     file again, so a launch whose file disagrees refuses instead of running the
     old prompt in silence. `torcha init` is the command that renders them.
 
+    `entry` is the role's registry entry, and the expected mode is decided here
+    and nowhere else: what that entry records when a swap rendered this file,
+    otherwise `agents.json` (`recorded_bootstrap_mode`). The sentence names the
+    source that was used -- a refusal that blamed `agents.json` for a mode the
+    registry recorded would send the human to the wrong place -- and there is no
+    third case in which any other mode would be accepted. Every caller passes the
+    same inputs, so `start`, `resume`, `doctor` and `inspect` cannot disagree
+    about whether a file is one torcha wrote.
+
     Writes nothing: the file is authoritative, and reconciling it is explicit.
     """
+    recorded_mode = recorded_bootstrap_mode(entry)
+    mode = recorded_mode or bootstrap_mode(config)
+    expected = (f"the registry records the {mode!r} mode for it"
+                if recorded_mode is not None
+                else f"agents.json configures the {mode!r} mode")
     path = bootstrap_path(key)
     shown = _shown_path(path)
     if not path.is_file():
@@ -133,9 +178,9 @@ def bootstrap_disagreement(key: str, item: dict[str, str],
                     if content == bootstrap_text(item, other)), None)
     if written is None:
         return (f"the bootstrap file {shown} holds neither the 'greet' nor the "
-                f"'recover' prompt, but agents.json configures the {mode!r} mode")
+                f"'recover' prompt, but {expected}")
     return (f"the bootstrap file {shown} holds the {written!r} prompt, "
-            f"but agents.json configures the {mode!r} mode")
+            f"but {expected}")
 
 
 def write_bootstrap_files(tabs: list[dict[str, str]], mode: str) -> list[Path]:

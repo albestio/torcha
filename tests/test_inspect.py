@@ -130,6 +130,43 @@ def test_a_file_holding_the_other_mode_is_the_same_drift_the_launch_refuses(proj
     assert "configures the 'recover' mode" in prompt["drift"]
 
 
+def test_the_recover_a_swap_rendered_is_not_drift(project, model_module):
+    """§2.1: la entrada del registro manda, así que el fichero del relevo encaja.
+
+    La config sigue en `greet` y el fichero está en `recover`: es el estado que
+    deja un relevo a propósito, y el arranque lo acepta. La superficie informa la
+    misma regla, así que no lo llama deriva.
+    """
+    write_registry(project, tabs={"orchestrator": {
+        "name": "Orquestador", "tab_id": "tb1", "terminal_id": "t1",
+        "pane_id": "p1", "pid": 500, "session_id": SESSION,
+        "bootstrap_mode": "recover"}})
+    seed_bootstrap_file(project, mode="recover")
+
+    prompt = roles_of(model_module.build())["orchestrator"]["prompt"]
+
+    assert prompt["configured_mode"] == "greet"
+    assert prompt["on_disk_mode"] == "recover"
+    assert prompt["drift"] is None
+
+
+def test_a_file_that_matches_neither_mode_is_drift_under_a_recorded_mode(
+        project, model_module):
+    """§2.1: el modo grabado no relaja la comparación a «cualquiera vale»."""
+    write_registry(project, tabs={"orchestrator": {
+        "name": "Orquestador", "tab_id": "tb1", "terminal_id": "t1",
+        "pane_id": "p1", "pid": 500, "session_id": SESSION,
+        "bootstrap_mode": "recover"}})
+    path = project.root / ".torcha" / "bootstrap" / "orchestrator.md"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("a prompt nobody rendered\n")
+
+    prompt = roles_of(model_module.build())["orchestrator"]["prompt"]
+
+    assert "holds neither the 'greet' nor the 'recover' prompt" in prompt["drift"]
+    assert "the registry records the 'recover' mode for it" in prompt["drift"]
+
+
 def test_the_handoff_history_is_every_document_newest_first(project, model_module):
     now = time.time()
     nested_handoff(project, status="prepared", minutes=90, mtime=now - 5400,

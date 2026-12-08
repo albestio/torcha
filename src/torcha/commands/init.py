@@ -506,6 +506,11 @@ def init(plain: bool = False, as_json: bool = False,
     # su plantilla encima: son lo único que puede reanudar, y el registro que
     # viene se construye desde cero.
     recorded = recorded_sessions()
+    # La plantilla no lleva `bootstrap_mode`: este run acaba de renderizar cada
+    # fichero con el modo configurado, así que la configuración vuelve a ser la
+    # verdad para todos los roles y el registro que dejó un relevo ya no manda
+    # (`team._stale_bootstrap`). Es la forma de borrar la marca, y por eso no hay
+    # un segundo paso que se pueda olvidar.
     registry = registry_template(tabs_config)
     persisted = False
     created_session: dict[str, str] = dict(interviewed.launched)

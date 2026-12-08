@@ -1921,6 +1921,125 @@ def test_a_swap_launches_the_successor_in_recover_mode(project, monkeypatch):
     assert "@.torcha/bootstrap/orchestrator.md" in new_argv
 
 
+def test_a_swap_records_the_mode_it_rendered_on_the_entry(project, monkeypatch,
+                                                          capsys):
+    """§2.1: el relevo deja dicho, en el registro y en su salida, qué modo escribió.
+
+    El fichero y `agents.json` discrepan a propósito: el sucesor tiene que leer
+    el protocolo de recuperación. El siguiente arranque no puede adivinar cuál
+    de los dos manda para este rol, así que el relevo lo escribe en la entrada
+    que ya está guardando, junto con los ids de la tab nueva.
+    """
+    handoff_registry(project)
+    seed_live(project, [live_tab("tb1", "Orquestador", "t1", pid=500)])
+    fill_on_send(project, monkeypatch)
+
+    assert project.module.handoff_command.run(role="orchestrator", timeout=0.2,
+                                              interval=0.01, swap=True) == 0
+
+    entry = project.registry()["herdr"]["tabs"]["orchestrator"]
+    assert entry["bootstrap_mode"] == "recover"
+    assert entry["session_id"]        # la misma escritura que grabó la sesión
+    out = capsys.readouterr().out
+    assert "bootstrap rendered in 'recover' mode" in out
+
+
+def test_the_start_after_a_swap_is_not_refused_for_the_state_the_swap_created(
+        project, monkeypatch):
+    """§2.1: lo que el relevo cambió no manda al humano a `init`.
+
+    La config sigue en `greet`, el fichero está en `recover` y el registro dice
+    que ese `recover` es el de este rol: el arranque siguiente lo acepta y lanza
+    el prompt que el relevo escribió, en vez de negarse por el estado que el
+    propio relevo creó.
+    """
+    handoff_registry(project)
+    seed_live(project, [live_tab("tb1", "Orquestador", "t1", pid=500)])
+    fill_on_send(project, monkeypatch)
+    assert project.module.handoff_command.run(role="orchestrator", timeout=0.2,
+                                              interval=0.01, swap=True) == 0
+    entry = project.registry()["herdr"]["tabs"]["orchestrator"]
+    assert "Recovery protocol" in project.bootstrap("orchestrator")
+    configured = json.loads((project.root / ".torcha/agents.json").read_text())
+    assert configured["pi"]["bootstrap"] == "greet"
+    # El agente de la tab que el relevo abrió ya no está: el caso normal de un
+    # `start`, y el fichero que el relevo dejó es el que tiene que lanzar.
+    seed_live(project, [live_tab(entry["tab_id"], "Orquestador",
+                                 entry["terminal_id"], app=None)])
+
+    assert project.module.start(timeout=0.5, interval=0.01) == 0
+
+    created = project.options_for("tab.new")
+    assert len(created) == 1
+    assert json.loads(created[0]["argv"])[-1] == \
+        "@.torcha/bootstrap/orchestrator.md"
+    assert "Recovery protocol" in project.bootstrap("orchestrator")
+
+
+def test_a_file_that_matches_neither_mode_is_still_refused(project, capsys):
+    """§2.1: el modo efectivo no relaja la guardia a «cualquiera de los dos vale».
+
+    Con el modo grabado en el registro, un fichero que no es ninguno de los dos
+    prompts se rechaza con la frase de siempre, y dice de dónde salió el modo
+    con el que se comparó.
+    """
+    start_registry(project, bootstrap_mode="recover")
+    path = project.root / ".torcha" / "bootstrap" / "orchestrator.md"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("a prompt nobody rendered\n")
+    seed_live(project, [live_tab("tb1", "Orquestador", "t1", app=None)])
+
+    assert project.module.start(timeout=0.5, interval=0.01) == 1
+
+    error = capsys.readouterr().err
+    assert "holds neither the 'greet' nor the 'recover' prompt" in error
+    assert "the registry records the 'recover' mode for it" in error
+    assert project.options_for("tab.close") == []
+    assert project.options_for("tab.new") == []
+    assert path.read_text() == "a prompt nobody rendered\n"
+
+
+def test_the_recorded_mode_is_the_one_the_file_is_compared_with(project):
+    """§2.1: con modo grabado, la comparación es contra él y no contra la config."""
+    entry = {"name": "Orquestador", "session_id": SESSION,
+             "bootstrap_mode": "recover"}
+    seed_bootstrap_file(project, mode="recover")
+    assert _plan(project, entry).stale is None
+
+    seed_bootstrap_file(project)                   # `greet` en disco
+    stale = _plan(project, entry).stale
+    assert "the registry records the 'recover' mode for it" in stale
+    assert "greet" in stale
+
+
+def test_a_recorded_mode_this_build_does_not_know_is_not_trusted(project):
+    """§2.1: una marca que no es un modo renderizado no se convierte en una adivinada.
+
+    Es la frontera de «ningún modo se adivina»: un valor desconocido se ignora y
+    contesta la configuración, en vez de aceptar el fichero por parecerse a algo.
+    """
+    entry = {"name": "Orquestador", "session_id": SESSION,
+             "bootstrap_mode": "loud"}
+    seed_bootstrap_file(project, mode="recover")
+
+    stale = _plan(project, entry).stale
+
+    assert "agents.json configures the 'greet' mode" in stale
+
+
+def test_a_registry_written_before_the_record_existed_still_compares_with_the_config(
+        project):
+    """§2.1: sin marca en el registro, manda `agents.json`, como siempre."""
+    entry = {"name": "Orquestador", "session_id": SESSION}
+    seed_bootstrap_file(project)                   # `greet`, como la config
+    assert _plan(project, entry).stale is None
+
+    seed_bootstrap_file(project, mode="recover")
+    stale = _plan(project, entry).stale
+    assert "recover" in stale and "greet" in stale
+    assert "agents.json configures the 'greet' mode" in stale
+
+
 def test_swap_never_closes_a_working_agent(project, monkeypatch, capsys):
     handoff_registry(project)
     seed_live(project, [live_tab("tb1", "Orquestador", "t1", pid=500)])
@@ -2822,6 +2941,53 @@ def test_doctor_warns_when_a_bootstrap_file_holds_another_mode(project, monkeypa
     check = next(item for item in payload["checks"] if item["name"] == "bootstrap")
     assert "orchestrator" in check["detail"]
     assert ".torcha/bootstrap/orchestrator.md" in check["detail"]
+
+
+def test_doctor_does_not_warn_about_the_mode_a_swap_rendered(project, monkeypatch,
+                                                            capsys):
+    """§2.1: lo que el relevo grabó no es deriva, y doctor lee lo mismo que `start`.
+
+    El fichero del orquestador está en `recover` y su entrada lo dice; el de los
+    demás roles sigue en `greet`. Ninguno es un hallazgo, y el detalle nombra el
+    modo que grabó el relevo en vez de afirmar que todo coincide con `greet`.
+    """
+    monkeypatch.setattr(project.module.doctor_module, "which",
+                        lambda name: "/usr/bin/" + name)
+    for tab in TABS:
+        seed_bootstrap_file(project, tab["key"])
+    handoff_registry(project)
+    seed_live(project, [live_tab("tb1", "Orquestador", "t1", pid=500)])
+    fill_on_send(project, monkeypatch)
+    assert project.module.handoff_command.run(role="orchestrator", timeout=0.2,
+                                              interval=0.01, swap=True) == 0
+    capsys.readouterr()          # la salida del relevo no es el objeto de doctor
+
+    assert project.module.doctor(as_json=True) == 0
+
+    payload = json.loads(capsys.readouterr().out)
+    check = next(item for item in payload["checks"] if item["name"] == "bootstrap")
+    assert check["state"] == "ok"
+    assert "but agents.json configures" not in check["detail"]
+    assert "the mode a swap recorded for orchestrator" in check["detail"]
+
+
+def test_doctor_still_reports_a_file_that_matches_neither_mode(project, monkeypatch,
+                                                               capsys):
+    """§2.1: con un modo grabado, un fichero que no es ninguno se sigue viendo."""
+    monkeypatch.setattr(project.module.doctor_module, "which",
+                        lambda name: "/usr/bin/" + name)
+    start_registry(project, bootstrap_mode="recover")
+    path = project.root / ".torcha" / "bootstrap" / "orchestrator.md"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("a prompt nobody rendered\n")
+
+    assert project.module.doctor(as_json=True) == 0
+
+    payload = json.loads(capsys.readouterr().out)
+    check = next(item for item in payload["checks"] if item["name"] == "bootstrap")
+    assert check["state"] == "warn"
+    assert "holds neither the 'greet' nor the 'recover' prompt" in check["detail"]
+    assert "the registry records the 'recover' mode for it" in check["detail"]
 
 
 def test_doctor_is_quiet_about_bootstrap_files_that_match(project, monkeypatch, capsys):

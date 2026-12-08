@@ -121,12 +121,16 @@ def _config_block(config: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def _prompt(item: dict[str, str], config: dict[str, Any]) -> dict[str, Any]:
+def _prompt(item: dict[str, str], config: dict[str, Any],
+            entry: dict[str, Any] | None = None) -> dict[str, Any]:
     """The prompt Pi reads, in both modes, and what the file on disk holds.
 
     The modes are rendered here with the same `bootstrap_text` `init` writes with,
-    and the drift sentence is `bootstrap_disagreement`'s own: the surface reports
-    the rule the launch refuses on, it never restates it.
+    and the drift sentence is `bootstrap_disagreement`'s own, given the same
+    inputs the launch gives it -- the configuration and the role's registry entry
+    -- so the surface reports the rule the launch refuses on, it never restates
+    it. A file a swap rendered in `recover` on purpose is therefore not drift: the
+    entry records that mode, and the launch accepts it.
     """
     key = item["key"]
     mode = bootstrap_mode(config)
@@ -150,7 +154,8 @@ def _prompt(item: dict[str, str], config: dict[str, Any]) -> dict[str, Any]:
         "exists": exists,
         "read_error": read_error,
         "on_disk_mode": on_disk_mode,
-        "drift": None if mode == "none" else bootstrap_disagreement(key, item, mode),
+        "drift": None if mode == "none" else bootstrap_disagreement(
+            key, item, config, entry),
         "modes": modes,
     }
 
@@ -299,7 +304,7 @@ def build() -> dict[str, Any]:
             "state": state,
             "detail": detail,
             "registry": _registry_entry(entry),
-            "prompt": _prompt(item, config),
+            "prompt": _prompt(item, config, entry),
             "handoffs": _handoffs(key),
         })
 

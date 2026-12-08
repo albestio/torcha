@@ -446,11 +446,13 @@ usage: torcha doctor [-h] [--project PATH] [--json]
 | `--json` | Print `checks` (each with `name`, `state`, `detail`) and a `summary` with the failing and warning check names. |
 
 The `bootstrap` check compares each role's `.torcha/bootstrap/<key>.md` with
-what `pi.bootstrap` renders and names the role and the file when they disagree —
-the same disagreement that makes `torcha start` refuse the launch. It is a
-`warn`, never a `fail`: the report does not change the exit code of a project
-that is otherwise healthy, and `torcha init` is what reconciles the files. A
-project where no bootstrap file has been written yet is not reported.
+the mode that role expects — the mode its registry entry records when
+`handoff run --swap` rendered the file, otherwise what `pi.bootstrap` renders —
+and names the role and the file when they disagree, with the same sentence that
+makes `torcha start` refuse the launch. It is a `warn`, never a `fail`: the
+report does not change the exit code of a project that is otherwise healthy, and
+`torcha init` is what reconciles the files. A project where no bootstrap file
+has been written yet is not reported.
 
 The `hc` check reports the second Herdr binary on its own, and a missing one is a
 `fail`: torcha sends prompts through `hc` and asks it whether an agent is alive.
@@ -476,7 +478,7 @@ the same wiring step after either.
 
 | Code | Meaning |
 | --- | --- |
-| 0 | No check is `fail`. A `warn` check — no `agents.json`, no registry, no stored or ready credential, no Engram declared in Pi, a bootstrap file that does not hold the configured mode — keeps the exit code at 0. |
+| 0 | No check is `fail`. A `warn` check — no `agents.json`, no registry, no stored or ready credential, no Engram declared in Pi, a bootstrap file that does not hold the mode its role expects — keeps the exit code at 0. |
 | 1 | At least one check is `fail`. |
 | 2 | Usage error. |
 
@@ -560,11 +562,14 @@ usage: torcha start [-h] [--project PATH] [--fresh] [--recreate] [role]
 | `--fresh` | A new session instead of resuming the recorded one. It decides between the two on both paths that create a tab: replacing the tab of a role whose agent died, and `--recreate`. |
 | `--recreate` | Recreate the tabs that have been closed, and replace a tab whose foreground runs a Pi that is not the role's recorded session. Without it a missing tab, or a tab holding another conversation, is reported as a failure naming the flag, and nothing is closed or created. The parser accepts it together with `--fresh`; the pair means "recreate the tab and start a new session". |
 
-Both paths that launch compare the prompt on disk with what `pi.bootstrap`
-renders: a role whose file holds another mode's text, or has no file at all, is
+Both paths that launch compare the prompt on disk with the mode that role
+expects: the mode its registry entry records when `handoff run --swap` rendered
+the file (`recover`, whatever `agents.json` says), otherwise what `pi.bootstrap`
+renders. A role whose file holds another mode's text, or has no file at all, is
 refused — naming the file and the mode it was written with — and nothing is
-closed, created or written. `torcha init` reconciles the file; with
-`pi.bootstrap: "none"` no session is launched, so nothing is compared.
+closed, created or written. `torcha init` reconciles the file and clears the
+record; with `pi.bootstrap: "none"` no session is launched, so nothing is
+compared.
 
 ### A tab that holds another conversation
 
@@ -612,7 +617,7 @@ exit code: the roles are already started by then.
 | Code | Meaning |
 | --- | --- |
 | 0 | No role reported a problem. A role already running the session the registry recorded is counted as skipped, and skipping is not a failure. |
-| 1 | At least one role failed: a tab or terminal missing without `--recreate`, a tab whose foreground runs a different Pi session than the recorded one (reported and left alone, never closed without `--recreate`), a terminal that is not a shell, a bootstrap file that does not hold the configured mode, a tab that could not be created, an agent that did not appear in time, a role that is not in the registry, a space the registry names but Herdr no longer has, or a live workspace that could not be read at all. |
+| 1 | At least one role failed: a tab or terminal missing without `--recreate`, a tab whose foreground runs a different Pi session than the recorded one (reported and left alone, never closed without `--recreate`), a terminal that is not a shell, a bootstrap file that does not hold the mode recorded for the role (or, with no record, the configured one), a tab that could not be created, an agent that did not appear in time, a role that is not in the registry, a space the registry names but Herdr no longer has, or a live workspace that could not be read at all. |
 | 2 | Usage error. |
 
 ## `torcha recover`
@@ -859,7 +864,7 @@ usage: torcha resume [-h] [--project PATH] [--json] [--dry-run]
 | Code | Meaning |
 | --- | --- |
 | 0 | Every entry either came back, was already running, or had nothing to resume. |
-| 1 | An entry that had a conversation was not brought back — its project is gone, the role is no longer declared, the recorded session is no longer in Pi's store, the role's tab runs another session, its bootstrap no longer matches `agents.json`, its tab could not be created, the agent did not appear, or the space and registry it needed could not be read. The other entries were still attempted and each says what happened. Also 1 when there is no snapshot, it is not JSON, it has no `entries` list: nothing is resumed and nothing is printed on stdout. |
+| 1 | An entry that had a conversation was not brought back — its project is gone, the role is no longer declared, the recorded session is no longer in Pi's store, the role's tab runs another session, its bootstrap no longer matches the mode recorded for the role or, with no record, `agents.json`, its tab could not be created, the agent did not appear, or the space and registry it needed could not be read. The other entries were still attempted and each says what happened. Also 1 when there is no snapshot, it is not JSON, it has no `entries` list: nothing is resumed and nothing is printed on stdout. |
 | 2 | Usage error. |
 
 ## `torcha handoff`
@@ -917,7 +922,7 @@ usage: torcha handoff run [-h] [--all] [--swap] [--use-existing] [--timeout TIME
 | --- | --- |
 | `role` | Role in the registry. Optional only because `--all` exists: one role or `--all`, not both, and neither is refused. These three rules are enforced by the command, not by the parser. |
 | `--all` | Every role, in sequence. The run stops at the first failure and says the other roles were not touched. Cannot be combined with a `role`; the command refuses the pair. |
-| `--swap` | Replace the session after validating the handoff: close the tab, relaunch with a new session id and the `recover` bootstrap, and mark the document `consumed`. Refused when `pi.bootstrap` is `none`, or when the role is no longer in `agents.json`. With `--swap` the agent is always asked again, even when a valid handoff already exists. |
+| `--swap` | Replace the session after validating the handoff: close the tab, relaunch with a new session id and the `recover` bootstrap, and mark the document `consumed`. The run says which mode it rendered — `orchestrator: bootstrap rendered in 'recover' mode for the successor` — and records it on the role's registry entry (`bootstrap_mode`, in the same write that records the new session), so the next `start`/`resume` compares the file against that mode instead of refusing it for a state the swap created; `torcha init` clears the record. Refused when `pi.bootstrap` is `none`, or when the role is no longer in `agents.json`. With `--swap` the agent is always asked again, even when a valid handoff already exists. |
 | `--use-existing` | Reuse the newest handoff already on disk instead of asking the agent for another one. Requires `--swap`: without it the run is refused, because there is no session to replace and nothing is sent or written. Cannot be combined with `--force`; the command refuses the pair. The `git.head` check is not waived — a repository that moved since the document was written is refused, naming both shas — and a role with no valid prepared handoff falls back to asking, saying so. |
 | `--timeout` | Seconds to wait per agent, as a float (300 by default). It bounds both the wait for the document to be written and the wait for a mid-turn agent to finish before a swap. |
 | `--force` | Ask for the handoff again even when there is already a valid one. Without it, a role that already has a valid prepared handoff is skipped — except with `--swap`, which asks again regardless, so `--force` only changes a run without `--swap`. |

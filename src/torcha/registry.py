@@ -35,6 +35,13 @@ def write_json_atomic(path: Path, data: dict[str, Any]) -> None:
         raise
 
 def registry_template(tabs: list[dict[str, str]]) -> dict[str, Any]:
+    """A brand-new registry: one entry per configured role, and no ids yet.
+
+    The entries carry no `bootstrap_mode` on purpose. `init` builds this template
+    right after rendering every file from the configured mode, so re-creating the
+    entries is how it clears a mode a swap recorded: after `init`, `agents.json`
+    is the truth again for every role. There is no separate step to forget.
+    """
     return {
         "status": "initializing",
         "project": {"name": project.PROJECT_NAME, "path": str(project.PROJECT_DIR)},

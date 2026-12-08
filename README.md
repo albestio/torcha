@@ -245,12 +245,21 @@ The mode is not consulted at launch: `init` renders it into
 message. The file is therefore authoritative. Editing `agents.json` from `greet`
 to `recover` changes nothing until `torcha init` renders the file again, so
 `torcha start` refuses to launch a role whose file does not hold exactly what
-the configured mode renders — or is missing — naming the file and the mode it was
+the mode it expects renders — or is missing — naming the file and the mode it was
 written with, then leaving the tab, the registry and the file untouched.
-`torcha doctor` reports the same disagreement as a finding without failing a
-healthy project, and `torcha init` is the way to reconcile it. The swap is the
-one exception, with a reason: it renders `recover` for the role it is about to
-relaunch, so its file always matches.
+`torcha doctor` and `torcha inspect` report a file that does not hold the mode
+its role expects as a finding without failing a healthy project, and `torcha init`
+is the way to reconcile it.
+
+The one mode a file may legitimately hold against the configuration is `recover`,
+and only for a successor: `handoff run --swap` renders `recover` for the role it
+replaces — the new session is exactly the one that has to read the handoff — and
+records that mode on the role's registry entry (`bootstrap_mode`) in the same
+write that records the new session, saying in its output which mode it rendered.
+The next launch compares the file against that recorded mode, so the state the
+swap itself created is not refused. `torcha init` rebuilds the registry, so the
+record is gone after it and `agents.json` is the truth again for every role. No
+mode is guessed: a file holding neither rendered prompt is still refused.
 
 The first tab must use `key: "orchestrator"`; it is the one that receives focus.
 

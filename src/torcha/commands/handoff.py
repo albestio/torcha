@@ -11,8 +11,8 @@ import uuid
 from pathlib import Path
 
 from .. import project
-from ..bootstrap import (BOOTSTRAP_DISABLED_REFUSAL, bootstrap_mode, pi_argv,
-                         write_bootstrap_files)
+from ..bootstrap import (BOOTSTRAP_DISABLED_REFUSAL, RECORDED_MODE_FIELD,
+                         bootstrap_mode, pi_argv, write_bootstrap_files)
 from ..config import load_config
 from ..errors import TorchaError
 from ..git import repo_head, repo_state
@@ -234,7 +234,16 @@ def _swap(key: str, entry: dict, config: dict, registry: dict, timeout: float,
         return [BOOTSTRAP_DISABLED_REFUSAL]
     # Un relevo arranca siempre en `recover`: el handoff recién validado es el
     # estado que la sesión nueva hereda, y con `greet` no llegaría a leerlo.
+    #
+    # El modo se escribe también en la entrada del registro, no solo en el
+    # fichero, porque el fichero y `agents.json` discrepan a propósito y el
+    # siguiente arranque no puede adivinar cuál de los dos manda para este rol
+    # (`team._stale_bootstrap`). Va en la misma escritura que los ids: lo que el
+    # relevo cambió, el relevo lo deja dicho. `init` lo borra al reconstruir el
+    # registro, porque es el que vuelve a renderizar desde la configuración.
     write_bootstrap_files([item], "recover")
+    entry[RECORDED_MODE_FIELD] = "recover"
+    log(f"{key}: bootstrap rendered in 'recover' mode for the successor")
     session_id = str(uuid.uuid4())
     # No hay `argv` nulo que tratar aquí: `pi_argv` devuelve None solo con el modo
     # `none`, y esa es la condición que acaba de devolver el rechazo.

@@ -14,9 +14,11 @@ import subprocess
 import sys
 import tempfile
 from shutil import which
+from typing import Any
 
 from .. import preflight, project
-from ..bootstrap import bootstrap_disagreement, bootstrap_mode
+from ..bootstrap import (bootstrap_disagreement, bootstrap_mode,
+                         recorded_bootstrap_mode)
 from ..config import load_config
 from ..errors import TorchaError
 from ..herdr import core_report
@@ -120,7 +122,13 @@ def _check_memory() -> tuple[str, str]:
 
 
 def _check_bootstrap() -> tuple[str, str]:
-    """Report the files `pi` reads that do not hold the configured mode.
+    """Report the files `pi` reads that do not hold the mode their role expects.
+
+    The expected mode is not always the configured one: a swap renders `recover`
+    for the successor it launches and records that on the role's registry entry,
+    and those files are as correct as the configured ones. The comparison is
+    `bootstrap_disagreement` itself, the sentence `torcha start` refuses on, so
+    this check can never warn about a state a launch accepts.
 
     It is a finding, never a failure: nothing here is broken enough to stop the
     tool, and a disagreement is reconciled by `torcha init`. Before the first
@@ -138,14 +146,46 @@ def _check_bootstrap() -> tuple[str, str]:
         return OK, "bootstrap is none; no prompt is read"
     if not project.BOOTSTRAP_DIR.is_dir():
         return OK, "no bootstrap file has been written yet"
+    entries = _registry_tabs()
     problems = []
+    recorded = []
     for item in config.get("tabs") or []:
-        problem = bootstrap_disagreement(item["key"], item, mode)
+        entry = entries.get(item["key"])
+        problem = bootstrap_disagreement(item["key"], item, config, entry)
         if problem is not None:
             problems.append(f"{item['key']}: {problem}")
+        elif recorded_bootstrap_mode(entry):
+            recorded.append(str(item["key"]))
     if problems:
         return WARN, "; ".join(problems)
+    if recorded:
+        # Saying "match bootstrap=greet" would be false for a role whose file a
+        # swap rendered in `recover` on purpose, so that role is named instead.
+        return OK, (f"{len(config.get('tabs') or [])} file(s) match: "
+                    f"bootstrap={mode}, and the mode a swap recorded for "
+                    f"{', '.join(recorded)}")
     return OK, f"{len(config.get('tabs') or [])} file(s) match bootstrap={mode}"
+
+
+def _registry_tabs() -> dict[str, Any]:
+    """The registry entries, for the one check that needs a role's recorded mode.
+
+    A registry that cannot be read answers nothing here: `_check_registry`
+    reports that in its own check, and this one is about the prompts. The
+    comparison then falls back to `agents.json`, as it does for a registry
+    written before the mode was recorded.
+    """
+    if not project.REGISTRY_FILE.exists():
+        return {}
+    try:
+        registry = load_registry()
+    except TorchaError:
+        return {}
+    tabs = (registry.get("herdr") or {}).get("tabs")
+    if not isinstance(tabs, dict):
+        return {}
+    return {str(key): entry for key, entry in tabs.items()
+            if isinstance(entry, dict)}
 
 
 def _check_registry() -> tuple[str, str]:

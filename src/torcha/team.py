@@ -414,13 +414,23 @@ class Launch:
     stale: str | None
 
 
-def _stale_bootstrap(role: str, config: dict[str, Any]) -> str | None:
+def _stale_bootstrap(role: str, config: dict[str, Any],
+                     snapshot: Snapshot) -> str | None:
     """Why the prompt on disk cannot be launched for `role`, or None.
 
-    The mode lives in `agents.json`, but `pi` reads the rendered file. When the
-    two disagree, the file wins and the launch refuses: `torcha init` is the
-    explicit way to reconcile them, and it is the only thing that rewrites it.
-    With `bootstrap: "none"` no session is launched, so no file is read.
+    `pi` reads the rendered file, never a mode, and the mode that file is
+    expected to hold is not always the configured one. When the two disagree,
+    the file wins and the launch refuses: `torcha init` is the explicit way to
+    reconcile them, and it is the only thing that rewrites it. With
+    `bootstrap: "none"` no session is launched, so no file is read.
+
+    A swap renders `recover` for the successor it launches, whatever the
+    configuration says, and records that on the role's registry entry: that file
+    and `agents.json` disagree on purpose, and the launch the swap created must
+    not be refused for the state the swap itself created. The recorded mode is
+    therefore the one the file is compared with, and `agents.json` answers only
+    when the registry records none -- a legacy entry, or one `init` has just
+    rebuilt. No third answer exists: a file matching neither mode still refuses.
     """
     mode = bootstrap_mode(config)
     if mode == "none":
@@ -429,7 +439,8 @@ def _stale_bootstrap(role: str, config: dict[str, Any]) -> str | None:
                  if tab.get("key") == role), None)
     if item is None:
         return "the role is no longer in agents.json"
-    return bootstrap_disagreement(role, item, mode)
+    entry = snapshot.entry(role)
+    return bootstrap_disagreement(role, item, config, entry)
 
 
 def launch_plan(role: str, config: dict[str, Any], snapshot: Snapshot,
@@ -452,4 +463,4 @@ def launch_plan(role: str, config: dict[str, Any], snapshot: Snapshot,
     session = session_to_launch(entry.get("session_id"), fresh=fresh)
     return Launch(session_id=session.session_id, resumed=session.resumed,
                   argv=pi_argv(config, {"key": role}, session.session_id),
-                  stale=_stale_bootstrap(role, config))
+                  stale=_stale_bootstrap(role, config, snapshot))

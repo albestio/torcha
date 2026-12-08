@@ -28,6 +28,7 @@ from support import (
     IGNORED_IN_THE_DATA_DIRECTORY,
     MEMORY_PROMPT,
     OFFER_PROMPT,
+    SESSION,
     SRC_DIR,
     TABS,
     THE_OFFER,
@@ -42,6 +43,7 @@ from support import (
     open_sessions_space,
     role_tab,
     run_cli,
+    seed_bootstrap_file,
     seed_live,
     seeded_space,
     start_offer_run,
@@ -82,6 +84,33 @@ def test_init_writes_one_bootstrap_file_per_role(project):
         text = project.bootstrap(tab["key"])
         assert tab["name"] in text
         assert tab["role"] in text
+
+
+def test_init_renders_the_configured_mode_again_and_clears_the_record(project):
+    """§2.1: `init` es el reconciliador; después de él manda `agents.json` otra vez.
+
+    El estado que deja un relevo -- fichero en `recover`, modo grabado en la
+    entrada -- se rehace desde la configuración: el fichero vuelve a `greet` y la
+    marca desaparece, porque el registro se reconstruye desde la plantilla. La
+    guardia de arranque acepta entonces el fichero sin que nadie la toque.
+    """
+    write_registry(project, tabs={"orchestrator": {
+        "name": "Orquestador", "tab_id": "tb1", "terminal_id": "t1",
+        "pane_id": "p1", "pid": 500, "session_id": SESSION,
+        "bootstrap_mode": "recover"}})
+    seed_bootstrap_file(project, mode="recover")
+
+    assert project.module.init() == 0
+
+    entry = project.registry()["herdr"]["tabs"]["orchestrator"]
+    assert "bootstrap_mode" not in entry
+    config = project.module.load_config()
+    item = next(tab for tab in config["tabs"] if tab["key"] == "orchestrator")
+    assert project.bootstrap("orchestrator") == \
+        project.module.bootstrap_text(item, "greet")
+    snapshot = project.module.team.Snapshot(project.registry(), [], config)
+    assert project.module.team.launch_plan("orchestrator", config,
+                                           snapshot).stale is None
 
 
 def test_init_second_run_creates_nothing_and_does_not_fail(project):
