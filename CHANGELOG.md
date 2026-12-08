@@ -3,6 +3,23 @@
 Notable changes to torcha. The format follows Keep a Changelog and the project
 uses semantic versioning.
 
+## [Unreleased]
+
+### Added
+
+- `torcha inspect` serves one project's team on `http://127.0.0.1:8756`: the
+  declared roles, each role's system prompt in both modes (`greet` and
+  `recover`) with the file `pi` reads and the drift `start` refuses on, its live
+  state and the whole handoff history — every document at any depth, newest
+  first, with its author, its status and its age. It is read-only except for the
+  two actions that repair a role, Launch and Recover, which run `torcha start`
+  and `torcha recover` behind the token of that run, which only the page this
+  surface served carries. The socket is bound to `127.0.0.1` and nothing
+  else, a request addressed to another host is refused, and a role whose tab is
+  the tab the surface runs in refuses both actions. No new dependency: it is
+  `http.server`, `html`, `urllib.parse` and `secrets`. `--json` prints the same
+  model without binding a port.
+
 ## [0.6.3] - 2026-12-03
 
 ### Added

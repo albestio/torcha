@@ -30,10 +30,10 @@ that the provider works, which only `/claude-code-status` inside Pi can say.
 ## Status
 
 Early prototype: `init`, `migrate`, `discover`, `status`, `ls`, `doctor`,
-`start`, `recover`, `rename`, `templates`, `save`, `resume` and `handoff`
-exist, in the order `torcha --help` lists them. There is no memory of its own: durable
-knowledge belongs to Engram, `doctor` reports whether Pi is wired to it and
-`init` offers to do it. Do not expect stability.
+`inspect`, `start`, `recover`, `rename`, `templates`, `save`, `resume` and
+`handoff` exist, in the order `torcha --help` lists them. There is no memory of
+its own: durable knowledge belongs to Engram, `doctor` reports whether Pi is
+wired to it and `init` offers to do it. Do not expect stability.
 
 [`docs/cli.md`](docs/cli.md) is the reference: every command, its exact usage,
 what each flag and positional does and the exit codes it can return. This README
@@ -335,6 +335,27 @@ replace `torcha status`, which stays the one that rules on divergence. When
 the registry or `herdr-app ls` cannot be read it prints what it can, shows `?`
 for the counts it cannot compute and exits non-zero.
 
+## Inspecting the team
+
+`torcha inspect` opens the project's team in a browser at
+`http://127.0.0.1:8756`: the team as one table — each role's state, its handoff
+counts and its newest handoff — and a page per role with the role sentence and
+instructions, the system prompt `pi` actually reads in both modes side by side,
+the tab, terminal, pid and session the registry records, and every handoff the
+role ever wrote, newest first, with its author, its status, its age and the whole
+document. Reach for it when the question is "what is this role really told?" —
+the prompt is rendered from `agents.json` here, the file `pi` reads is named
+beside it, and the same drift sentence `start` refuses on is shown when the two
+disagree — or "what has this role been doing?" without opening a session to ask.
+
+It reads. The only two things it changes are its two buttons: Launch runs
+`torcha start <role>` and Recover runs `torcha recover <role>`, with their rules
+and their refusals, and each form carries a token minted for that run, so no
+other page on the machine can press them. The surface is loopback-only — it
+never listens on anything but `127.0.0.1`, refuses a request addressed to another
+host, and reads only the project it was launched in. `torcha inspect --json`
+prints the same model to a script and exits without binding a port.
+
 ## Saving the pinned set
 
 In Herdr you pin the agents you supervise, across every project, and that pin is
@@ -604,4 +625,21 @@ means, and how to report a problem privately, is in [`SECURITY.md`](SECURITY.md)
 
 ## License
 
-GPL-3.0-or-later. See `LICENSE`.
+Copyright (C) 2026 Alberto Linares
+
+This program is free software: you can redistribute it and/or modify it under
+the terms of the GNU General Public License as published by the Free Software
+Foundation, either version 3 of the License, or (at your option) any later
+version.
+
+This program is distributed in the hope that it will be useful, but WITHOUT ANY
+WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A
+PARTICULAR PURPOSE. See the GNU General Public License for more details.
+
+You should have received a copy of the GNU General Public License along with
+this program. If not, see <https://www.gnu.org/licenses/>.
+
+`LICENSE` holds the unmodified text of GPL-3.0, so tools and forges identify it
+as such; the "or any later version" clause above is what makes this
+GPL-3.0-or-later, and every source file carries it as
+`SPDX-License-Identifier: GPL-3.0-or-later`.

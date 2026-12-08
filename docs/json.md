@@ -32,12 +32,13 @@ covers only what a command prints.
 | `torcha status --json` | always, once the registry and `herdr-app ls` were read | yes |
 | `torcha ls --json` | always, once `agents.json` was read | yes |
 | `torcha doctor --json` | always | yes |
+| `torcha inspect --json` | always, once the model was built — it is built before any socket | no (no `agents.json` is exit 1 with nothing on stdout) |
 | `torcha templates --json` | only when at least one template was found | no |
 | `torcha save --json` | always, once the pinned set was read and the snapshot written | no (nothing is written, and no payload, when the pinned set cannot be read or is empty) |
 | `torcha resume --json` | always, once the snapshot was read | yes (the payload is the report of a run that could not bring everything back) |
 | `torcha handoff validate --json` | always, once the file was read | yes |
 
-`--json` is **not** a global flag. It exists on exactly those nine command
+`--json` is **not** a global flag. It exists on exactly those ten command
 lines. `torcha --json discover`, `torcha start --json`, `torcha handoff run
 --json`, `torcha rename --json`, `torcha recover --json` and `torcha migrate
 --json` are argparse usage errors: stderr, exit code 2, nothing executed, no
@@ -77,8 +78,8 @@ commands:
 
 A consumer of `init --json` should decode the first JSON value it finds rather
 than the whole stream (`json.JSONDecoder().raw_decode` over stdout is the same
-technique torcha itself uses to read `herdr-app`). The other eight commands have no
-such writer.
+technique torcha itself uses to read `herdr-app`). The other nine commands have
+no such writer.
 
 ### Exit codes
 
@@ -593,6 +594,222 @@ The states that matter to a driver:
   }
 }
 ```
+
+## `torcha inspect --json`
+
+The model the inspection page renders, printed instead of served: the team, each
+role's system prompt in both modes and its whole handoff history. `--json` never
+binds a socket, so this is the same data a browser would show at the moment it
+was asked for.
+
+9 top-level fields, always all 9.
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `schema` | integer | The shape of the model. Always `1`: a surface that changes the payload adds one, never renames a field. |
+| `generated_at` | string | When the model was read, ISO-8601 in UTC to the second: `2026-12-08T00:08:23+00:00`. |
+| `project` | object | 2 fields: `name` (string) and `path` (string, the absolute project root). The one project the surface reads; there is no cross-project index. |
+| `config` | object | What `agents.json` declares, as the loader normalised it: `path` (string, the file, relative when it is inside the project), `schema` (integer, always `1`), `max_tabs` (integer), `max_handoffs` (integer) and `pi` (object with `executable`, a string, and `bootstrap`, one of `greet`, `recover` or `none`). |
+| `registry` | object | 5 fields: `present` (boolean), `error` (string\|null, why it could not be read), `status` (string\|null, the registry's own status, `ready` when it is), `updated_at` (string\|null) and `space_id` (string\|null). With no registry at all, `present` is `false`, `error` is the reason and the other three are `null`. |
+| `live` | object | 2 fields: `available` (boolean, whether `herdr-app ls` answered) and `error` (string\|null, why it did not). With no registry at all, `error` is exactly `there is no registry to compare against`. |
+| `repository` | object | 4 fields: `head` (string\|null, `null` when git reports no commit), `branch` (string\|null, `unknown` when git could not name one), `status_summary` (string\|null, `clean tree` or `<n> file(s) uncommitted`) and `error` (string\|null, the reason git could not be run at all, which makes the other three `null`). |
+| `roles` | array of object | One entry per tab declared in `agents.json`, in declaration order — at least one, because a file whose `tabs` is empty or not a list is rejected before the payload is printed. |
+| `summary` | object | 5 fields: `roles` (integer), `alive` (integer), `diverged` (boolean, whether any role is `missing` or `moved`), `handoffs` (integer, every role's documents added up) and `roles_with_handoffs` (integer). None of them is ever null: an unreadable workspace makes roles `unknown`, it does not make a count disappear. |
+
+Each `roles` entry has 9 fields.
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `key` | string | The key in `agents.json`. |
+| `name` | string | The name in `agents.json`. |
+| `role` | string | The role's sentence, trimmed. The loader falls back to the role's `name` when the file declares none. |
+| `instructions` | string | The per-role instructions as one block, `""` when the file declares none. |
+| `state` | string | `alive`, `down`, `missing`, `moved`, `not adopted` or `unknown`. The first four are the verdict `role_state` gives, the same one `status` rules on and `ls` reports, so the three commands cannot disagree. `not adopted` is the role having no entry in the registry at all — the state `ls` also reports — and `unknown` is the verdict that could not be given, with the reason in `detail`. |
+| `detail` | string | The sentence behind the state: `pid 500`, `no agent (shell)`, `the tab no longer exists`, `the session changed: <recorded> → <running>`, `no tab in the registry` — and for `unknown`, whatever could not be read: `live.error`'s sentence when the workspace itself failed, or `the foreground process could not be read`. |
+| `registry` | object | The recorded entry: 6 fields — `name`, `tab_id`, `terminal_id`, `pane_id` and `session_id` (strings or `null`) and `pid` (integer or `null`). It is `{}`, an empty object, when the role has no entry, which is exactly the case `state` calls `not adopted`. |
+| `prompt` | object | 7 fields, below: the prompt `pi` reads as its first message. |
+| `handoffs` | object | 4 fields, below: the role's whole history. |
+
+Each `prompt` has 7 fields. Both modes are rendered here by the same
+`bootstrap_text` `torcha init` writes the file with, so the page never shows a
+prompt `pi` could not be given.
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `configured_mode` | string | What `pi.bootstrap` configures: `greet`, `recover` or `none` (no session is launched, so nothing is compared). |
+| `path` | string | The file `pi` reads: `.torcha/bootstrap/<key>.md`, relative when it is inside the project. |
+| `exists` | boolean | Whether that file was read as text just now. |
+| `read_error` | string\|null | Why an existing file could not be read (`exists` then says `false`); `null` otherwise, including for a file that is simply not there. |
+| `on_disk_mode` | string\|null | Which rendered prompt the file holds, compared character for character: `greet`, `recover`, or `null` when the file does not exist or holds neither. It never says `none`: that mode renders no prompt. |
+| `drift` | string\|null | The sentence `bootstrap_disagreement` gives — the one `torcha start` refuses the launch on, not a second rule about it: `the bootstrap file <path> does not exist`, `the bootstrap file <path> cannot be read: <reason>`, `the bootstrap file <path> holds the 'greet' prompt, but agents.json configures the 'recover' mode`, or `the bootstrap file <path> holds neither the 'greet' nor the 'recover' prompt, but agents.json configures the 'recover' mode`. `null` when the file holds the configured mode, and `null` whenever `configured_mode` is `none`. |
+| `modes` | object | 2 fields, `greet` and `recover`, always both, each the full text of that prompt as one string. They are rendered even when `configured_mode` is `none`, so a human can read what a mode would say before choosing it. |
+
+Each `handoffs` has 4 fields.
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `total` | integer | How many documents the role has, at any depth under `.torcha/handoffs/<key>/`. |
+| `counts` | object | 4 fields, always all four: `prepared`, `consumed` and `superseded` (integers) and `other`, which counts a document whose `status` is missing, unreadable or none of those three. |
+| `documents` | array of object | Every document, newest first by the order `handoff_recency` decides — the order `status` reads the newest handoff with, so the two agree about which one is last. |
+| `newest` | object\|null | The first entry of `documents`, or `null` when there is none: the same object, never a summary of it. |
+
+Each document has 25 fields, always all 25; a field the run could not learn is
+`null`. It is a document read from disk and reported as it is, so an invalid one
+is still visible instead of hidden.
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `file` | string | The document's path, relative to the project. |
+| `author` | string | The directory the document sits in — the layout's way of naming an author. |
+| `readable` | boolean | Whether it could be read as JSON at all. |
+| `error` | string\|null | Why it could not, in `load_handoff`'s words; `null` when it could. |
+| `handoff_id`, `status`, `project`, `agent_id`, `role_text`, `author_field`, `created_at`, `source_pi_session_id`, `objective`, `current_state` | string\|null | The document's own fields, trimmed, `null` when missing, blank or not a string. `role_text` is its `role` and `author_field` its `author`: the subdirectory name is what this object calls `author`, so the two that come from the file are named apart. `status` is not validated here — it is reported as written, and counted as `other` when it is not one of the three. |
+| `completed`, `in_progress`, `next_actions`, `decisions`, `blockers`, `engram_refs` | array of string | The document's lists with anything that is not a string dropped, `[]` when the list is missing. |
+| `files_touched` | array of object | The document's own entries, unchanged; `[]` when missing. |
+| `validation`, `git` | object | The document's own blocks, unchanged; `{}` when missing or not an object. |
+| `age_seconds` | integer\|null | How old the document is: from its `created_at` when that parses, otherwise from the file's mtime; `null` when neither can be read. |
+| `age` | string | `age_seconds` as a human reads it — `45s ago`, `12m ago`, `5h ago`, `12d ago` — or exactly `age unknown`. |
+
+```json
+{
+  "schema": 1,
+  "generated_at": "2026-12-08T00:08:23+00:00",
+  "project": { "name": "career-ops", "path": "/home/ana/projects/career-ops" },
+  "config": {
+    "path": ".torcha/agents.json",
+    "schema": 1,
+    "max_tabs": 10,
+    "max_handoffs": 5,
+    "pi": { "executable": "pi", "bootstrap": "greet" }
+  },
+  "registry": {
+    "present": true,
+    "error": null,
+    "status": "ready",
+    "updated_at": "2026-11-25T09:40:12+00:00",
+    "space_id": "sp01"
+  },
+  "live": { "available": true, "error": null },
+  "repository": {
+    "head": "8eff889a1c2b3d4e5f60718293a4b5c6d7e8f901",
+    "branch": "main",
+    "status_summary": "clean tree",
+    "error": null
+  },
+  "roles": [
+    {
+      "key": "orchestrator",
+      "name": "Orquestador",
+      "role": "Coordina el equipo.",
+      "instructions": "- Reparte el trabajo.",
+      "state": "alive",
+      "detail": "pid 500",
+      "registry": {
+        "name": "Orquestador",
+        "tab_id": "tb1",
+        "terminal_id": "t1",
+        "pane_id": "p1",
+        "pid": 500,
+        "session_id": "3f2a91cc-7b21-4a8e-9c11-5d0b2a1e77fe"
+      },
+      "prompt": {
+        "configured_mode": "greet",
+        "path": ".torcha/bootstrap/orchestrator.md",
+        "exists": true,
+        "read_error": null,
+        "on_disk_mode": "greet",
+        "drift": null,
+        "modes": {
+          "greet": "# Torcha bootstrap — Orquestador\n\nYou are **Orquestador** …",
+          "recover": "# Torcha bootstrap — Orquestador\n\nYou are **Orquestador** …"
+        }
+      },
+      "handoffs": {
+        "total": 1,
+        "counts": { "prepared": 1, "consumed": 0, "superseded": 0, "other": 0 },
+        "documents": [
+          {
+            "file": ".torcha/handoffs/orchestrator/ana/20261125T080000Z-3f2a91cc.json",
+            "author": "ana",
+            "readable": true,
+            "error": null,
+            "handoff_id": "3f2b1c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d",
+            "status": "prepared",
+            "project": "career-ops",
+            "agent_id": "orchestrator",
+            "role_text": "Coordina el equipo.",
+            "author_field": "ana@example.com",
+            "created_at": "2026-11-25T08:00:00+01:00",
+            "source_pi_session_id": "3f2a91cc-7b21-4a8e-9c11-5d0b2a1e77fe",
+            "objective": "Cerrar el formato del handoff.",
+            "current_state": "Módulo escrito, tests pendientes.",
+            "completed": ["escrito handoff.py"],
+            "in_progress": ["tests"],
+            "next_actions": ["pasar la suite"],
+            "decisions": ["el handoff es JSON"],
+            "blockers": [],
+            "files_touched": [
+              { "path": "src/torcha/handoff.py", "reason": "módulo nuevo" }
+            ],
+            "validation": { "commands_run": ["pytest"], "results": ["77 passed"] },
+            "git": {
+              "branch": "main",
+              "head": "8eff889a1c2b3d4e5f60718293a4b5c6d7e8f901",
+              "status_summary": "clean tree"
+            },
+            "engram_refs": ["career-ops/handoff/orchestrator"],
+            "age_seconds": 1098503,
+            "age": "12d ago"
+          }
+        ],
+        "newest": { "file": ".torcha/handoffs/orchestrator/ana/20261125T080000Z-3f2a91cc.json", "author": "ana", "readable": true, "error": null, "handoff_id": "3f2b1c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d", "status": "prepared", "project": "career-ops", "agent_id": "orchestrator", "role_text": "Coordina el equipo.", "author_field": "ana@example.com", "created_at": "2026-11-25T08:00:00+01:00", "source_pi_session_id": "3f2a91cc-7b21-4a8e-9c11-5d0b2a1e77fe", "objective": "Cerrar el formato del handoff.", "current_state": "Módulo escrito, tests pendientes.", "completed": ["escrito handoff.py"], "in_progress": ["tests"], "next_actions": ["pasar la suite"], "decisions": ["el handoff es JSON"], "blockers": [], "files_touched": [{ "path": "src/torcha/handoff.py", "reason": "módulo nuevo" }], "validation": { "commands_run": ["pytest"], "results": ["77 passed"] }, "git": { "branch": "main", "head": "8eff889a1c2b3d4e5f60718293a4b5c6d7e8f901", "status_summary": "clean tree" }, "engram_refs": ["career-ops/handoff/orchestrator"], "age_seconds": 1098503, "age": "12d ago" }
+      }
+    },
+    {
+      "key": "auditor",
+      "name": "Auditor",
+      "role": "Revisa lo implementado.",
+      "instructions": "- Revisa y reporta.",
+      "state": "not adopted",
+      "detail": "no tab in the registry",
+      "registry": {},
+      "prompt": {
+        "configured_mode": "greet",
+        "path": ".torcha/bootstrap/auditor.md",
+        "exists": false,
+        "read_error": null,
+        "on_disk_mode": null,
+        "drift": "the bootstrap file .torcha/bootstrap/auditor.md does not exist",
+        "modes": {
+          "greet": "# Torcha bootstrap — Auditor\n\nYou are **Auditor** …",
+          "recover": "# Torcha bootstrap — Auditor\n\nYou are **Auditor** …"
+        }
+      },
+      "handoffs": {
+        "total": 0,
+        "counts": { "prepared": 0, "consumed": 0, "superseded": 0, "other": 0 },
+        "documents": [],
+        "newest": null
+      }
+    }
+  ],
+  "summary": { "roles": 2, "alive": 1, "diverged": false, "handoffs": 1, "roles_with_handoffs": 1 }
+}
+```
+
+The `…` in `prompt.modes` stands for the rest of the rendered prompt, which is
+the whole bootstrap text `pi` is given; the `newest` above is the same document
+as `documents[0]`, abbreviated here for width and never by torcha.
+
+Nothing in this payload is a refusal except one: a project with no readable
+`agents.json`. Everything else degrades and is still printed — no registry makes
+`registry.present` `false` and every role `not adopted`, an unreadable workspace
+makes the adopted ones `unknown` with `live.error`'s reason, and a handoff that
+is not JSON is one `documents[]` entry with `readable: false` and its `error`.
+The model is built before anything else happens, so this is the one payload that
+is printed whenever it exists at all; without an `agents.json` there is nothing
+to build, stderr carries `[torcha] ERROR: <reason>`, the exit code is 1 and
+stdout stays empty.
 
 ## `torcha templates --json`
 

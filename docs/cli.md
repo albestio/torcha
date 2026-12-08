@@ -47,7 +47,8 @@ is a usage error, exit 2.
 
 Where it exists it prints one JSON object on stdout, with nothing else on
 stdout; human-facing notes still go to stderr. It exists on `init`, `discover`,
-`status`, `ls`, `doctor`, `templates`, `save`, `resume` and `handoff validate`.
+`status`, `ls`, `doctor`, `inspect`, `templates`, `save`, `resume` and
+`handoff validate`.
 It is not a global flag — `torcha start --json` and `torcha handoff run --json`
 are usage errors. `init`, `save` and `resume` are the commands whose normal
 output is a narration of what they did rather than a report, so with `--json`
@@ -61,7 +62,7 @@ dispatches to one subcommand; with no subcommand at all it prints the same help
 `--help` prints; it never runs a command of its own.
 
 ```text
-usage: torcha [-h] [--version] [--project PATH] {init,migrate,discover,status,ls,doctor,start,recover,rename,templates,save,resume,handoff} ...
+usage: torcha [-h] [--version] [--project PATH] {init,migrate,discover,status,ls,doctor,inspect,start,recover,rename,templates,save,resume,handoff} ...
 ```
 
 ### Arguments and options
@@ -478,6 +479,67 @@ the same wiring step after either.
 | 0 | No check is `fail`. A `warn` check — no `agents.json`, no registry, no stored or ready credential, no Engram declared in Pi, a bootstrap file that does not hold the configured mode — keeps the exit code at 0. |
 | 1 | At least one check is `fail`. |
 | 2 | Usage error. |
+
+## `torcha inspect`
+
+Serve one project's team on loopback and open it in a browser: every declared
+role with its key, name, role sentence and instructions, the system prompt `pi`
+reads in both modes, what the role is doing now, and its whole handoff history —
+plus the two actions that repair a role, `start` and `recover`.
+
+```text
+usage: torcha inspect [-h] [--project PATH] [--port PORT] [--no-open] [--json]
+```
+
+### Arguments and options
+
+| Name | What it does |
+| --- | --- |
+| `--project` | `--project PATH`, the project directory to act on; the current one by default. Shared by every command (see above). The surface reads that project and never another one: there is no cross-project index, and nothing outside it is served. |
+| `--port` | The port to serve on, `8756` by default. `--port` changes the port and not the address: the socket is bound to `127.0.0.1` whatever the value says, and a port that cannot be bound is a failure naming it. |
+| `--no-open` | Do not open a browser. The URL is printed either way, and a browser that could not be opened is a note, not a failure: the surface keeps serving. |
+| `--json` | Print the whole model — the one the page renders — and exit 0 without binding a port. The payload is in [`json.md`](json.md). |
+
+The surface is served at `http://127.0.0.1:8756/` and only there, for exactly the
+project it was launched in, until `Ctrl-C`. `127.0.0.1` is the only address the
+socket is ever bound to; a request whose `Host` header is not this server's own
+address and port is refused with 403, so a name that resolves to loopback from
+somewhere else cannot reach it.
+
+It reads, and changes nothing on its own: `agents.json`, the rendered bootstrap
+files, the registry and the handoff directory are read, and the model is built
+again on every request, so a page reflects the world at the moment it was asked
+for. The only two things that change anything are the actions — **Launch** and
+**Recover**, which run the same code `torcha start <role>` and
+`torcha recover <role>` run, with their rules and their refusals. An action is a
+`POST` whose form must carry the token of this run: the token is minted when the
+server starts and appears only in a hidden field of the page served from here, no
+`Access-Control-Allow-Origin` header is ever sent, and the CSP forbids frames, so
+a page from anywhere else can neither read the answers nor post the form. An
+unknown page is 404, an action requested with anything but `POST` is 405 with
+`Allow: POST`, a form larger than 4 KiB is 413, and a model that cannot be built
+while serving is 503.
+
+A role whose tab is the tab this surface runs in refuses both actions:
+replacing that tab kills the server halfway through the action and leaves the
+role with no agent and no page to report it from. A refused or failed action is
+rendered with what it printed and its exit code, and it never stops the server.
+
+A missing registry, an unreadable live workspace or a handoff that is not JSON
+is reported where it belongs — a role with no registry entry is `not adopted`,
+an adopted one whose workspace cannot be read is `unknown` with the reason, an
+unreadable handoff is listed with why — and the rest of the team still shows,
+because this is the surface a human opens when something is broken. The one
+refusal is a project with no readable `agents.json`, where there is no team to
+inspect at all.
+
+### Exit codes
+
+| Code | Meaning |
+| --- | --- |
+| 0 | The surface served until `Ctrl-C`, or `--json` printed the model and exited. An action that failed inside the page does not change it: the page carries the action's exit code and the command keeps serving. |
+| 1 | The model could not be built — no `agents.json`, or one the loader rejects — or `127.0.0.1:<port>` could not be bound. |
+| 2 | Usage error, including a `--port` that is not an integer. |
 
 ## `torcha start`
 

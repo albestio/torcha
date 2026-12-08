@@ -1,3 +1,6 @@
+# Copyright (C) 2026 Alberto Linares
+# SPDX-License-Identifier: GPL-3.0-or-later
+
 """Torcha command line entry point."""
 
 from __future__ import annotations
@@ -11,6 +14,8 @@ from .commands.doctor import doctor
 from .commands.handoff import run as run_handoff_command
 from .commands.handoff import validate as validate_handoff_command
 from .commands.init import init
+from .commands.inspect import DEFAULT_PORT
+from .commands.inspect import inspect as inspect_command
 from .commands.ls import ls
 from .commands.migrate import migrate
 from .commands.recover import recover as recover_command
@@ -39,6 +44,7 @@ def main() -> int:
         ("status", "Compare the registry with what Herdr reports now."),
         ("ls", "List the declared team against the live workspace."),
         ("doctor", "Check the preconditions torcha needs."),
+        ("inspect", "Serve the team, its prompts and its handoffs on loopback."),
         ("start", "Start the agents that are not running."),
         ("recover", "Ask a running agent to catch up without replacing its session."),
         ("rename", "Rename a role's tab."),
@@ -87,6 +93,15 @@ def main() -> int:
         if name == "doctor":
             child.add_argument("--json", action="store_true",
                                help="JSON output for scripts.")
+        if name == "inspect":
+            child.add_argument("--port", type=int, default=DEFAULT_PORT,
+                               help=f"The port to serve on ({DEFAULT_PORT} by "
+                                    f"default). Only 127.0.0.1 is bound.")
+            child.add_argument("--no-open", action="store_true",
+                               help="Do not open a browser.")
+            child.add_argument("--json", action="store_true",
+                               help="Print the whole model and exit: no socket "
+                                    "is opened.")
         if name == "rename":
             child.add_argument("role", help="Role in the registry.")
             child.add_argument("name", help="New name of the tab.")
@@ -161,6 +176,11 @@ def main() -> int:
     elif args.command == "doctor":
         def call():
             return doctor(as_json=getattr(args, "json", False))
+    elif args.command == "inspect":
+        def call():
+            return inspect_command(port=args.port,
+                                   open_browser=not getattr(args, "no_open", False),
+                                   as_json=getattr(args, "json", False))
     elif args.command == "templates":
         def call():
             return templates(as_json=getattr(args, "json", False))

@@ -1,3 +1,6 @@
+# Copyright (C) 2026 Alberto Linares
+# SPDX-License-Identifier: GPL-3.0-or-later
+
 """The suite's harness: the fake Herdr, the throwaway project and its helpers.
 
 `tests/conftest.py` holds the fixtures; everything they and the tests call
@@ -427,6 +430,7 @@ def load_modules():
     import torcha.commands.handoff
     import torcha.commands.init
     import torcha.commands.init_launch
+    import torcha.commands.inspect
     import torcha.commands.ls
     import torcha.commands.migrate
     import torcha.commands.recover
@@ -443,6 +447,9 @@ def load_modules():
     import torcha.git
     import torcha.herdr
     import torcha.live
+    import torcha.inspect
+    import torcha.inspect_page
+    import torcha.inspect_server
     import torcha.preflight
     import torcha.project
     import torcha.team
@@ -485,6 +492,11 @@ def load_modules():
         templates_command=torcha.commands.templates.templates,
         doctor=torcha.commands.doctor.doctor,
         doctor_module=torcha.commands.doctor,
+        inspect=torcha.commands.inspect.inspect,
+        inspect_module=torcha.commands.inspect,
+        inspect_page=torcha.inspect_page,
+        inspect_server=torcha.inspect_server,
+        run_cli=run_cli,
         preflight=torcha.preflight,
     )
 
