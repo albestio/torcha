@@ -154,7 +154,7 @@ def bootstrap_disagreement(key: str, item: dict[str, str],
     source that was used -- a refusal that blamed `agents.json` for a mode the
     registry recorded would send the human to the wrong place -- and there is no
     third case in which any other mode would be accepted. Every caller passes the
-    same inputs, so `start`, `resume`, `doctor` and `inspect` cannot disagree
+    same inputs, so `start`, `resume`, `check` and `inspect` cannot disagree
     about whether a file is one torcha wrote.
 
     Writes nothing: the file is authoritative, and reconciling it is explicit.

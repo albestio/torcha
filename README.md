@@ -29,10 +29,10 @@ that the provider works, which only `/claude-code-status` inside Pi can say.
 
 ## Status
 
-Early prototype: `init`, `migrate`, `discover`, `status`, `doctor`,
+Early prototype: `init`, `migrate`, `discover`, `status`, `check`,
 `inspect`, `start`, `recover`, `rename`, `templates`, `save`, `resume` and
 `handoff` exist, in the order `torcha --help` lists them. There is no memory of
-its own: durable knowledge belongs to Engram, `doctor` reports whether Pi is
+its own: durable knowledge belongs to Engram, `check` reports whether Pi is
 wired to it and `init` offers to do it. Do not expect stability.
 
 [`docs/cli.md`](docs/cli.md) is the reference: every command, its exact usage,
@@ -59,7 +59,7 @@ torcha status              # the team you declared, against the tabs that exist
 Three things must already be true, and each one fails with its own message
 instead of a stack trace: **`herdr-app` on `PATH` with Herdr running**, **`hc`
 on `PATH`**, and **`pi` on `PATH` with a provider `pi auth check` answers as
-ready**. `torcha doctor` checks all three and says what is missing. The rest of
+ready**. `torcha check` checks all three and says what is missing. The rest of
 the requirements are below.
 
 ## Requirements
@@ -163,7 +163,7 @@ report a history it could not read.
 
 What makes it work is Pi having the memory tools, not the binary being installed:
 `engram setup pi` declares Engram in `~/.pi/agent/mcp.json`, and that declaration
-is what an agent reads. `torcha doctor` reports the three layers as one `memory`
+is what an agent reads. `torcha check` reports the three layers as one `memory`
 check — Pi wired to Engram, an `engram` that Pi is not wired to, or neither — and
 `torcha init` offers to wire it whenever Pi does not declare it. Without it,
 nothing survives between sessions.
@@ -180,7 +180,7 @@ go install github.com/Gentleman-Programming/engram/v3/cmd/engram@latest
 Then `engram setup pi` to give Pi the tools. torcha does not download a release
 archive for you: the project publishes no checksums, so there would be no way to
 verify what arrived, and only a tool that verifies its own download is worth
-running. Whether the daemon is up is `engram ps` — `torcha doctor` does not guess
+running. Whether the daemon is up is `engram ps` — `torcha check` does not guess
 it, and neither does `torcha init`.
 
 ## Migrating a project adopted before the rename
@@ -253,7 +253,7 @@ to `recover` changes nothing until `torcha init` renders the file again, so
 `torcha start` refuses to launch a role whose file does not hold exactly what
 the mode it expects renders — or is missing — naming the file and the mode it was
 written with, then leaving the tab, the registry and the file untouched.
-`torcha doctor` and `torcha inspect` report a file that does not hold the mode
+`torcha check` and `torcha inspect` report a file that does not hold the mode
 its role expects as a finding without failing a healthy project, and `torcha init`
 is the way to reconcile it.
 

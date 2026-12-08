@@ -4,7 +4,7 @@
 """Tests for the torcha commands, `init` excepted.
 
 `status`, `start`, `recover`, `rename`, `discover`, `templates`,
-`doctor`, `migrate` and `handoff`: each one is exercised as a command,
+`check`, `migrate` and `handoff`: each one is exercised as a command,
 through what it prints, sends, writes and exits with. The files and
 formats those commands read stay in `tests/test_torcha.py`; the harness
 they all share lives in `tests/support.py` and `tests/conftest.py`.
@@ -60,6 +60,7 @@ from support import (
     one_role,
     other_project,
     parking_space,
+    parsers_from_the_cli,
     pinned_repository,
     presence_block,
     record_sends,
@@ -3249,64 +3250,146 @@ def test_the_retention_limit_is_max_handoffs_and_it_is_validated(
             project.module.load_config()
 
 
-# --- doctor ----------------------------------------------------------------
+# --- check: the preconditions, under the name the surface wants -------------
 
 
-def test_doctor_passes_with_everything_in_place(project, monkeypatch, capsys):
-    monkeypatch.setattr(project.module.doctor_module, "which",
+# The 13 checks `docs/json.md` documents, in the order `check --json` prints them.
+CHECKS = ("python", "git", "repository", "herdr-app", "hc", "herdr-core",
+          "config", "pi", "credentials", "memory", "bootstrap", "registry",
+          "permissions")
+
+
+def test_check_is_the_only_name_the_parser_defines_for_the_preconditions(project):
+    """S4: no alias and no grace period — `doctor` is argparse's usage error.
+
+    The parser is the contract, so it is read from the code: a name that exists
+    answers `-h` with 0, and a name that was removed is refused before anything
+    is configured, read or written.
+    """
+    paths = [path for path, _parser in parsers_from_the_cli()]
+    assert "torcha check" in paths
+    assert "torcha doctor" not in paths
+
+    removed = run_cli(project, "doctor")
+    assert removed.returncode == 2
+    assert removed.stdout == ""
+
+    kept = run_cli(project, "check", "-h")
+    assert kept.returncode == 0
+    assert "--json" in kept.stdout
+
+
+def test_check_prints_the_same_payload_and_summary_doctor_printed(project,
+                                                                 monkeypatch, capsys):
+    """S4: a rename, not a feature — 13 checks, in order, one summary shape.
+
+    The contract is the shape `docs/json.md` documents, not a count remembered:
+    the names are the documented list and the summary partitions them by state.
+    """
+    monkeypatch.setattr(project.module.check_module, "which",
                         lambda name: "/usr/bin/" + name)
-    assert project.module.doctor() == 0
+
+    assert project.module.check(as_json=True) == 0
+    payload = json.loads(capsys.readouterr().out)
+
+    assert list(payload) == ["checks", "summary"]
+    assert [check["name"] for check in payload["checks"]] == list(CHECKS)
+    for check in payload["checks"]:
+        assert list(check) == ["name", "state", "detail"]
+        assert check["state"] in {"ok", "warn", "fail"}
+        assert isinstance(check["detail"], str) and check["detail"]
+
+    summary = payload["summary"]
+    assert list(summary) == ["total", "failures", "warnings"]
+    assert summary["total"] == len(payload["checks"])
+    assert summary["failures"] == [check["name"] for check in payload["checks"]
+                                   if check["state"] == "fail"]
+    assert summary["warnings"] == [check["name"] for check in payload["checks"]
+                                   if check["state"] == "warn"]
+
+
+def test_check_still_exits_one_when_a_precondition_fails(project, monkeypatch,
+                                                          capsys):
+    """S4: the exit-code contract did not move with the name."""
+    monkeypatch.setattr(project.module.check_module, "which",
+                        lambda name: None if name == "herdr-app"
+                        else "/usr/bin/" + name)
+
+    assert project.module.check(as_json=True) == 1
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["summary"]["failures"] == ["herdr-app"]
+
+
+
+def test_check_passes_with_everything_in_place(project, monkeypatch, capsys):
+    monkeypatch.setattr(project.module.check_module, "which",
+                        lambda name: "/usr/bin/" + name)
+    assert project.module.check() == 0
     out = capsys.readouterr().out
     assert "0 failure(s)" in out
     assert "1 warning(s)" in out          # no hay registry todavía
 
 
-def test_doctor_fails_without_herdr_app(project, monkeypatch, capsys):
-    monkeypatch.setattr(project.module.doctor_module, "which",
+def test_check_keeps_the_text_report_the_old_name_printed(project, monkeypatch,
+                                                         capsys):
+    """S4: the human report is the same list, line per check, no prose added."""
+    monkeypatch.setattr(project.module.check_module, "which",
+                        lambda name: "/usr/bin/" + name)
+
+    assert project.module.check() == 0
+    out = capsys.readouterr().out
+    for name in CHECKS:
+        assert re.search(rf"^\[torcha\] +{re.escape(name)} +\S+ ", out, re.M), out
+    assert "13 check(s)" in out
+    assert "0 failure(s)" in out
+
+
+def test_check_fails_without_herdr_app(project, monkeypatch, capsys):
+    monkeypatch.setattr(project.module.check_module, "which",
                         lambda name: None if name == "herdr-app" else "/usr/bin/" + name)
-    assert project.module.doctor(as_json=True) == 1
+    assert project.module.check(as_json=True) == 1
 
     payload = json.loads(capsys.readouterr().out)
     assert "herdr-app" in payload["summary"]["failures"]
 
 
-def test_doctor_fails_when_the_core_does_not_answer(project, monkeypatch, capsys):
-    monkeypatch.setattr(project.module.doctor_module, "which",
+def test_check_fails_when_the_core_does_not_answer(project, monkeypatch, capsys):
+    monkeypatch.setattr(project.module.check_module, "which",
                         lambda name: "/usr/bin/" + name)
     project.state.write_text(json.dumps({"spaces": [], "calls": [], "hc_down": True}))
 
-    assert project.module.doctor(as_json=True) == 1
+    assert project.module.check(as_json=True) == 1
     payload = json.loads(capsys.readouterr().out)
     assert "herdr-core" in payload["summary"]["failures"]
 
 
-def test_doctor_fails_with_a_broken_config(project, monkeypatch, capsys):
-    monkeypatch.setattr(project.module.doctor_module, "which",
+def test_check_fails_with_a_broken_config(project, monkeypatch, capsys):
+    monkeypatch.setattr(project.module.check_module, "which",
                         lambda name: "/usr/bin/" + name)
     (project.root / ".torcha" / "agents.json").write_text('{"tabs": []}')
 
-    assert project.module.doctor(as_json=True) == 1
+    assert project.module.check(as_json=True) == 1
     payload = json.loads(capsys.readouterr().out)
     assert "config" in payload["summary"]["failures"]
 
 
-def test_doctor_warns_when_the_registry_is_partial(project, monkeypatch, capsys):
-    monkeypatch.setattr(project.module.doctor_module, "which",
+def test_check_warns_when_the_registry_is_partial(project, monkeypatch, capsys):
+    monkeypatch.setattr(project.module.check_module, "which",
                         lambda name: "/usr/bin/" + name)
     write_registry(project, status="partial")
 
-    assert project.module.doctor(as_json=True) == 0
+    assert project.module.check(as_json=True) == 0
     payload = json.loads(capsys.readouterr().out)
     assert "registry" in payload["summary"]["warnings"]
 
 
-def test_doctor_warns_when_a_bootstrap_file_holds_another_mode(project, monkeypatch, capsys):
+def test_check_warns_when_a_bootstrap_file_holds_another_mode(project, monkeypatch, capsys):
     """S16: the same disagreement, as a report that does not fail a healthy project."""
-    monkeypatch.setattr(project.module.doctor_module, "which",
+    monkeypatch.setattr(project.module.check_module, "which",
                         lambda name: "/usr/bin/" + name)
     seed_bootstrap_file(project, mode="recover")   # la config dice `greet`
 
-    assert project.module.doctor(as_json=True) == 0
+    assert project.module.check(as_json=True) == 0
 
     payload = json.loads(capsys.readouterr().out)
     assert "bootstrap" not in payload["summary"]["failures"]
@@ -3316,15 +3399,15 @@ def test_doctor_warns_when_a_bootstrap_file_holds_another_mode(project, monkeypa
     assert ".torcha/bootstrap/orchestrator.md" in check["detail"]
 
 
-def test_doctor_does_not_warn_about_the_mode_a_swap_rendered(project, monkeypatch,
+def test_check_does_not_warn_about_the_mode_a_swap_rendered(project, monkeypatch,
                                                             capsys):
-    """§2.1: lo que el relevo grabó no es deriva, y doctor lee lo mismo que `start`.
+    """§2.1: lo que el relevo grabó no es deriva, y check lee lo mismo que `start`.
 
     El fichero del orquestador está en `recover` y su entrada lo dice; el de los
     demás roles sigue en `greet`. Ninguno es un hallazgo, y el detalle nombra el
     modo que grabó el relevo en vez de afirmar que todo coincide con `greet`.
     """
-    monkeypatch.setattr(project.module.doctor_module, "which",
+    monkeypatch.setattr(project.module.check_module, "which",
                         lambda name: "/usr/bin/" + name)
     for tab in TABS:
         seed_bootstrap_file(project, tab["key"])
@@ -3333,9 +3416,9 @@ def test_doctor_does_not_warn_about_the_mode_a_swap_rendered(project, monkeypatc
     fill_on_send(project, monkeypatch)
     assert project.module.handoff_command.run(role="orchestrator", timeout=0.2,
                                               interval=0.01, swap=True) == 0
-    capsys.readouterr()          # la salida del relevo no es el objeto de doctor
+    capsys.readouterr()          # la salida del relevo no es el objeto de check
 
-    assert project.module.doctor(as_json=True) == 0
+    assert project.module.check(as_json=True) == 0
 
     payload = json.loads(capsys.readouterr().out)
     check = next(item for item in payload["checks"] if item["name"] == "bootstrap")
@@ -3344,17 +3427,17 @@ def test_doctor_does_not_warn_about_the_mode_a_swap_rendered(project, monkeypatc
     assert "the mode a swap recorded for orchestrator" in check["detail"]
 
 
-def test_doctor_still_reports_a_file_that_matches_neither_mode(project, monkeypatch,
+def test_check_still_reports_a_file_that_matches_neither_mode(project, monkeypatch,
                                                                capsys):
     """§2.1: con un modo grabado, un fichero que no es ninguno se sigue viendo."""
-    monkeypatch.setattr(project.module.doctor_module, "which",
+    monkeypatch.setattr(project.module.check_module, "which",
                         lambda name: "/usr/bin/" + name)
     start_registry(project, bootstrap_mode="recover")
     path = project.root / ".torcha" / "bootstrap" / "orchestrator.md"
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text("a prompt nobody rendered\n")
 
-    assert project.module.doctor(as_json=True) == 0
+    assert project.module.check(as_json=True) == 0
 
     payload = json.loads(capsys.readouterr().out)
     check = next(item for item in payload["checks"] if item["name"] == "bootstrap")
@@ -3363,14 +3446,14 @@ def test_doctor_still_reports_a_file_that_matches_neither_mode(project, monkeypa
     assert "the registry records the 'recover' mode for it" in check["detail"]
 
 
-def test_doctor_is_quiet_about_bootstrap_files_that_match(project, monkeypatch, capsys):
+def test_check_is_quiet_about_bootstrap_files_that_match(project, monkeypatch, capsys):
     """S16: a file holding exactly the configured mode is not a finding."""
-    monkeypatch.setattr(project.module.doctor_module, "which",
+    monkeypatch.setattr(project.module.check_module, "which",
                         lambda name: "/usr/bin/" + name)
     for tab in TABS:
         seed_bootstrap_file(project, tab["key"])
 
-    assert project.module.doctor(as_json=True) == 0
+    assert project.module.check(as_json=True) == 0
 
     payload = json.loads(capsys.readouterr().out)
     check = next(item for item in payload["checks"] if item["name"] == "bootstrap")
@@ -4113,7 +4196,7 @@ def test_migrate_refuses_a_step_whose_result_the_loader_does_not_confirm(
 
 
 @pytest.mark.parametrize("args", [
-    ("init", "--plain"), ("discover",), ("status",), ("doctor",),
+    ("init", "--plain"), ("discover",), ("status",), ("check",),
     ("start",), ("recover", "orchestrator"),
     ("rename", "orchestrator", "New name"), ("templates",),
     ("handoff", "validate", "handoff.md"), ("handoff", "run"),
@@ -4287,7 +4370,7 @@ def test_the_bootstrap_mode_is_read_in_one_place(project):
     assert mode({"pi": {"bootstrap": "recover"}}) == "recover"
     assert mode({"pi": {"bootstrap": "none"}}) == "none"
     # Y las seis rutas preguntan a ese lector y no a una copia suya.
-    for name in ("torcha.commands.doctor", "torcha.commands.init",
+    for name in ("torcha.commands.check", "torcha.commands.init",
                  "torcha.commands.handoff", "torcha.commands.init_launch",
                  "torcha.team"):
         assert sys.modules[name].bootstrap_mode is mode, name

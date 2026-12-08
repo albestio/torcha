@@ -10,7 +10,7 @@ from pathlib import Path
 
 from . import __version__ as VERSION
 from .commands.discover import discover
-from .commands.doctor import doctor
+from .commands.check import check
 from .commands.handoff import run as run_handoff_command
 from .commands.handoff import validate as validate_handoff_command
 from .commands.init import init
@@ -41,7 +41,7 @@ def main() -> int:
         ("migrate", "Copy .agentorch/ to .torcha/ and verify the copy."),
         ("discover", "List declared agents and propose an agents.json."),
         ("status", "The declared team, the registry and what Herdr reports."),
-        ("doctor", "Check the preconditions torcha needs."),
+        ("check", "Check the preconditions torcha needs."),
         ("inspect", "Serve the team, its prompts and its handoffs on loopback."),
         ("start", "Start the agents that are not running."),
         ("recover", "Ask a running agent to catch up without replacing its session."),
@@ -90,7 +90,7 @@ def main() -> int:
         if name == "status":
             child.add_argument("--json", action="store_true",
                                help="JSON output for scripts.")
-        if name == "doctor":
+        if name == "check":
             child.add_argument("--json", action="store_true",
                                help="JSON output for scripts.")
         if name == "inspect":
@@ -173,9 +173,9 @@ def main() -> int:
     elif args.command == "status":
         def call():
             return status(as_json=getattr(args, "json", False))
-    elif args.command == "doctor":
+    elif args.command == "check":
         def call():
-            return doctor(as_json=getattr(args, "json", False))
+            return check(as_json=getattr(args, "json", False))
     elif args.command == "inspect":
         def call():
             return inspect_command(port=args.port,

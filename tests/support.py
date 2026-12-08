@@ -434,7 +434,7 @@ def load_modules():
 
     import torcha.bootstrap
     import torcha.commands.discover
-    import torcha.commands.doctor
+    import torcha.commands.check
     import torcha.commands.handoff
     import torcha.commands.init
     import torcha.commands.init_launch
@@ -496,8 +496,8 @@ def load_modules():
         resume_module=torcha.commands.resume,
         templates=torcha.templates,
         templates_command=torcha.commands.templates.templates,
-        doctor=torcha.commands.doctor.doctor,
-        doctor_module=torcha.commands.doctor,
+        check=torcha.commands.check.check,
+        check_module=torcha.commands.check,
         inspect=torcha.commands.inspect.inspect,
         inspect_module=torcha.commands.inspect,
         inspect_page=torcha.inspect_page,

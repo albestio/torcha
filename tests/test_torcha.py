@@ -885,13 +885,13 @@ def test_every_option_and_subcommand_is_in_the_documented_contract():
 
 # --- los payloads de json.md ------------------------------------------------
 
-DOCTOR_SECTION = "## `torcha doctor --json`"
+CHECK_SECTION = "## `torcha check --json`"
 
 
-def _doctor_documented_checks():
-    """The check list and the `total` docs/json.md claims for `doctor --json`."""
+def _check_documented_checks():
+    """The check list and the `total` docs/json.md claims for `check --json`."""
     body = (REPO_ROOT / "docs" / "json.md").read_text(encoding="utf-8")
-    start = body.index(DOCTOR_SECTION) + len(DOCTOR_SECTION)
+    start = body.index(CHECK_SECTION) + len(CHECK_SECTION)
     rest = body[start:]
     end = rest.find("\n## ")
     section = rest if end < 0 else rest[:end]
@@ -907,29 +907,29 @@ def _doctor_documented_checks():
     return names, claimed, section
 
 
-def test_the_doctor_payload_is_the_list_the_reference_prints(project, capsys):
+def test_the_check_payload_is_the_list_the_reference_prints(project, capsys):
     """S4.1: the check list and the total, from the code and from json.md.
 
     `docs/json.md` was the one payload nothing compared against the code: it
-    described 12 checks while `doctor` printed 13, and `memory` was missing from
-    both the list and the example. This test is what turns that sentence about
-    "no test would notice a rename" into a promise the suite keeps.
+    described 12 checks while the command printed 13, and `memory` was missing
+    from both the list and the example. This test is what turns that sentence
+    about "no test would notice a rename" into a promise the suite keeps.
     """
-    documented, claimed, section = _doctor_documented_checks()
+    documented, claimed, section = _check_documented_checks()
 
-    assert project.module.doctor(as_json=True) == 0
+    assert project.module.check(as_json=True) == 0
     payload = json.loads(capsys.readouterr().out)
     printed = [check["name"] for check in payload["checks"]]
 
     assert printed == documented, (
         "docs/json.md lists the checks as " + repr(documented)
-        + " and doctor prints " + repr(printed))
+        + " and check prints " + repr(printed))
     assert payload["summary"]["total"] == len(printed)
     assert claimed == len(printed), (
-        f"docs/json.md states `total` is {claimed} and doctor prints {len(printed)}")
+        f"docs/json.md states `total` is {claimed} and check prints {len(printed)}")
 
     examples = re.findall(r'"total": (\d+)', section)
-    assert examples, "the doctor example in docs/json.md lost its summary"
+    assert examples, "the check example in docs/json.md lost its summary"
     assert int(examples[-1]) == len(printed), (
         "the example payload in docs/json.md states a different total")
 
@@ -1062,19 +1062,19 @@ def test_the_repository_does_not_track_a_runtime_data_directory():
 # --- preflight: an interview only where it can answer ----------------------
 
 
-def test_doctor_reports_hc_and_the_credentials_pi_can_use(project, monkeypatch,
+def test_check_reports_hc_and_the_credentials_pi_can_use(project, monkeypatch,
                                                           capsys):
     """S1: `hc` is a launch need, and so is a credential Pi will answer for.
 
     The credentials check asks Pi one provider at a time: a bare
     `pi auth check` is refused by Pi itself, so it can never be the question.
     """
-    monkeypatch.setattr(project.module.doctor_module, "which",
+    monkeypatch.setattr(project.module.check_module, "which",
                         lambda name: "/usr/bin/" + name)
 
     # No stored credential: a warning that names the command that fixes it.
     project.forget_credentials()
-    assert project.module.doctor(as_json=True) == 0      # warn, not fail
+    assert project.module.check(as_json=True) == 0      # warn, not fail
     missing = next(check for check in json.loads(capsys.readouterr().out)["checks"]
                    if check["name"] == "credentials")
     assert missing["state"] == "warn"
@@ -1083,7 +1083,7 @@ def test_doctor_reports_hc_and_the_credentials_pi_can_use(project, monkeypatch,
 
     # A credential Pi refuses to use is a different warning.
     project.store_credentials({"anthropic": 1})
-    assert project.module.doctor(as_json=True) == 0
+    assert project.module.check(as_json=True) == 0
     payload = json.loads(capsys.readouterr().out)
     expired = next(check for check in payload["checks"]
                    if check["name"] == "credentials")
@@ -1094,7 +1094,7 @@ def test_doctor_reports_hc_and_the_credentials_pi_can_use(project, monkeypatch,
 
     # A ready provider is reported by name, and the check passes.
     project.store_credentials({"anthropic": 0})
-    assert project.module.doctor(as_json=True) == 0
+    assert project.module.check(as_json=True) == 0
     payload = json.loads(capsys.readouterr().out)
     ready = next(check for check in payload["checks"]
                  if check["name"] == "credentials")
@@ -1102,9 +1102,9 @@ def test_doctor_reports_hc_and_the_credentials_pi_can_use(project, monkeypatch,
     assert "anthropic" in ready["detail"]
 
     # `hc` is its own check, and a missing one fails the run.
-    monkeypatch.setattr(project.module.doctor_module, "which",
+    monkeypatch.setattr(project.module.check_module, "which",
                         lambda name: None if name == "hc" else "/usr/bin/" + name)
-    assert project.module.doctor(as_json=True) == 1
+    assert project.module.check(as_json=True) == 1
     payload = json.loads(capsys.readouterr().out)
     assert "hc" in payload["summary"]["failures"]
     hc = next(check for check in payload["checks"] if check["name"] == "hc")
@@ -1123,18 +1123,18 @@ def test_doctor_reports_hc_and_the_credentials_pi_can_use(project, monkeypatch,
 # --- memory: whether Pi can answer `mem_search` ----------------------------
 
 
-def test_doctor_reports_whether_pi_is_wired_to_engram(project, monkeypatch,
+def test_check_reports_whether_pi_is_wired_to_engram(project, monkeypatch,
                                                       capsys):
     """S1: three layers, one check, and the daemon is never asked.
 
     `engram` on PATH is not enough: what gives the agent the tools is the
     declaration in `mcp.json`, so the check is ok only when that file names it.
     """
-    monkeypatch.setattr(project.module.doctor_module, "which",
+    monkeypatch.setattr(project.module.check_module, "which",
                         lambda name: "/usr/bin/" + name)
 
     # Wired: the declaration is reported, and the check is ok.
-    assert project.module.doctor(as_json=True) == 0
+    assert project.module.check(as_json=True) == 0
     wired = memory_check(capsys)
     assert wired["state"] == "ok"
     assert str(project.mcp_file) in wired["detail"]
@@ -1143,14 +1143,14 @@ def test_doctor_reports_whether_pi_is_wired_to_engram(project, monkeypatch,
     # The binary without the declaration: Pi still has nothing to call.
     project.mcp_file.unlink()
     project.fake_binaries["engram"] = "/opt/engram/bin/engram"
-    assert project.module.doctor(as_json=True) == 0      # warn, not fail
+    assert project.module.check(as_json=True) == 0      # warn, not fail
     installed = memory_check(capsys)
     assert installed["state"] == "warn"
     assert "engram setup pi" in installed["detail"]
 
     # Neither: both install routes are named, and the wiring step after either.
     project.fake_binaries.clear()
-    assert project.module.doctor(as_json=True) == 0
+    assert project.module.check(as_json=True) == 0
     missing = memory_check(capsys)
     assert missing["state"] == "warn"
     assert "brew install gentleman-programming/tap/engram" in missing["detail"]
@@ -1160,7 +1160,7 @@ def test_doctor_reports_whether_pi_is_wired_to_engram(project, monkeypatch,
 
     # An installation outside PATH is named by ENGRAM_BIN, not guessed.
     monkeypatch.setenv(project.module.preflight.ENGRAM_BIN_ENV, "/snap/engram")
-    assert project.module.doctor(as_json=True) == 0
+    assert project.module.check(as_json=True) == 0
     overridden = memory_check(capsys)
     assert overridden["state"] == "warn"
     assert "/snap/engram" in overridden["detail"]
@@ -1174,13 +1174,13 @@ def test_the_memory_check_and_the_offer_are_documented(project):
     """S5: the reference and the README say what the code now does."""
     sections = dict(documented_sections())
 
-    doctor = sections["torcha doctor"]
-    assert "memory" in doctor
-    assert "mcp.json" in doctor
-    assert "engram setup pi" in doctor
-    assert "engram ps" in doctor
-    assert "brew install gentleman-programming/tap/engram" in doctor
-    assert ENGRAM_GO in doctor
+    check = sections["torcha check"]
+    assert "memory" in check
+    assert "mcp.json" in check
+    assert "engram setup pi" in check
+    assert "engram ps" in check
+    assert "brew install gentleman-programming/tap/engram" in check
+    assert ENGRAM_GO in check
 
     init_section = flat(sections["torcha init"])
     assert "No memory system is wired into Pi" in init_section

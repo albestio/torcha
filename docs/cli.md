@@ -47,7 +47,7 @@ is a usage error, exit 2.
 
 Where it exists it prints one JSON object on stdout, with nothing else on
 stdout; human-facing notes still go to stderr. It exists on `init`, `discover`,
-`status`, `doctor`, `inspect`, `templates`, `save`, `resume` and
+`status`, `check`, `inspect`, `templates`, `save`, `resume` and
 `handoff validate`.
 It is not a global flag — `torcha start --json` and `torcha handoff run --json`
 are usage errors. `init`, `save` and `resume` are the commands whose normal
@@ -62,7 +62,7 @@ dispatches to one subcommand; with no subcommand at all it prints the same help
 `--help` prints; it never runs a command of its own.
 
 ```text
-usage: torcha [-h] [--version] [--project PATH] {init,migrate,discover,status,doctor,inspect,start,recover,rename,templates,save,resume,handoff} ...
+usage: torcha [-h] [--version] [--project PATH] {init,migrate,discover,status,check,inspect,start,recover,rename,templates,save,resume,handoff} ...
 ```
 
 ### Arguments and options
@@ -462,7 +462,7 @@ nothing on stdout, like every other command.** It has no in-band error report.
 | 1 | At least one divergence: a declared role the registry never adopted, a registry role `agents.json` no longer declares, or a role that is `missing` or `moved`. Also 1, with the reason on stderr and no report, when a source cannot be read — no `agents.json` is not a failure, one that is unreadable is; and so is a registry or a `herdr-app ls` that raises, or `agents.json` rejected by the loader. |
 | 2 | Usage error. |
 
-## `torcha doctor`
+## `torcha check`
 
 Check the preconditions torcha needs — interpreter, `git`, repository,
 `herdr-app`, `hc`, the core behind it, configuration, `pi`, its stored
@@ -470,7 +470,7 @@ credentials, whether Pi has the memory tools, the bootstrap files, registry,
 writability — and report. It changes nothing.
 
 ```text
-usage: torcha doctor [-h] [--project PATH] [--json]
+usage: torcha check [-h] [--project PATH] [--json]
 ```
 
 ### Arguments and options

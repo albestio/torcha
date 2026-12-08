@@ -19,6 +19,11 @@ uses semantic versioning.
   the tab the surface runs in refuses both actions. No new dependency: it is
   `http.server`, `html`, `urllib.parse` and `secrets`. `--json` prints the same
   model without binding a port.
+- `torcha check` replaces `torcha doctor` under the name the surface wants. It
+  is the same command: the same 13 read-only preconditions, the same
+  `checks`/`summary` payload with the same field names, and the same exit-code
+  rule (`fail` exits 1, `warn` stays 0). `docs/cli.md`, `docs/json.md` and the
+  README describe it as `check`.
 
 ### Changed
 
@@ -44,6 +49,9 @@ uses semantic versioning.
 - `torcha ls`, with no alias and no grace period: `torcha status` absorbs it.
   The parser no longer defines it (so `torcha ls` is a usage error, exit 2), and
   `docs/cli.md`, `docs/json.md` and the README describe the one command.
+- `torcha doctor`, with no alias and no grace period: it was the same command
+  `torcha check` now is. The parser no longer defines it (so `torcha doctor` is
+  a usage error, exit 2), and no document names it.
 
 ## [0.6.3] - 2026-12-03
 

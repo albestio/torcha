@@ -1,7 +1,7 @@
 # Copyright (C) 2026 Alberto Linares
 # SPDX-License-Identifier: GPL-3.0-or-later
 
-"""The doctor command: check the preconditions torcha needs.
+"""The check command: check the preconditions torcha needs.
 
 It only reports. Fixing is `init`'s job, and a diagnostic that mutates the system
 it is diagnosing is not a diagnostic.
@@ -208,14 +208,14 @@ def _check_registry() -> tuple[str, str]:
 def _check_writable() -> tuple[str, str]:
     directory = project.TORCHA_DIR if project.TORCHA_DIR.exists() else project.PROJECT_DIR
     try:
-        with tempfile.NamedTemporaryFile(dir=directory, prefix=".torcha-doctor-"):
+        with tempfile.NamedTemporaryFile(dir=directory, prefix=".torcha-check-"):
             pass
     except OSError as exc:
         return FAIL, f"cannot write to {directory}: {exc}"
     return OK, str(directory)
 
 
-def doctor(as_json: bool = False) -> int:
+def check(as_json: bool = False) -> int:
     config_check, executable = _check_config()
     checks = [
         ("python", _check_python()),

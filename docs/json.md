@@ -14,7 +14,7 @@ them and only restates what a JSON consumer needs.
 
 Everything here was read from the source at the version this document ships
 with. No payload is described from memory. None of these shapes is enforced by a
-schema or a version field, and only `doctor` has a test that compares this file
+schema or a version field, and only `check` has a test that compares this file
 with the payload it prints; the rest are kept true by reading them. What the *files* torcha writes is a different
 matter: `agents.json` and a handoff document carry a schema version and are
 refused by name when this torcha does not read it (see `cli.md`). This file
@@ -30,7 +30,7 @@ covers only what a command prints.
 | `torcha discover --json` | always, once the command itself reaches its print | no (it only returns 0; a failure earlier is exit 1 with no payload) |
 | `torcha discover` (no flag) | only when there is a proposal | no |
 | `torcha status --json` | always, once the registry, `agents.json` and `herdr-app ls` were read | yes |
-| `torcha doctor --json` | always | yes |
+| `torcha check --json` | always | yes |
 | `torcha inspect --json` | always, once the model was built — it is built before any socket | no (no `agents.json` is exit 1 with nothing on stdout) |
 | `torcha templates --json` | only when at least one template was found | no |
 | `torcha save --json` | always, once the pinned set was read and the snapshot written | no (nothing is written, and no payload, when the pinned set cannot be read or is empty) |
@@ -88,13 +88,13 @@ the content is a verdict or a list of complaints.
 | Exit | Meaning for a JSON consumer |
 | --- | --- |
 | 0 | The payload was produced and nothing is wrong by that command's own rule. |
-| 1 | The payload may be present and it is the finding: the team diverged (`status`), a check failed (`doctor`), the handoff is invalid (`handoff validate`). Or there is no payload at all because the run was refused (see below). |
+| 1 | The payload may be present and it is the finding: the team diverged (`status`), a precondition failed (`check`), the handoff is invalid (`handoff validate`). Or there is no payload at all because the run was refused (see below). |
 | 2 | argparse: bad flag, bad value, unknown subcommand. No payload, nothing executed. |
 
 `status` exits 1 when the configuration, the registry and the workspace
 disagree about a role — one is `not adopted`, one is left in the registry after
 `agents.json` dropped it, or one is `missing` or `moved` — not when one is
-`down`. `doctor` exits 1 when any check is `fail`; a `warn` is still 0. `handoff
+`down`. `check` exits 1 when any check is `fail`; a `warn` is still 0. `handoff
 validate` exits 1 when `problems` is non-empty. `init`, `discover` and
 `templates` never print a payload together with a non-zero exit: on a non-zero
 exit they print nothing.
@@ -347,7 +347,7 @@ declared team and the live tabs outside it as well as the verdict.
 
 | Field | Type | Meaning |
 | --- | --- | --- |
-| `registry` | object | 2 fields: `status` (string\|null) — the registry's own state, one of `initializing`, `ready`, `partial`, or `null` when the file carries none; and `space_id` (string\|null) — the space the registry recorded. The registry's `error` string is **not** in the payload even when `status` is `partial`; `doctor --json` and the text report are where it is readable. |
+| `registry` | object | 2 fields: `status` (string\|null) — the registry's own state, one of `initializing`, `ready`, `partial`, or `null` when the file carries none; and `space_id` (string\|null) — the space the registry recorded. The registry's `error` string is **not** in the payload even when `status` is `partial`; `check --json` and the text report are where it is readable. |
 | `space` | object\|null | 2 fields: `id` (string\|null) and `name` (string\|null), as `herdr-app` reports them. `null` when the registry's recorded space is not among the live spaces — a deleted space, or a registry that records none. |
 | `roles` | array of object | The team, in one list: one entry per role `agents.json` declares, in declaration order, then one entry per role the registry still records that the file no longer declares (in the registry's order). |
 | `undeclared` | array of object | Live tabs that a human would count as the team and that neither source accounts for. |
@@ -523,7 +523,7 @@ stdout stays empty and the exit code is 1. A project with **no** `agents.json` i
 not a refusal: `declared` and `adopted` are `null`, every role in `roles` has
 `declared: null`, and the registry is reported alone.
 
-## `torcha doctor --json`
+## `torcha check --json`
 
 2 top-level fields. It only reports; it never fixes.
 
@@ -1068,7 +1068,7 @@ Two sources, one name.
 
 **`state` has two vocabularies.** `status`, `inspect` and `init` share the six
 role states (`alive`/`down`/`missing`/`moved`/`not adopted`/`unknown`, one
-function in `team.py`); `doctor.checks[].state` uses `ok`/`warn`/`fail` with no
+function in `team.py`); `check.checks[].state` uses `ok`/`warn`/`fail` with no
 relation to them. Where a role stands in `agents.json` is **not** one of the six:
 `status.roles[].declared` carries it, so a role the file dropped is reported
 without inventing a seventh state.
@@ -1076,7 +1076,7 @@ without inventing a seventh state.
 **`summary` has two shapes and no shared meaning.** `status.summary` is
 `total`/`declared`/`adopted`/`alive`/`diverged`, where `total` counts the roles
 the registry records and `declared`/`adopted` count the configuration's;
-`doctor.summary` is `total`/`failures`/`warnings` where `total` counts checks and
+`check.summary` is `total`/`failures`/`warnings` where `total` counts checks and
 the other two are arrays of names, not counts. A loop that reads `summary.alive`
 or `summary.total` uniformly will produce wrong numbers without erroring.
 
@@ -1105,7 +1105,7 @@ are not in the team — under different inclusion rules: `init` requires an agen
 
 **`proposed.pi` is a constant.** `executable` and `bootstrap` are the literals
 `"pi"` and `"greet"`, not the project's configured values, so they cannot be used
-to learn what a project is configured with. `agents.json` or `doctor --json`'s
+to learn what a project is configured with. `agents.json` or `check --json`'s
 `config` detail is where that lives.
 
 ## Stability
