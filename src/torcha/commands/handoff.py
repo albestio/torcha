@@ -20,7 +20,7 @@ from ..handoff import (AUTHOR_ENV, GIT_AUTHOR_SOURCE, LOCAL_AUTHOR_SOURCE,
                        author_slug, handoff_documents, handoff_path,
                        handoff_recency, load_handoff, new_handoff, prune_consumed,
                        resolve_author, validate_handoff)
-from ..herdr import (TabNotClosed, agent_state, create_tab, send_text,
+from ..herdr import (OpeningFailure, agent_state, open_role_tab, send_text,
                      terminal_pid, run_app, wait_for_agent)
 from ..output import log, note
 from ..registry import load_registry, save_registry
@@ -254,35 +254,35 @@ def _swap(key: str, entry: dict, config: dict, registry: dict, timeout: float,
     # que un bash recibe literal y muere con "syntax error near unexpected
     # token"; `--argv` es un array JSON y nunca pasa por bash.
     #
-    # La secuencia mecánica (cerrar, `tab.new --argv`, releer `ls`, sacar los ids)
-    # vive en `herdr.create_tab`. Aquí se pide `strict`, que es lo que el relevo
-    # necesita y un arranque no: los ids que `ls` enseña y nunca el eco de
-    # `tab.new`, y el motivo del fallo, porque cada uno deja el registro de una
-    # forma distinta.
+    # La composición (qué space, qué nombre, cerrar antes o no, crear el space si
+    # falta, y los ids o el motivo del fallo) vive en `herdr.open_role_tab`, que
+    # es el camino que `start`, `resume` y la oferta de `init` comparten. Aquí se
+    # pide `strict`, que es lo que el relevo necesita y un arranque no: los ids
+    # que `ls` enseña y nunca el eco de `tab.new`, y el motivo del fallo, porque
+    # cada uno deja el registro de una forma distinta.
     name = entry.get("name") or key
-    try:
-        created = create_tab(name, space, argv, previous_tab=previous_tab,
-                             strict=True)
-    except TabNotClosed as exc:
+    opened = open_role_tab(name, space, argv, previous_tab=previous_tab,
+                           strict=True)
+    if opened.failure == OpeningFailure.CLOSE:
         # La tab sigue ahí: no se toca nada, porque nada ha cambiado.
-        return [f"could not close tab {previous_tab}: {exc}"]
-    if created["error"]:
+        return [f"could not close tab {previous_tab}: {opened.reason}"]
+    if opened.failure == OpeningFailure.CREATE:
         entry.update({"tab_id": None, "terminal_id": None, "pane_id": None,
                       "pid": None, "session_id": None})
         return ["the tab was closed and the new one could not be created: "
-                f"{created['error']}"]
-    if not created["listed"]:
+                f"{opened.reason}"]
+    if opened.failure == OpeningFailure.NOT_LISTED:
         entry.update({"tab_id": None, "terminal_id": None, "pane_id": None,
                       "pid": None, "session_id": None})
         return [f"tab '{name}' does not appear after the swap"
-                + (f" (no application: {', '.join(created['pending'])})"
-                   if created["pending"] else "")]
+                + (f" (no application: {', '.join(opened.pending)})"
+                   if opened.pending else "")]
     # Los ids son los que `ls` enseña: `tab.new` devuelve un id, pero es `ls` el
     # que dice qué terminal y qué pane lleva dentro.
-    entry.update({"tab_id": created["tab_id"],
-                  "terminal_id": created["terminal_id"],
-                  "pane_id": created["pane_id"]})
-    new_terminal = created["terminal_id"]
+    entry.update({"tab_id": opened.tab_id,
+                  "terminal_id": opened.terminal_id,
+                  "pane_id": opened.pane_id})
+    new_terminal = opened.terminal_id
     if not new_terminal:
         return [f"tab '{name}' declares no terminal"]
 

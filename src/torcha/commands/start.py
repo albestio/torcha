@@ -14,9 +14,9 @@ from __future__ import annotations
 from ..bootstrap import BOOTSTRAP_DISABLED_REFUSAL
 from ..config import load_config
 from ..errors import TorchaError
-from ..herdr import (create_tab, get_spaces, parse_json_output, run_app,
-                     space_id, tab_id, tab_name, tabs_of, terminal_pid,
-                     wait_for_agent)
+from ..herdr import (OpeningFailure, get_spaces, open_role_tab,
+                     parse_json_output, run_app, space_id, tab_id, tab_name,
+                     tabs_of, terminal_pid, wait_for_agent)
 from ..live import own_tab
 from ..output import log, note
 from ..registry import load_registry, save_registry
@@ -172,17 +172,17 @@ def start(role: str | None = None, fresh: bool = False, timeout: float = 60.0,
                 note(f"{key}: {BOOTSTRAP_DISABLED_REFUSAL}.")
                 failed += 1
                 continue
-            rebuilt = create_tab(entry.get("name") or key, wanted, plan.argv,
-                                 known_ids=known_ids, label=key)
-            if rebuilt is None:
+            rebuilt = open_role_tab(entry.get("name") or key, wanted,
+                                    plan.argv, known_ids=known_ids, label=key)
+            if rebuilt.failure is not None:
                 note(f"{key}: the tab could not be recreated.")
                 failed += 1
                 continue
-            entry.update({"tab_id": rebuilt["tab_id"],
-                          "terminal_id": rebuilt["terminal_id"],
-                          "pane_id": rebuilt["pane_id"],
+            entry.update({"tab_id": rebuilt.tab_id,
+                          "terminal_id": rebuilt.terminal_id,
+                          "pane_id": rebuilt.pane_id,
                           "session_id": plan.session_id})
-            terminal = rebuilt["terminal_id"]
+            terminal = rebuilt.terminal_id
             if not wait_for_agent(terminal, executable, timeout, interval):
                 note(f"{key}: the tab was recreated but the agent did not appear.")
                 failed += 1
@@ -190,7 +190,7 @@ def start(role: str | None = None, fresh: bool = False, timeout: float = 60.0,
                 continue
             entry.update({"pid": terminal_pid(terminal)})
             save_registry(registry)
-            log(f"{key}: tab recreated ({rebuilt['tab_id']}), "
+            log(f"{key}: tab recreated ({rebuilt.tab_id}), "
                 f"{'session resumed' if plan.resumed else 'new session'}")
             started += 1
             continue
@@ -237,15 +237,14 @@ def start(role: str | None = None, fresh: bool = False, timeout: float = 60.0,
 
         # El agente ya no está, pero su tab sigue ahí con un shell: se reemplaza
         # la tab en vez de teclear el arranque, que un bash no puede ejecutar.
-        try:
-            rebuilt = create_tab(entry.get("name") or key, wanted, plan.argv,
-                                 previous_tab=previous_tab,
-                                 known_ids=known_ids, label=key)
-        except TorchaError as exc:
-            note(f"{key}: could not close tab {previous_tab}: {exc}")
+        rebuilt = open_role_tab(entry.get("name") or key, wanted, plan.argv,
+                                previous_tab=previous_tab,
+                                known_ids=known_ids, label=key)
+        if rebuilt.failure == OpeningFailure.CLOSE:
+            note(f"{key}: could not close tab {previous_tab}: {rebuilt.reason}")
             failed += 1
             continue
-        if rebuilt is None:
+        if rebuilt.failure is not None:
             # La tab anterior ya no existe: el registro no puede seguir
             # apuntando a ella, o el próximo `start` cerraría una tab ajena.
             entry.update({"tab_id": None, "terminal_id": None, "pane_id": None,
@@ -254,11 +253,11 @@ def start(role: str | None = None, fresh: bool = False, timeout: float = 60.0,
             note(f"{key}: the tab was closed and the new one could not be created.")
             failed += 1
             continue
-        entry.update({"tab_id": rebuilt["tab_id"],
-                      "terminal_id": rebuilt["terminal_id"],
-                      "pane_id": rebuilt["pane_id"],
+        entry.update({"tab_id": rebuilt.tab_id,
+                      "terminal_id": rebuilt.terminal_id,
+                      "pane_id": rebuilt.pane_id,
                       "session_id": plan.session_id})
-        terminal = rebuilt["terminal_id"]
+        terminal = rebuilt.terminal_id
 
         if not wait_for_agent(terminal, executable, timeout, interval):
             note(f"{key}: the tab was recreated but the agent did not appear "

@@ -11,11 +11,12 @@ from .. import preflight
 from ..bootstrap import bootstrap_mode, pi_argv, write_bootstrap_files
 from .init_team import recorded_sessions
 from ..config import load_config
-from ..errors import TorchaError
-# Cerrar una tab y abrirla con `--argv` es una operación, y vive en la primitiva
-# (`herdr.create_tab`), no en otro comando: un comando que pidiera prestados los
-# ayudantes de `start` ataba las dos rutas a que una no cambiara nunca.
-from ..herdr import create_tab, tab_id, wait_for_agent
+# Cerrar una tab y abrirla con `--argv` es una operación, y vive en la capa que
+# la posee (`herdr`), no en otro comando: un comando que pidiera prestados los
+# ayudantes de `start` ataba las dos rutas a que una no cambiara nunca. La
+# composición -- qué space, qué nombre, cerrar antes o no, y qué se devuelve --
+# es `herdr.open_role_tab`, la misma que usan `start`, `resume` y el relevo.
+from ..herdr import OpeningFailure, open_role_tab, tab_id, wait_for_agent
 from ..live import (LiveTab, live_payload, match_tab_entry,
                     report_tabs_without_agent, role_tabs)
 from ..output import log, note
@@ -184,23 +185,22 @@ def _start_agents(idle: list[tuple[dict, LiveTab]], payload: dict,
         argv = pi_argv(config, item, session_id)
         # `pi` reads the file, not the mode: the launch needs it on disk now.
         write_bootstrap_files([item], mode)
-        try:
-            created = create_tab(name, space, argv, previous_tab=tab.tab_id,
-                                 known_ids=known_ids, label=item["key"])
-        except TorchaError as exc:
-            note(f"{name}: could not be started: {exc}")
+        opened = open_role_tab(name, space, argv, previous_tab=tab.tab_id,
+                               known_ids=known_ids, label=item["key"])
+        if opened.failure == OpeningFailure.CLOSE:
+            note(f"{name}: could not be started: {opened.reason}")
             continue
-        if created is None:
+        if opened.failure is not None:
             note(f"{name}: the tab was closed and the new one could not be "
                  f"created.")
             continue
-        if not wait_for_agent(created["terminal_id"], executable,
+        if not wait_for_agent(opened.terminal_id, executable,
                               AGENT_TIMEOUT, AGENT_INTERVAL):
             note(f"{name}: the tab was recreated but the agent did not appear "
                  f"in {AGENT_TIMEOUT:g}s.")
             continue
         launched[item["key"]] = session_id
-        say(f"{name}: Pi started in a new tab ({created['tab_id']}).")
+        say(f"{name}: Pi started in a new tab ({opened.tab_id}).")
     return launched
 
 

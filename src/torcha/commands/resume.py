@@ -59,9 +59,9 @@ from .. import project
 from ..bootstrap import BOOTSTRAP_DISABLED_REFUSAL
 from ..config import load_config
 from ..errors import TorchaError
-from ..herdr import (create_space, create_tab, get_spaces, live_terminals,
-                     parse_json_output, run_app, space_id, tab_id,
-                     terminal_pid, wait_for_agent)
+from ..herdr import (OpeningFailure, get_spaces, live_terminals,
+                     open_role_tab, parse_json_output, run_app, space_id,
+                     tab_id, terminal_pid, wait_for_agent)
 from ..output import log, note
 from ..registry import load_registry, save_registry
 from ..team import Snapshot, launch_plan, runs_inside, session_changed
@@ -336,33 +336,32 @@ def _one(entry: dict[str, Any], *, dry_run: bool) -> Outcome:
                        restored=True, space_created=view.space is None)
 
     current_space = space_id(view.space) if view.space is not None else None
-    created: dict[str, Any] | None
-    if view.space is None:
-        # The project's space is gone: it is created with the role's tab already
-        # in it, so no empty tab is left behind and none is closed to make room.
-        created = create_space(name, item["name"], plan.argv)
-    else:
-        known_ids = {tab_id(tab) for tab in view.tabs if tab_id(tab)}
-        try:
-            created = create_tab(item["name"], current_space or "", plan.argv,
-                                 previous_tab=previous_tab,
-                                 known_ids=known_ids, label=role)
-        except TorchaError as exc:
-            return _skipped(
-                entry, f"could not close the tab of {role} of {name}: {exc}",
-                restored=False, name=name, role=role, session=session)
-    if created is None:
+    # La composición es una: el space grabado o el hecho de que falta (y entonces
+    # nace con la tab del rol dentro), la tab grabada que hay que soltar, y los
+    # ids que se escriben después. `open_role_tab` dice cuál de los tres fallos
+    # fue; aquí solo se elige la frase.
+    known_ids = {tab_id(tab) for tab in view.tabs if tab_id(tab)}
+    opened = open_role_tab(item["name"], current_space, plan.argv,
+                           space_name=name,
+                           previous_tab=previous_tab,
+                           known_ids=known_ids, label=role)
+    if opened.failure == OpeningFailure.CLOSE:
+        return _skipped(
+            entry, f"could not close the tab of {role} of {name}: "
+                   f"{opened.reason}",
+            restored=False, name=name, role=role, session=session)
+    if opened.failure is not None:
         return _skipped(entry, f"the tab of {role} of {name} could not be created",
                         restored=False, name=name, role=role, session=session)
 
-    new_space = created.get("space_id")
+    new_space = opened.space_id
     if new_space:
         herdr["space_id"] = new_space
-    role_entry.update({"tab_id": created.get("tab_id"),
-                       "terminal_id": created.get("terminal_id"),
-                       "pane_id": created.get("pane_id"),
+    role_entry.update({"tab_id": opened.tab_id,
+                       "terminal_id": opened.terminal_id,
+                       "pane_id": opened.pane_id,
                        "session_id": plan.session_id})
-    terminal_id = created.get("terminal_id")
+    terminal_id = opened.terminal_id
     arrived = wait_for_agent(terminal_id, view.executable,
                              AGENT_TIMEOUT, AGENT_INTERVAL)
     role_entry["pid"] = terminal_pid(terminal_id) if arrived else None

@@ -2153,19 +2153,20 @@ def test_creating_the_space_resumes_the_recorded_session(project):
 
 
 def test_the_init_launch_borrows_no_helper_from_another_command(project):
-    """T3b: `init` reaches the primitive, never `start`'s private helpers.
+    """T3b: `init` reaches the launch path, never `start`'s private helpers.
 
     A command that imports another command's helpers ties the two runs together:
     neither can change without the other. The launch path is in `init_launch`, so
     the names it holds come from the layer that owns them (`herdr`), and the tab
-    is closed and reopened by `herdr.create_tab` itself.
+    is opened by `herdr.open_role_tab`, the composition `start`, `resume` and
+    the relevo use too.
     """
     launch = project.module.init_launch
     borrowed = {name: value for name, value in vars(launch).items()
                 if getattr(value, "__module__", None) == "torcha.commands.start"}
 
     assert borrowed == {}
-    assert launch.create_tab is project.module.herdr.create_tab
+    assert launch.open_role_tab is project.module.herdr.open_role_tab
 
 
 def test_the_interview_asks_the_tabs_the_run_just_started(

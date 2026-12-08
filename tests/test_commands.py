@@ -1255,6 +1255,72 @@ def test_start_recreate_takes_the_ids_from_ls_not_from_the_echo(project):
     assert entry["terminal_id"] != "t09"
 
 
+def test_start_recreate_reports_a_tab_it_could_not_open(project, capsys):
+    """Un `tab.new` que falla no se lleva el registro por delante.
+
+    En este camino no había nada que cerrar -- la tab del rol ya no existía --,
+    así que el intento falla sin haber tocado el registro, y el rol sigue donde
+    el humano lo dejó.
+    """
+    start_registry(project)
+    seed_bootstrap_file(project)
+    project.state.write_text(json.dumps(
+        {"spaces": [a_space_without_the_role(project)], "calls": [],
+         "tab_new_fail_name": "Orquestador"}))
+    before = project.registry()
+
+    assert project.module.start(timeout=0.2, interval=0.01, recreate=True) == 1
+
+    assert "orchestrator: the tab could not be recreated." \
+        in capsys.readouterr().err
+    assert project.registry()["herdr"]["tabs"] == before["herdr"]["tabs"]
+
+
+def test_start_replace_names_a_close_it_could_not_do(project, monkeypatch,
+                                                     capsys):
+    """Cerrar y abrir son dos hechos: si el cierre falla, la tab sigue ahí."""
+    start_registry(project)
+    seed_bootstrap_file(project)
+    seed_live(project, [live_tab("tb1", "Orquestador", "t1", app=None)])
+    module = sys.modules[project.module.herdr.__name__]
+    real = module.run_app
+
+    def explode(args):
+        if args[:2] == ["do", "tab.close"]:
+            raise project.module.TorchaError("boom")
+        return real(args)
+
+    monkeypatch.setattr(module, "run_app", explode)
+
+    assert project.module.start(timeout=0.2, interval=0.01) == 1
+
+    assert "orchestrator: could not close tab tb1: boom" \
+        in capsys.readouterr().err
+    assert project.options_for("tab.new") == []
+    entry = project.registry()["herdr"]["tabs"]["orchestrator"]
+    assert (entry["tab_id"], entry["terminal_id"]) == ("tb1", "t1")
+
+
+def test_start_replace_clears_the_entry_when_the_new_tab_cannot_be_opened(
+        project, capsys):
+    """La tab se cerró y no hay otra: el registro no puede seguir apuntando a ella."""
+    start_registry(project)
+    seed_bootstrap_file(project)
+    seed_live(project, [live_tab("tb1", "Orquestador", "t1", app=None)])
+    state = project.read_state()
+    state["tab_new_fail_name"] = "Orquestador"
+    project.state.write_text(json.dumps(state))
+
+    assert project.module.start(timeout=0.2, interval=0.01) == 1
+
+    assert ("orchestrator: the tab was closed and the new one could not be "
+            "created.") in capsys.readouterr().err
+    entry = project.registry()["herdr"]["tabs"]["orchestrator"]
+    assert entry["tab_id"] is None
+    assert entry["terminal_id"] is None
+    assert entry["session_id"] is None
+
+
 def test_start_skips_a_role_with_the_bootstrap_disabled(project):
     (project.root / ".torcha" / "agents.json").write_text(
         json.dumps({"pi": {"executable": "pi", "bootstrap": "none"},
@@ -1511,6 +1577,121 @@ def test_create_tab_strict_takes_the_ids_from_the_listing_and_waits_for_the_app(
                         "pane_id": live["terminals"][0]["pane"],
                         "listed": True, "pending": [], "error": None}
     assert project.calls().count(["ls"]) == 2
+
+
+# --- herdr.open_role_tab: the one composition every launch shares -----------
+
+
+def test_open_role_tab_is_the_path_the_four_launching_commands_share(project):
+    """Un camino, no cinco copias: los cuatro llamantes abren su tab aquí.
+
+    `start`, `resume`, el relevo y la oferta de `init` deciden por su cuenta el
+    argv y qué hacer con el registro, pero la composición -- qué space, qué
+    nombre, cerrar la tab grabada o no, crear el space cuando falta, y qué se
+    devuelve -- es una sola. `init` no está en la lista y su motivo está escrito
+    donde crea sus tabs: crea el space y la primera tab en un solo `space.new`,
+    no cierra ninguna tab y lee el mundo una vez al final.
+    """
+    module = project.module
+    for command in (sys.modules["torcha.commands.start"],
+                    module.resume_module, module.handoff_command,
+                    module.init_launch):
+        assert command.open_role_tab is module.herdr.open_role_tab
+
+
+def test_open_role_tab_returns_the_ids_a_launch_records(project):
+    """La forma que todos los llamantes necesitan, y nada más."""
+    seed_live(project, [live_tab("tb1", "Orquestador", "t1", app=None)])
+
+    opened = project.module.herdr.open_role_tab(
+        "Orquestador", "sp01", ["pi", "--session-id", SESSION],
+        previous_tab="tb1", known_ids={"tb1"})
+
+    live = created_tab(project, "Orquestador")
+    assert (opened.tab_id, opened.terminal_id, opened.pane_id) == (
+        live["id"], live["terminals"][0]["terminal"],
+        live["terminals"][0]["pane"])
+    # El space no se creó: ya estaba, así que no hay id nuevo que registrar.
+    assert opened.space_id is None
+    assert opened.failure is None
+
+
+def test_open_role_tab_gets_a_missing_space_back_with_the_tab_in_it(project):
+    """Un space que falta se crea con la tab dentro: ni vacío ni una tab de más."""
+    project.state.write_text(json.dumps({"spaces": [], "calls": []}))
+
+    opened = project.module.herdr.open_role_tab(
+        "Orquestador", None, ["pi"], space_name="proj")
+
+    assert opened.failure is None
+    assert opened.space_id and opened.tab_id and opened.terminal_id
+    made = project.options_for("space.new")
+    assert len(made) == 1
+    assert (made[0]["name"], made[0]["tab"]) == ("proj", "Orquestador")
+    assert project.options_for("tab.close") == []
+
+
+def test_open_role_tab_takes_the_close_and_the_creation_apart(project,
+                                                              monkeypatch):
+    """Las tres cosas que el relevo necesitaba distinguir siguen siendo tres.
+
+    Un cierre que falla deja la tab -- y la conversación que guarda -- donde
+    estaba; una creación que falla después del cierre deja el rol sin tab; y una
+    tab que `ls` no enseña es un tercer hecho. Colapsarlos en "no se pudo" es lo
+    que hacía que cinco llamantes escribieran cinco frases sobre el mismo
+    accidente, y que el registro dijera cosas distintas sin que nadie lo notara.
+    """
+    seed_live(project, [live_tab("tb1", "Orquestador", "t1", app=None)])
+    herdr = project.module.herdr
+    module = sys.modules[herdr.__name__]
+    real = module.run_app
+
+    def explode_close(args):
+        if args[:2] == ["do", "tab.close"]:
+            raise project.module.TorchaError("boom")
+        return real(args)
+
+    monkeypatch.setattr(module, "run_app", explode_close)
+    closed = herdr.open_role_tab("Orquestador", "sp01", ["pi"],
+                                 previous_tab="tb1", strict=True)
+    monkeypatch.setattr(module, "run_app", real)
+
+    assert closed.failure == herdr.OpeningFailure.CLOSE
+    assert closed.reason == "boom"
+    assert (closed.tab_id, closed.terminal_id) == (None, None)
+    assert project.options_for("tab.new") == []
+
+    state = project.read_state()
+    state["tab_new_fail_name"] = "Orquestador"
+    project.state.write_text(json.dumps(state))
+    uncreated = herdr.open_role_tab("Orquestador", "sp01", ["pi"],
+                                    previous_tab="tb1", strict=True)
+
+    assert uncreated.failure == herdr.OpeningFailure.CREATE
+    assert "cannot open the tab" in uncreated.reason
+    assert (uncreated.tab_id, uncreated.terminal_id) == (None, None)
+    # La tab antigua sí se cerró aquí: el hecho no es el del cierre fallido.
+    assert [opts["id"] for opts in project.options_for("tab.close")] == ["tb1"]
+
+
+def test_open_role_tab_strict_says_when_ls_did_not_show_the_tab(project,
+                                                               monkeypatch):
+    """El tercer hecho: la tab se abrió y el listado no la enseña.
+
+    El llamante `strict` tiene que poder decirlo, y con las tabs que el listado
+    reportó sin aplicación, porque no es lo mismo que un `tab.new` que falló.
+    """
+    seed_live(project, [live_tab("tb1", "Orquestador", "t1", app=None)])
+    module = sys.modules[project.module.herdr.__name__]
+    monkeypatch.setattr(module, "_reported_tab",
+                        lambda space, name, known: (None, ["Orquestador"]))
+
+    opened = project.module.herdr.open_role_tab(
+        "Orquestador", "sp01", ["pi"], previous_tab="tb1", strict=True)
+
+    assert opened.failure == project.module.herdr.OpeningFailure.NOT_LISTED
+    assert opened.pending == ("Orquestador",)
+    assert (opened.tab_id, opened.terminal_id) == (None, None)
 
 
 # --- team.launch_plan: the decision, before anything is spawned -------------
@@ -2102,17 +2283,20 @@ def test_a_swap_with_the_bootstrap_disabled_refuses_and_touches_nothing(
     assert project.registry()["herdr"]["tabs"] == registry_before["herdr"]["tabs"]
 
 
-def test_the_swap_creates_the_tab_through_the_one_primitive(project):
-    """T3c: el relevo cierra y abre con `herdr.create_tab`, no con una copia.
+def test_the_swap_creates_the_tab_through_the_one_launch_path(project):
+    """T3c: el relevo abre y cierra por el camino común, no por una copia.
 
     Los nombres que la copia en línea necesitaba ya no están en el módulo: si
-    vuelven, hay dos secuencias de creación otra vez.
+    vuelven, hay dos secuencias de creación otra vez. La composición -- qué
+    space, qué nombre, cerrar antes o no, crear el space cuando falta y qué se
+    devuelve -- es `herdr.open_role_tab` para este relevo y para los otros tres
+    llamantes.
     """
     command = project.module.handoff_command
 
-    assert command.create_tab is project.module.herdr.create_tab
+    assert command.open_role_tab is project.module.herdr.open_role_tab
     inline = {"wait_for_apps", "extract_tab_ids", "tab_name", "tabs_of",
-              "tab_id"}
+              "tab_id", "create_tab"}
     assert inline & set(vars(command)) == set()
 
 
@@ -4509,6 +4693,53 @@ def test_a_project_whose_space_is_gone_gets_it_back_with_the_role_in_it(
     assert entry["tabs"]["worker_1"]["session_id"] == SESSION
     assert f"resumed worker_1 of other (session {SESSION}), in a new space" \
         in result.stdout
+
+
+def test_resume_names_a_tab_it_could_not_open(project, tmp_path, state_home,
+                                             pi_agent):
+    """El fallo de creación se dice con el rol y el proyecto, y no escribe nada."""
+    other = resumable_role(project, tmp_path)
+    render_bootstrap(project, other, "worker_1")
+    write_transcript(pi_agent, SESSION)
+    written_snapshot(state_home, [snapshot_entry(other)])
+    project.state.write_text(json.dumps(
+        {**project.read_state(), "tab_new_fail_name": "Worker 1"}))
+    before = registry_of(other)
+
+    result = run_cli(project, "resume")
+
+    assert result.returncode == 1
+    assert ("skipped: the tab of worker_1 of other could not be created"
+            in result.stdout)
+    assert registry_of(other)["herdr"]["tabs"] == before["herdr"]["tabs"]
+
+
+def test_resume_names_a_close_it_could_not_do(project, tmp_path, state_home,
+                                              pi_agent):
+    """Un cierre fallido no es una creación fallida, y no cambia el registro."""
+    other = other_project(tmp_path / "other", {
+        "orchestrator": {"name": "Orquestador", "tab_id": "tb-o",
+                         "terminal_id": "t-o", "pane_id": "p-o",
+                         "session_id": None},
+        "worker_1": {"name": "Worker 1", "tab_id": "tb9",
+                     "terminal_id": "t-role", "pane_id": "p9",
+                     "session_id": SESSION}})
+    render_bootstrap(project, other, "worker_1")
+    seed_live(project, [live_tab("tb9", "Worker 1", "t-role", app=None,
+                                 cwd=str(other))])
+    write_transcript(pi_agent, SESSION)
+    written_snapshot(state_home, [snapshot_entry(other)])
+    project.state.write_text(json.dumps(
+        {**project.read_state(), "tab_close_fail_id": "tb9"}))
+    before = (other / ".torcha" / "registry.json").read_bytes()
+
+    result = run_cli(project, "resume")
+
+    assert result.returncode == 1
+    assert ("skipped: could not close the tab of worker_1 of other: "
+            in result.stdout)
+    assert made_tabs(project) == []
+    assert (other / ".torcha" / "registry.json").read_bytes() == before
 
 
 def test_dry_run_prints_the_plan_and_touches_nothing(project, tmp_path, state_home,

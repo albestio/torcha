@@ -646,6 +646,17 @@ def init(plain: bool = False, as_json: bool = False,
                 config, say, plain)
 
         # 4. Crear solo las tabs ausentes, arrancando Pi en cada una.
+        #
+        # Esta secuencia no pasa por `herdr.open_role_tab`, el camino que `start`,
+        # `resume`, `handoff --swap` y la oferta de este comando comparten, y la
+        # diferencia es real, no un descuido: aquí el space y su primera tab
+        # nacen en un solo `space.new` con `--focus true` (paso 2), ninguna tab se
+        # cierra -- un rol cuya tab ya existe se empareja y se salta --, y el
+        # mundo se lee una vez al final para todo el equipo en vez de una vez por
+        # tab. Un camino común tendría que releer `ls` por tab para devolver los
+        # ids que este bucle no usa, y ese peaje es justo lo que fijan
+        # `tests/test_invocations.py`: la deriva de no medirlo es cómo `init`
+        # llegó a cerrar tabs que `start` se niega a tocar.
         created: list[str] = []
         for index, item in enumerate(tabs_config):
             key, name = item["key"], item["name"]

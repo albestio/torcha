@@ -10,7 +10,10 @@ unchanged, so the two can never disagree about what `alive` means.
 
 `launch_plan` is the same for a launch: which prompt, which session, resume or
 fresh, and whether at all. It spawns nothing; the mechanical sequence -- close
-the tab, open it with `--argv`, re-read `ls` -- is `herdr.create_tab`.
+the tab, open it with `--argv`, re-read `ls` -- is `herdr.create_tab`, and the
+composition every launching command shares -- the space the tab goes in or the
+fact that it is gone, the recorded tab to release, and the ids or the reason it
+has none -- is `herdr.open_role_tab`.
 
 Which session that launch gets is `session_to_launch`, and it is one function
 because it is one rule: the id the registry recorded is resumed, `--fresh` is

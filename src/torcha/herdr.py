@@ -9,6 +9,7 @@ import json
 import os
 import subprocess
 import time
+from dataclasses import dataclass
 from shutil import which
 from typing import Any
 
@@ -668,8 +669,9 @@ def create_space(name: str, tab: str, argv: list[str] | None, *,
     """Create a space holding one tab that runs `argv`, and report what `ls` shows.
 
     The mechanical half of `init`'s first step, for the caller that has to bring
-    a project back into a workspace that no longer has its space (`resume`). The
-    screen is created *with* the tab that has to run, so no empty tab is left
+    a project back into a workspace that no longer has its space: `resume`
+    reaches it through `open_role_tab`, which is the one composition of a launch.
+    The screen is created *with* the tab that has to run, so no empty tab is left
     behind and no tab ever has to be closed to make room for one.
 
     It decides nothing: which prompt and which session are `team.launch_plan`'s,
@@ -794,3 +796,124 @@ def _tab_report(tab: dict[str, Any] | None, pending: list[str],
             "listed": tab is not None,
             "pending": list(pending),
             "error": error}
+
+
+class OpeningFailure:
+    """The three ways opening a role's tab comes to nothing. They are not one.
+
+    `CLOSE` is a recorded tab that refused to close: it is still there, and it
+    still holds the conversation the registry recorded, so nothing was opened
+    and nothing has changed. `CREATE` is a close that worked -- or never
+    happened, because there was no tab to close -- with no tab after it: the
+    role has none now, and a registry left pointing at the old one describes a
+    tab that is gone. `NOT_LISTED` is the `strict` caller's third fact: `tab.new`
+    answered, and the listing that came after it does not show the tab.
+
+    These names are the contract, like `team.RoleState`'s: they are what the
+    callers branch on, and an accident that flattens two of them into "it failed"
+    is exactly the drift this one path exists to end.
+    """
+
+    CLOSE = "close"
+    CREATE = "create"
+    NOT_LISTED = "not listed"
+
+
+@dataclass(frozen=True)
+class Opening:
+    """What opening one role's tab came to: the ids it has, or why it has none.
+
+    The shape every launch needs, so no caller composes its own answer out of a
+    dict, a `None` and an exception. `space_id` is set only when the space was
+    created for this tab (`resume` gets a lost space back this way) and is the
+    only id a caller has to write down: the rest live on the role's entry.
+    `reason` carries the message the failure came with -- the close's error or
+    `tab.new`'s -- and `pending` the tabs the listing showed without an
+    application, both only where there is one to carry.
+    """
+
+    tab_id: str | None = None
+    terminal_id: str | None = None
+    pane_id: str | None = None
+    space_id: str | None = None
+    failure: str | None = None
+    reason: str | None = None
+    pending: tuple[str, ...] = ()
+
+
+def open_role_tab(name: str, space: str | None, argv: list[str] | None, *,
+                  space_name: str | None = None,
+                  previous_tab: str | None = None,
+                  known_ids: set[str] | None = None,
+                  label: str | None = None,
+                  strict: bool = False) -> Opening:
+    """Open the tab one role's launch needs, wherever its space is.
+
+    The one composition of the two primitives: which space the tab goes in -- or
+    the fact that the project's space is gone, and then the space is created
+    *with* the tab already in it, so no empty tab is left behind and none has to
+    be closed to make room -- the recorded tab that has to be released first,
+    and the ids every caller records afterwards. `start` (both of its paths),
+    `resume`, `handoff --swap` and `init`'s call-up offer ask this; five copies
+    of these decisions is how `init` came to close a tab `start` refuses to
+    touch.
+
+    `argv` is the plan's (`team.launch_plan` decided the prompt and the session)
+    and `None` means the mode leaves nothing to launch: a tab is opened with no
+    `--argv`, which is the bare shell a later `torcha start` fills. `space_name`
+    is the name a created space gets, and it is required exactly when `space` is
+    `None`; `previous_tab` is the recorded tab to close, and it only exists when
+    the space does, because a recorded tab cannot outlive the space it lives in.
+
+    A failure is returned and never invented into a success, and the three keep
+    apart (`OpeningFailure`), because each one leaves the registry describing a
+    different world. Only `TabNotClosed` is turned into one: it is the only
+    error `create_tab` raises when it is not `strict`, and the `strict` caller's
+    unreadable listing keeps rising, because a caller that cannot see the world
+    is never handed an invented one.
+
+    `init` is the caller that does not fit, and this is the reason: it creates
+    the project's space and its first tab in *one* `space.new` with
+    `--focus true`, it never closes a tab (a role whose tab exists is matched
+    and skipped), and it reads the workspace once at the end for the whole team
+    instead of once per tab. Coming through here would buy a listing per tab --
+    `create_tab` re-reads the world to report ids -- and those invocation counts
+    are pinned (`tests/test_invocations.py`) precisely because an unmeasured
+    launch path is how the five copies drifted. Its own sequence stays where it
+    is, written out, with that difference named at the loop that does it.
+    """
+    if space is None:
+        # Un space que falta no se crea vacío para luego cerrar su tab: nace con
+        # la tab que hay que lanzar dentro (`create_space`, que es para esto).
+        if not space_name:
+            raise TorchaError(
+                f"a tab for {name!r} with no space needs the name the new space "
+                "gets; nothing was created.")
+        created = create_space(space_name, name, argv, known_ids=known_ids)
+        if created is None:
+            return Opening(failure=OpeningFailure.CREATE)
+        return Opening(tab_id=created["tab_id"],
+                       terminal_id=created["terminal_id"],
+                       pane_id=created["pane_id"],
+                       space_id=created["space_id"])
+
+    try:
+        created = create_tab(name, space, argv, previous_tab=previous_tab,
+                             known_ids=known_ids, label=label, strict=strict)
+    except TabNotClosed as exc:
+        return Opening(failure=OpeningFailure.CLOSE, reason=str(exc))
+    if strict:
+        if created["error"]:
+            return Opening(failure=OpeningFailure.CREATE,
+                           reason=created["error"])
+        if not created["listed"]:
+            return Opening(failure=OpeningFailure.NOT_LISTED,
+                           pending=tuple(created["pending"]))
+        return Opening(tab_id=created["tab_id"],
+                       terminal_id=created["terminal_id"],
+                       pane_id=created["pane_id"],
+                       pending=tuple(created["pending"]))
+    if created is None:
+        return Opening(failure=OpeningFailure.CREATE)
+    return Opening(tab_id=created["tab_id"], terminal_id=created["terminal_id"],
+                   pane_id=created["pane_id"])

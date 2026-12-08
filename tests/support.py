@@ -197,6 +197,14 @@ def main(argv):
         return 0
 
     if command == "tab.close":
+        # Una tab que se niega a cerrarse: el hecho que el llamante tiene que
+        # poder distinguir de una creación que no fue. Se consume una vez, como
+        # el rechazo de `tab.new`, para que el reintento no lo herede.
+        if state.get("tab_close_fail_id") == opts.get("id"):
+            state.pop("tab_close_fail_id")
+            save(state)
+            print(json.dumps({"error": "cannot close the tab"}))
+            return 1
         for space in state["spaces"]:
             space["tabs"] = [t for t in space["tabs"] if t["id"] != opts.get("id")]
         save(state)
