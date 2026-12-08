@@ -4,7 +4,8 @@
 """Bundled team templates: ready-made `agents.json` content.
 
 A template is data, not code: the same shape `agents.json` has, so nothing has to
-translate it. `init --template <name>` will consume it; today it is only listed.
+translate it. `init --template <name>` selects one and `init --list-templates`
+prints them.
 """
 
 from __future__ import annotations

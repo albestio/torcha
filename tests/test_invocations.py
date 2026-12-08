@@ -72,8 +72,8 @@ def test_check_asks_no_workspace_state_and_lists_the_core_once(two_roles, capsys
     capsys.readouterr()
 
 
-def test_discover_is_offline_unless_it_is_asked_to_look(two_roles, capsys):
-    assert _cost(two_roles, lambda: two_roles.module.discover()) == (0, 0)
+def test_init_discover_is_offline_unless_it_is_asked_to_look(two_roles, capsys):
+    assert _cost(two_roles, lambda: two_roles.module.init(discover=True)) == (0, 0)
     capsys.readouterr()
 
 

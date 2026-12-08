@@ -114,9 +114,9 @@ def recorded_sessions() -> dict[str, str]:
 def _missing_fields(tab: dict) -> list[str]:
     """The fields of a role that still carry no text.
 
-    The test is emptiness, not the wording: `initial_tabs` and `discover` write
-    a `role` nobody chose and leave `instructions` empty, and such a role is as
-    unfinished as one with no `role` at all.
+    The test is emptiness, not the wording: `initial_tabs` and `init --discover`
+    write a `role` nobody chose and leave `instructions` empty, and such a role
+    is as unfinished as one with no `role` at all.
     """
     # `ROLE_FIELDS` se queda en `init`, que también lo usa, y el import de arriba
     # sería un ciclo: se pide al usarlo.

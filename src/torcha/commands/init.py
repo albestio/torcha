@@ -18,6 +18,12 @@ may run on a project whose data still lives in `.agentorch/` and the sentence
 that refuses that layout has to name something that exists. It is the one run in
 this file that never touches git, `herdr-app` or the interview: it copies,
 verifies the copy and raises the schema, and nothing else may stop it.
+
+The two read-only runs the command absorbed live here as well: `--discover` is
+what `torcha discover` reported — the evidence, and a proposed `agents.json` —
+and `--list-templates` is what `torcha templates` printed. Both return before
+the first thing this file mutates, which is the whole point of a mode a human
+runs to decide what to do next.
 """
 
 from __future__ import annotations
@@ -46,8 +52,9 @@ from ..herdr import (extract_tab_ids, first_string, get_spaces,
                      parse_json_output, run_app, space_id, spaces_for_project,
                      tab_app, tab_id, tab_name, tabs_of, terminal_folders,
                      wait_for_apps)
-# La tab que ejecuta el comando. `discover` necesita la misma búsqueda, así que
-# vive en `live`; el nombre se queda local porque es el que la suite intercepta.
+# La tab que ejecuta el comando. `init --discover` necesita la misma búsqueda,
+# así que vive en `live`; el nombre se queda local porque es el que la suite
+# intercepta.
 from ..live import (inspect_space, live_payload, match_tab_entry,
                     outside_team,
                     own_tab as _own_tab, proposal_from_live,
@@ -469,7 +476,23 @@ def start_interview(candidates,
 
 
 def init(plain: bool = False, as_json: bool = False,
-         fresh: bool = False, migrate: bool = False) -> int:
+         fresh: bool = False, migrate: bool = False,
+         discover: bool = False, live: bool = False,
+         template: str | None = None, list_templates: bool = False) -> int:
+    # The read-only runs come before anything else, and that ordering is the
+    # feature: a report that created a repository, a `.gitignore`, a space or a
+    # tab would not be a report, and these are the modes a human runs to decide
+    # what to do next.
+    if discover:
+        return discover_run(live=live, as_json=as_json)
+    if list_templates:
+        return templates_listing(as_json=as_json)
+    # `--live` modifies the report and nothing else. Accepted in silence by a run
+    # that writes, it would be a flag that changes nothing and says nothing.
+    if live:
+        raise TorchaError(
+            "'--live' is only read with '--discover', where it adds the tabs "
+            "open in Herdr to the report. Nothing was changed.")
     # `--migrate` is the one run allowed on a project whose data still lives in
     # `.agentorch/`, and it only copies, verifies and raises the schema. Nothing
     # below this point — git, `herdr-app`, the interview — may stop it: it is the
@@ -480,6 +503,21 @@ def init(plain: bool = False, as_json: bool = False,
     # narration goes to stderr through `say`.
     def say(message: str) -> None:
         (note if as_json else log)(message)
+
+    # `--template` is the answer the interview would have asked for, so its name
+    # is resolved before the first line of narration, before git and before any
+    # file: an unknown one is refused there, naming the templates this torcha
+    # ships, and the run leaves nothing behind. Neither flag overwrites a team
+    # that already exists: `agents.json` is the human's file, and a run that
+    # replaced it would destroy the roles somebody wrote.
+    template_tabs: list[dict[str, str]] | None = None
+    if template is not None:
+        if project.CONFIG_FILE.exists():
+            raise TorchaError(
+                f"{project.CONFIG_FILE} already exists: '--template {template}' "
+                f"does not overwrite a team. Edit the file by hand, or remove "
+                f"it and run the same command again.")
+        template_tabs = [dict(tab) for tab in templates.load(template)["tabs"]]
 
     say(f"Torcha v{VERSION}")
     say(f"Project: {project.PROJECT_NAME}")
@@ -512,7 +550,8 @@ def init(plain: bool = False, as_json: bool = False,
     # ofrece instalar nada. Si se ofreciera, el flag dejaría de cumplir su nombre.
     credentials = preflight.resolve() if (interactive and not plain) else None
     wants_interview = ((not project.CONFIG_FILE.exists() or pending)
-                       and not plain and interactive)
+                       and not plain and interactive
+                       and template_tabs is None)
     if wants_interview and credentials is not None:
         if credentials.usable:
             interviewed = start_interview(candidates, seen, say=say, fresh=fresh)
@@ -535,9 +574,17 @@ def init(plain: bool = False, as_json: bool = False,
         preflight.maybe_offer_install(credentials, say=say)
 
     if not project.CONFIG_FILE.exists():
-        tabs, origin = initial_tabs(candidates, seen)
-        write_default_config(tabs)
-        say(f"Configuration created from {origin}: {project.CONFIG_FILE}")
+        if template_tabs is not None:
+            # A template is data, and its `tabs` are what `agents.json` carries,
+            # verbatim: the same rule the setup skill gave the interview, said
+            # once, here, for the flag that names the template.
+            write_default_config(template_tabs)
+            say(f"Configuration created from the template {template!r}: "
+                f"{project.CONFIG_FILE}")
+        else:
+            tabs, origin = initial_tabs(candidates, seen)
+            write_default_config(tabs)
+            say(f"Configuration created from {origin}: {project.CONFIG_FILE}")
     elif pending:
         note(f"The interview left unfilled: {', '.join(pending)}. "
              "Nothing was applied; run 'torcha init' again.")
@@ -813,6 +860,132 @@ def init(plain: bool = False, as_json: bool = False,
         error(str(exc))
         error(f"See the diagnosis and the registry in: {project.TORCHA_DIR}")
         return 1
+
+
+# --- `init --discover` and `init --list-templates`: the read-only runs ------
+#
+# Both are what a command used to be: `torcha discover` and `torcha templates`.
+# They live here because they are what `init` reports, and because they run
+# before `init` touches anything: the evidence and the proposal come first, and
+# the run that writes is a different run.
+
+
+def _report_live(payload: dict) -> None:
+    """The live half of the report: the space, its tabs and the main session."""
+    if payload["space"] is None:
+        note("There is no Herdr space for this project"
+             + (f"; {payload['hint']}." if payload.get("hint") else "."))
+        return
+    note(f"Space {payload['space_id']} · {len(payload['tabs'])} tab(s)")
+    for tab in payload["tabs"]:
+        marks = []
+        if tab["is_main"]:
+            marks.append("main")
+        if tab["active"]:
+            marks.append("active")
+        if tab["renamed"]:
+            marks.append("renamed")
+        if tab["app"]:
+            marks.append(f"agent={tab['app']}")
+        if tab["status"]:
+            marks.append(tab["status"])
+        note(f"  {tab['name']:<26} {', '.join(marks) or '—':<40} "
+             f"→ {tab['role'] or 'no role detected'}")
+    note(f"Main session: {payload['main_session'] or 'not identified'}")
+
+
+def discover_run(live: bool = False, as_json: bool = False) -> int:
+    """What the project declares and, with `live`, what the workspace runs.
+
+    This is the only surface an agent should read: it wraps `herdr-app` and `hc`
+    and scopes everything to the project, so nothing from another workspace can
+    leak into an answer -- the raw listings span every space on the machine, and
+    mixing them is how a role from one project ends up attributed to another.
+
+    It reads files, and with `live` it reads the workspace once. It writes
+    nothing: no `last-ls.json`, no `.torcha/`, no space, no tab, no interview.
+    """
+    candidates = scan(project.PROJECT_DIR)
+    payload: dict = {"project": {"name": project.PROJECT_NAME,
+                                 "path": str(project.PROJECT_DIR)},
+                     "live": None, "candidates": [], "proposed": None}
+
+    live_tabs: list = []
+    own_tab_id: str | None = None
+    if live:
+        payload["live"], live_tabs = live_payload(candidates)
+        # La tab desde la que se ejecuta el comando es el terminal del humano, no
+        # un rol: ni se avisa de ella ni se propone como rol.
+        own_tab_id = tab_id(_own_tab() or {})
+        if not as_json:
+            _report_live(payload["live"])
+
+    if candidates:
+        payload["candidates"] = [{
+            "key": candidate.key, "name": candidate.name,
+            "role": candidate.role, "source": candidate.source,
+            "scope": candidate.scope, "path": candidate.path,
+        } for candidate in candidates]
+
+    if live_tabs:
+        # The proposal is built for the human here: say which named tabs have no
+        # agent, instead of letting them pass unnoticed.
+        report_tabs_without_agent(live_tabs, own_tab_id)
+    proposal = proposal_from_live(live_tabs, max_tabs=configured_max_tabs(),
+                                  own_tab_id=own_tab_id) \
+        if live_tabs else []
+    if proposal:
+        if not as_json:
+            note(f"Proposal from the {len(proposal)} tabs open in Herdr.")
+    elif candidates:
+        declared = [c for c in candidates if c.scope == "project"]
+        if not as_json:
+            note(f"Candidates found: {len(candidates)}")
+            if declared:
+                note(f"Proposal from the {len(declared)} agents "
+                     f"declared in the project.")
+            else:
+                note("The project declares no agents: the proposal uses your "
+                     "user configuration.")
+        proposal = choose(declared or candidates, max_tabs=configured_max_tabs())
+
+    if proposal:
+        payload["proposed"] = {"pi": {"executable": "pi", "bootstrap": "greet"},
+                               "tabs": proposal}
+
+    if as_json:
+        print(json.dumps(payload, indent=2, ensure_ascii=False))
+        return 0
+
+    if payload["proposed"]:
+        print(json.dumps(payload["proposed"], indent=2, ensure_ascii=False))
+        return 0
+
+    note("There is nothing to propose a team from yet.")
+    return 0
+
+
+def templates_listing(as_json: bool = False) -> int:
+    """The team shapes torcha ships with, as the catalogue lists them.
+
+    It reads the packaged files and nothing else: not the project, not Herdr. A
+    package with no usable template is a failure, because an empty catalogue and
+    a broken one are different facts.
+    """
+    found = templates.available()
+    if not found:
+        note("No templates are available.")
+        return 1
+
+    if as_json:
+        print(json.dumps({"templates": found}, indent=2, ensure_ascii=False))
+        return 0
+
+    width = max(len(item["name"]) for item in found)
+    for item in found:
+        log(f"  {item['name']:<{width}}  {item['tabs']} role(s)  "
+            f"{item['description']}")
+    return 0
 
 
 # --- `init --migrate`: the way out of the old layout ------------------------

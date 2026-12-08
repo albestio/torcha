@@ -33,6 +33,24 @@ uses semantic versioning.
   whose data still lives in the old directory, and the sentence that refuses
   that layout has to name something that exists. Nothing else `init` does
   happens on this path: no git check, no `herdr-app`, no interview, no tab.
+- `torcha init --discover` runs what `torcha discover` ran: it reports what the
+  project declares and, with `--live`, what the workspace runs, then prints a
+  proposed `agents.json`. It is a flag because the report is the first thing a
+  human wants from `init` and nothing else `init` does may stand in front of it:
+  the run returns before git, before `.torcha/.gitignore`, before the space and
+  before the interview, and it writes nothing at all. `--live` keeps its
+  meaning — the live tabs feed the proposal instead of the files — and without
+  `--discover` it is refused, because a modifier with no report to modify would
+  be silently ignored.
+- `torcha init --template NAME` writes the team of a bundled template when there
+  is no `agents.json` yet, and goes on to reconcile the workspace with it. A
+  template is data: its `tabs` are what the file carries, verbatim, which is the
+  rule the setup interview already followed. No interview is opened, because the
+  team is decided. An unknown name is refused with the list of names this torcha
+  ships, and an existing `agents.json` is never overwritten.
+- `torcha init --list-templates` prints what `torcha templates` printed — one
+  line per bundled team with its name, its role count and its description, or
+  `{"templates": [...]}` with `--json` — and exits without reading the project.
 
 ### Changed
 
@@ -59,6 +77,14 @@ uses semantic versioning.
 
 ### Removed
 
+- `torcha discover`, with no alias and no grace period: `torcha init --discover`
+  absorbs it. The parser no longer defines it (so `torcha discover` is a usage
+  error, exit 2, and nothing is read or written), the module that ran it is dead
+  code, and `docs/cli.md`, `docs/json.md` and the README describe the flag.
+- `torcha templates`, with no alias and no grace period: `torcha init
+  --list-templates` prints the catalogue and `torcha init --template NAME`
+  consumes it. The parser no longer defines it (so `torcha templates` is a usage
+  error, exit 2), and no document names it.
 - `torcha migrate`, with no alias and no grace period: `torcha init --migrate`
   absorbs it. The parser no longer defines it (so `torcha migrate` is a usage
   error, exit 2, and nothing is copied or read), the module that ran it is gone,

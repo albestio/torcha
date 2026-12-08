@@ -27,10 +27,17 @@ that looks like Claude Code it offers to install the bridge
 choose, and reports only what the settings file of that scope declares — never
 that the provider works, which only `/claude-code-status` inside Pi can say.
 
+Two modes report instead of deciding. `torcha init --discover` prints the
+evidence the interview starts from — every role the project declares and, with
+`--live`, every tab Herdr has open — plus the `agents.json` that would follow,
+and changes nothing: no repository, no space, no interview. And
+`torcha init --template <name>` writes a bundled team without an interview,
+while `torcha init --list-templates` names the ones that ship.
+
 ## Status
 
-Early prototype: `init`, `discover`, `status`, `check`,
-`inspect`, `start`, `recover`, `rename`, `templates`, `save`, `resume` and
+Early prototype: `init`, `status`, `check`,
+`inspect`, `start`, `recover`, `rename`, `save`, `resume` and
 `handoff` exist, in the order `torcha --help` lists them. There is no memory of
 its own: durable knowledge belongs to Engram, `check` reports whether Pi is
 wired to it and `init` offers to do it. Do not expect stability.

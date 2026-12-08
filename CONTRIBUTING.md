@@ -138,7 +138,7 @@ call:
 | `tests/support.py` | The fake binaries, the module loader, the `Project` class and every helper. Nothing here is a test. |
 | `tests/conftest.py` | The fixtures, and only the fixtures. |
 | `tests/test_init.py` | What `init` and the setup interview do. |
-| `tests/test_commands.py` | What the other commands do: `status`, `start`, `recover`, `rename`, `discover`, `templates`, `check`, `handoff run\|validate`. |
+| `tests/test_commands.py` | What the other commands do: `status`, `start`, `recover`, `rename`, `check`, `handoff run\|validate`, and the `init` modes that report instead of writing (`--discover`, `--template`, `--list-templates`). |
 | `tests/test_torcha.py` | The formats and modules themselves: config, registry, bootstrap, handoff documents, `herdr`, `live`, `discovery`, the JSON payloads, the docs drift, the packaging. |
 
 So a test that runs `init` to produce a registry and then asserts the registry's

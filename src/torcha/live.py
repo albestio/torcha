@@ -379,13 +379,13 @@ def skeleton_from_live(tabs: list[LiveTab], max_tabs: int = MAX_TABS,
 
 
 def live_payload(candidates) -> tuple[dict, list]:
-    """The `discover --live` payload: one workspace read, one answer per tab.
+    """The `init --discover --live` payload: one workspace read, one answer per tab.
 
     This builds a report out of a live read (`herdr-app ls`, `terminal_folders`,
     one `hc get` per terminal), so it lives beside the reading it describes and
-    not in a command: `discover`, `init` and `init_launch` all need it, and a
-    command that imported it from another command bound the two surfaces to
-    never change independently.
+    not in a command: `init` (both when it plans and when it discovers) and
+    `init_launch` all need it, and a command that imported it from another
+    command bound the two surfaces to never change independently.
     """
     data = parse_json_output(run_app(["ls"]), "herdr-app ls")
     spaces = spaces_for_project(get_spaces(data), str(project.PROJECT_DIR),

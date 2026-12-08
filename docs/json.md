@@ -27,25 +27,25 @@ covers only what a command prints.
 | Invocation | Payload printed | Payload also printed on failure |
 | --- | --- | --- |
 | `torcha init --json` | only when the run reaches its last step | no |
-| `torcha discover --json` | always, once the command itself reaches its print | no (it only returns 0; a failure earlier is exit 1 with no payload) |
-| `torcha discover` (no flag) | only when there is a proposal | no |
+| `torcha init --discover --json` | always, once the report reaches its print | no (it only returns 0; a failure earlier is exit 1 with no payload) |
+| `torcha init --discover` (no `--json`) | only when there is a proposal | no |
 | `torcha status --json` | always, once the registry, `agents.json` and `herdr-app ls` were read | yes |
 | `torcha check --json` | always | yes |
 | `torcha inspect --json` | always, once the model was built — it is built before any socket | no (no `agents.json` is exit 1 with nothing on stdout) |
-| `torcha templates --json` | only when at least one template was found | no |
+| `torcha init --list-templates --json` | only when at least one template was found | no |
 | `torcha save --json` | always, once the pinned set was read and the snapshot written | no (nothing is written, and no payload, when the pinned set cannot be read or is empty) |
 | `torcha resume --json` | always, once the snapshot was read | yes (the payload is the report of a run that could not bring everything back) |
 | `torcha handoff validate --json` | always, once the file was read | yes |
 
-`--json` is **not** a global flag. It exists on exactly those nine command
+`--json` is **not** a global flag. It exists on exactly those seven command
 lines. `torcha --json discover`, `torcha start --json`, `torcha handoff run
 --json`, `torcha rename --json` and `torcha recover --json` are argparse usage
 errors: stderr, exit code 2, nothing executed, no payload.
 
-`torcha discover` is the one surface that writes JSON **without** a flag: with no
-`--json` its stdout is the `proposed` object alone, pretty-printed, or nothing at
-all when there is nothing to propose (a note on stderr, exit 0). Everything else
-it prints in that mode goes to stderr. `torcha handoff run` has no JSON at all:
+`torcha init --discover` is the one surface that writes JSON **without** a flag:
+with no `--json` its stdout is the `proposed` object alone, pretty-printed, or
+nothing at all when there is nothing to propose (a note on stderr, exit 0).
+Everything else it prints in that mode goes to stderr. `torcha handoff run` has no JSON at all:
 its stdout is human lines (`author: … (from git config user.email)`,
 `<key>: handoff written and validated (<file>)`), and a script that needs the
 document reads the file it names.
@@ -94,9 +94,9 @@ the content is a verdict or a list of complaints.
 disagree about a role — one is `not adopted`, one is left in the registry after
 `agents.json` dropped it, or one is `missing` or `moved` — not when one is
 `down`. `check` exits 1 when any check is `fail`; a `warn` is still 0. `handoff
-validate` exits 1 when `problems` is non-empty. `init`, `discover` and
-`templates` never print a payload together with a non-zero exit: on a non-zero
-exit they print nothing.
+validate` exits 1 when `problems` is non-empty. `init` never prints a payload
+together with a non-zero exit, on any of its runs: on a non-zero exit it prints
+nothing.
 
 ### When there is no payload at all
 
@@ -112,12 +112,12 @@ Nothing reaches stdout. This is the normal outcome for:
   orchestrator, a role left unfilled by the interview, or any exception inside
   the reconciling body — which marks the registry `status: "partial"` and saves
   it, but only if this run had already written one;
-- `discover`: `herdr-app ls` not running or not returning JSON, or an invalid
-  `max_tabs` in `agents.json`;
+- `init --discover`: `herdr-app ls` not running or not returning JSON, or an
+  invalid `max_tabs` in `agents.json`;
 - `status`: `load_registry()`, `herdr-app ls` or `agents.json` raising — this
   command has no in-band `errors` field and simply fails. A project with no
   `agents.json` is not a refusal: the registry is reported alone;
-- `templates`: no template file was found (note on stderr, exit 1);
+- `init --list-templates`: no template file was found (note on stderr, exit 1);
 - `resume`: nothing lives at the snapshot path, the file is not JSON, or it is
   a JSON object with no `entries` list — the three ways a file is not the one
   `save` writes (exit 1, one `ERROR` line). A run whose entries simply cannot be
@@ -151,6 +151,12 @@ stdout except for the two leaks described above.
 copied and verified, and it has no object to describe. Its lines go to stderr,
 exactly as the rest of the `init` narration does under `--json`, and stdout stays
 empty. The exit code is the one the table above gives `init`.
+
+`init --discover --json` prints the report's own object instead, documented as
+`torcha init --discover --json` below, and `init --list-templates --json` prints
+the catalogue, documented as `torcha init --list-templates --json`. Neither
+writes anything, so neither has a failure of its own beyond a source it could not
+read.
 
 2 top-level fields:
 
@@ -208,7 +214,7 @@ Two behaviours a driver should know:
 - `--json` alone does not silence stderr; this run's narration (`Torcha <version>`,
   `Creating tab: …`, `Initialisation and reconciliation complete.`) is there.
 
-## `torcha discover --json`
+## `torcha init --discover --json`
 
 4 top-level fields. What goes into `live` and where the proposal comes from
 depends on whether `--live` was passed.
@@ -336,7 +342,7 @@ The team limit applies in both live and file mode: `max_tabs` in `agents.json`,
 }
 ```
 
-### `torcha discover` without `--json`
+### `torcha init --discover` without `--json`
 
 There is no envelope: the same `proposed` object, alone on stdout, when there is
 one. The live report and every note are on stderr, and the exit code is 0. When
@@ -802,7 +808,7 @@ is printed whenever it exists at all; without an `agents.json` there is nothing
 to build, stderr carries `[torcha] ERROR: <reason>`, the exit code is 1 and
 stdout stays empty.
 
-## `torcha templates --json`
+## `torcha init --list-templates --json`
 
 1 top-level field: `templates`, an array of the bundled teams, sorted by file
 name, skipping any file that is not a JSON object with a `tabs` list.
@@ -811,7 +817,7 @@ name, skipping any file that is not a JSON object with a `tabs` list.
 | --- | --- | --- |
 | `name` | string | The template's `name`, or the file stem when it states none. |
 | `description` | string | The template's `description`; an empty string when it has none. |
-| `tabs` | integer | How many tabs the template declares. A **count**, not a list — unlike `proposed.tabs` in `discover`. |
+| `tabs` | integer | How many tabs the template declares. A **count**, not a list — unlike `proposed.tabs` in `init --discover`. |
 | `path` | string | Absolute path of the template file inside the installed package. |
 
 ```json
@@ -1047,12 +1053,13 @@ are stated rather than smoothed over, because a consumer that assumes symmetry
 will misread a field silently.
 
 **The role identifier has two names.** `status.roles[].role` and
-`discover.live.tabs[].role` both hold the same kind of value — a role key — under
-two different names, and `init` calls it `outside_team[].suggested_role.key`.
+`live.tabs[].role` of `init --discover` both hold the same kind of value — a role
+key — under two different names, and `init` calls it
+`outside_team[].suggested_role.key`.
 `status` reads both the declaration and the registry, so a role key it reports is
-the same key `discover` proposes.
+the same key the discovery proposes.
 
-**`role` means two different things inside one `discover --json` payload.**
+**`role` means two different things inside one `init --discover --json` payload.**
 `live.tabs[].role` is a candidate **key** (`orchestrator`, `coach`), while
 `candidates[].role` and `proposed.tabs[].role` are the role's **description
 text**. A tab and a candidate that agree about the role therefore do not share a
@@ -1064,11 +1071,12 @@ the same field name at different depths with opposite meanings, and swapping the
 inverts every reading of drift.
 
 **`name` and session fields are not what their names suggest.**
-`discover.live.main_session` is a **tab name**, not a session id.
+`init --discover`'s `live.main_session` is a **tab name**, not a session id.
 `status.roles[].session` is an eight-character prefix while `session_id` is the
 full id, and `usage.session_id` repeats the same id one level down.
 `status.roles[].name` comes from the registry, or from `agents.json` for a role
-the registry records no tab for; `discover.live.tabs[].name` comes from Herdr.
+the registry records no tab for; `live.tabs[].name` in `init --discover` comes
+from Herdr.
 Two sources, one name.
 
 **`state` has two vocabularies.** `status`, `inspect` and `init` share the six
@@ -1094,8 +1102,8 @@ report, and its exit code is 1 only when the report itself is a divergence.
 **`path` is absolute in one payload and verbatim in another.**
 `status.roles[].handoff.path` is the path of a file torcha found;
 `handoff validate`'s `path` is the argument echoed back unchanged;
-`templates[].path` and `candidates[].path` are absolute paths inside the package
-or the project.
+`templates[].path` and `candidates[].path` of `init --discover` are absolute
+paths inside the package or the project.
 
 **`save.entries[].agent` is not a role, and `role` is not a name.** The `agent`
 field is herdr-core's name for the program in the terminal, and a pinned `pi`

@@ -3,8 +3,8 @@
 
 """Tests for the torcha commands, `init` excepted.
 
-`status`, `start`, `recover`, `rename`, `discover`, `templates`,
-`check` and `handoff`: each one is exercised as a command,
+`status`, `start`, `recover`, `rename`, `check` and `handoff`: each one is
+exercised as a command,
 through what it prints, sends, writes and exits with. The files and
 formats those commands read stay in `tests/test_torcha.py`; the harness
 they all share lives in `tests/support.py` and `tests/conftest.py`.
@@ -2002,10 +2002,78 @@ def test_an_unknown_template_is_reported(project):
         project.module.templates.load("nope")
 
 
-def test_the_templates_command_lists_it(project, capsys):
-    assert project.module.templates_command(as_json=True) == 0
+def test_init_list_templates_prints_the_same_json_payload(project, capsys):
+    assert project.module.init(list_templates=True, as_json=True) == 0
     payload = json.loads(capsys.readouterr().out)
     assert payload["templates"][0]["name"] == "software-team"
+    # The same data, in the same order, as the catalogue the module reads: the
+    # list was never the command's own.
+    assert payload == {"templates": project.module.templates.available()}
+
+
+def test_init_list_templates_prints_one_line_per_team(project, capsys):
+    """The text form, which is what a human reads: name, roles, description."""
+    assert project.module.init(list_templates=True) == 0
+
+    out = capsys.readouterr().out
+    assert "  software-team" in out
+    assert "4 role(s)" in out
+    assert "Four roles for a project" in out
+    # Listing a catalogue of files is not a run: nothing is read or written.
+    assert project.commands() == []
+
+
+def test_init_template_with_an_unknown_name_refuses_with_the_valid_ones(project):
+    """A name this torcha does not ship is a refusal that names the ones it does.
+
+    The list is part of the refusal, so choosing a template never needs a second
+    command to find out what the names are. Nothing is written: the flag is
+    checked before git, before Herdr and before any file this run would create.
+    """
+    (project.root / ".torcha/agents.json").unlink()
+    before = snapshot_tree(project.root)
+
+    result = run_cli(project, "init", "--template", "bogus")
+
+    assert result.returncode == 1, result.stdout
+    assert result.stdout == ""
+    assert "There is no template 'bogus'" in result.stderr
+    assert "software-team" in result.stderr
+    assert snapshot_tree(project.root) == before
+    assert project.read_state()["calls"] == []
+
+
+def test_init_template_writes_that_team_verbatim(project):
+    """The choice the interview used to make, made by the flag that names it.
+
+    A template is data: its `tabs` are what `agents.json` carries, and that is
+    what the setup skill already told the interview to do. The run goes on to
+    create the tabs of that team -- four roles, so three `tab.new`.
+    """
+    (project.root / ".torcha/agents.json").unlink()
+
+    assert project.module.init(template="software-team") == 0
+
+    shipped = project.module.templates.load("software-team")["tabs"]
+    written = project.module.load_config()["tabs"]
+    assert written == [{"key": tab["key"], "name": tab["name"],
+                        "role": tab["role"],
+                        "instructions": tab["instructions"]}
+                       for tab in shipped]
+    assert [tab["name"] for tab in written] == [
+        "Orchestrator", "Implementer", "Reviewer", "Auditor"]
+    assert project.commands().count("tab.new") == 3
+
+
+def test_init_template_refuses_to_overwrite_a_team(project):
+    """`agents.json` is written by a human or a run, never replaced in silence."""
+    before = snapshot_tree(project.root)
+
+    result = run_cli(project, "init", "--template", "software-team")
+
+    assert result.returncode == 1, result.stdout
+    assert "already exists" in result.stderr
+    assert snapshot_tree(project.root) == before
 
 
 # --- handoff run ------------------------------------------------------------
@@ -3460,7 +3528,7 @@ def test_check_is_quiet_about_bootstrap_files_that_match(project, monkeypatch, c
     assert check["state"] == "ok"
 
 
-def test_discover_live_reports_tabs_and_their_roles(project, capsys):
+def test_init_discover_live_reports_tabs_and_their_roles(project, capsys):
     project.state.write_text(json.dumps(
         {"spaces": [live_space(str(project.root))], "calls": []}))
     write_agent(project.root / ".pi/agents/senior.md", "job-senior",
@@ -3468,7 +3536,7 @@ def test_discover_live_reports_tabs_and_their_roles(project, capsys):
     write_agent(project.root / ".pi/agents/scout.md", "job-scout",
                 "Indexes lead sources.")
 
-    assert project.module.discover(live=True) == 0
+    assert project.module.init(discover=True, live=True) == 0
 
     captured = capsys.readouterr()
     assert "Senior Orchestrator" in captured.err
@@ -3482,25 +3550,89 @@ def test_discover_live_reports_tabs_and_their_roles(project, capsys):
     assert proposed[0]["key"] == "orchestrator"
 
 
-def test_discover_live_without_a_space_for_the_project(project, capsys):
+def test_init_discover_live_without_a_space_for_the_project(project, capsys):
     write_agent(project.root / ".pi/agents/scout.md", "job-scout", "Indexes sources.")
 
-    assert project.module.discover(live=True) == 0
+    assert project.module.init(discover=True, live=True) == 0
     assert "There is no Herdr space for this project" in capsys.readouterr().err
 
 
-def test_discover_live_points_at_a_space_whose_name_matches_another_folder(project, capsys):
+def test_init_discover_live_points_at_a_space_whose_name_matches_another_folder(project, capsys):
     project.state.write_text(json.dumps({"spaces": [{
         "id": "sp01", "name": "proj", "folder": "/somewhere/else", "active": True,
         "tabs": [],
     }], "calls": []}))
     write_agent(project.root / ".pi/agents/scout.md", "job-scout", "Indexes sources.")
 
-    assert project.module.discover(live=True) == 0
+    assert project.module.init(discover=True, live=True) == 0
 
     err = capsys.readouterr().err
     assert "there is a space named 'proj'" in err
     assert "/somewhere/else" in err
+
+
+def test_init_discover_writes_nothing_at_all(project, capsys):
+    """`--discover` is the report: the proposal, and not one byte of state.
+
+    Read-only is not the exit code alone. The whole tree is compared -- no git
+    repository created, no `.gitignore`, no space, no registry, no interview --
+    and the workspace is not asked anything when `--live` is absent.
+    """
+    project.state.write_text(json.dumps(
+        {"spaces": [live_space(str(project.root))], "calls": []}))
+    write_agent(project.root / ".pi/agents/senior.md", "job-senior",
+                "Job-search orchestrator.")
+    before = snapshot_tree(project.root)
+
+    assert project.module.init(discover=True) == 0
+
+    captured = capsys.readouterr()
+    proposed = json.loads(captured.out)["tabs"]
+    assert [tab["name"] for tab in proposed] == ["Orchestrator"]
+    assert snapshot_tree(project.root) == before
+    assert project.read_state()["calls"] == []
+
+
+def test_init_discover_live_reads_the_workspace_and_changes_nothing(
+        project, capsys):
+    """`--live` keeps its meaning here: the report of what the workspace runs.
+
+    The report and the proposal are the ones `discover --live` printed -- the
+    space, one line per tab with the role it appears to have, the main session
+    -- and the tree still ends the run exactly as it began.
+    """
+    project.state.write_text(json.dumps(
+        {"spaces": [live_space(str(project.root))], "calls": []}))
+    write_agent(project.root / ".pi/agents/senior.md", "job-senior",
+                "Job-search orchestrator.")
+    write_agent(project.root / ".pi/agents/scout.md", "job-scout",
+                "Indexes lead sources.")
+    before = snapshot_tree(project.root)
+
+    assert project.module.init(discover=True, live=True) == 0
+
+    captured = capsys.readouterr()
+    assert "Space sp01 · 3 tab(s)" in captured.err
+    assert "Main session: Senior Orchestrator" in captured.err
+    proposed = json.loads(captured.out)["tabs"]
+    assert [tab["name"] for tab in proposed] == ["Orchestrator", "Scout"]
+    assert snapshot_tree(project.root) == before
+    # What it did read: the workspace, and the terminal of each tab.
+    assert "space.new" not in project.commands()
+    assert "tab.new" not in project.commands()
+
+
+def test_init_live_without_discover_is_refused(project, capsys):
+    """A modifier with no report to modify would be silently ignored."""
+    before = snapshot_tree(project.root)
+
+    result = run_cli(project, "init", "--live")
+
+    assert result.returncode == 1, result.stdout
+    assert "--live" in result.stderr
+    assert "--discover" in result.stderr
+    assert snapshot_tree(project.root) == before
+    assert project.read_state()["calls"] == []
 
 
 # --- a named tab whose agent died is not lost in silence --------------------
@@ -3512,7 +3644,7 @@ def test_a_named_tab_without_an_agent_is_reported_once_with_a_way_forward(
         "spaces": [career_ops_space_with_a_dead_agent(str(project.root))],
         "calls": []}))
 
-    assert project.module.discover(live=True) == 0
+    assert project.module.init(discover=True, live=True) == 0
 
     captured = capsys.readouterr()
     # role_tabs has several callers in one command (the proposal, the election
@@ -4035,6 +4167,25 @@ def test_status_still_reports_a_herdr_app_that_fails(project):
     assert "Traceback" not in result.stderr
 
 
+@pytest.mark.parametrize("name", ["discover", "templates"])
+def test_the_two_listing_commands_are_not_commands_any_more(project, name):
+    """Absorbed by `init` with no alias and no grace period: exit 2 on the parser.
+
+    A usage error is the whole proof that nothing ran: the parser refuses the
+    name before `--project` is applied, so nothing is read and nothing written.
+    """
+    before = snapshot_tree(project.root)
+
+    result = run_cli(project, name)
+
+    assert result.returncode == 2, result.stdout
+    assert result.stdout == ""
+    assert "invalid choice" in result.stderr
+    assert "Traceback" not in result.stderr
+    assert snapshot_tree(project.root) == before
+    assert project.read_state()["calls"] == []
+
+
 def test_migrate_is_no_longer_a_command(project):
     """The flag absorbed it with no alias: the old name is a usage error.
 
@@ -4228,9 +4379,10 @@ def test_init_migrate_with_json_leaves_stdout_for_the_machine(project):
 
 
 @pytest.mark.parametrize("args", [
-    ("init", "--plain"), ("discover",), ("status",), ("check",),
+    ("init", "--plain"), ("init", "--discover"), ("init", "--list-templates"),
+    ("status",), ("check",),
     ("start",), ("recover", "orchestrator"),
-    ("rename", "orchestrator", "New name"), ("templates",),
+    ("rename", "orchestrator", "New name"),
     ("handoff", "validate", "handoff.md"), ("handoff", "run"),
 ])
 def test_every_other_command_refuses_an_unmigrated_project(project, args):
@@ -4434,9 +4586,10 @@ def test_the_live_payload_is_built_outside_the_commands(project):
 
     The payload is a report of a live read -- `herdr-app ls`, `terminal_folders`
     and one `hc get` per terminal -- so it belongs to `torcha.live`, which owns
-    `LiveTab` and that read. Three commands need it, and a command that imports
+    `LiveTab` and that read. Two commands need it, and a command that imports
     it from another command binds the two surfaces to never change
-    independently: `discover` was the middleman nobody could move.
+    independently: `discover` was the middleman nobody could move, and it has
+    since been absorbed by `init`.
 
     The scan is over the whole package and not just the borrowers, because a
     third command could reach it tomorrow through the same door; `init` and
@@ -4456,8 +4609,7 @@ def test_the_live_payload_is_built_outside_the_commands(project):
     assert borrowers == [], borrowers
 
     payload = sys.modules["torcha.live"].live_payload
-    for name in ("torcha.commands.discover", "torcha.commands.init",
-                 "torcha.commands.init_launch"):
+    for name in ("torcha.commands.init", "torcha.commands.init_launch"):
         assert sys.modules[name].live_payload is payload, name
 
 

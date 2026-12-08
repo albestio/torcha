@@ -667,7 +667,7 @@ def test_the_interview_prompt_covers_only_the_pending_roles(project, monkeypatch
 
 
 def test_a_role_is_pending_while_either_field_is_empty(project):
-    """S13: `initial_tabs` and `discover` leave `role` set and `instructions` empty."""
+    """S13: `initial_tabs` and `init --discover` leave `role` set and `instructions` empty."""
     (project.root / ".torcha/agents.json").write_text(json.dumps({
         "pi": {"executable": "pi", "bootstrap": "greet"},
         "tabs": [{"key": "orchestrator", "name": "Orquestador",
@@ -1381,7 +1381,7 @@ def test_the_proposal_lists_every_named_role_and_never_the_setup_tab(project, ca
     project.state.write_text(json.dumps(
         {"spaces": [career_ops_space(str(project.root))], "calls": []}))
 
-    assert project.module.discover(live=True) == 0
+    assert project.module.init(discover=True, live=True) == 0
 
     proposed = json.loads(capsys.readouterr().out)["tabs"]
     assert [tab["name"] for tab in proposed] == \
@@ -1445,7 +1445,7 @@ def test_the_configured_max_tabs_is_used_and_only_the_cut_tabs_are_named(project
         "pi": {"executable": "pi", "bootstrap": "greet"},
         "max_tabs": 3, "tabs": TABS}))
 
-    assert project.module.discover(live=True) == 0
+    assert project.module.init(discover=True, live=True) == 0
 
     captured = capsys.readouterr()
     assert [tab["name"] for tab in json.loads(captured.out)["tabs"]] == \
@@ -1678,9 +1678,9 @@ def test_a_numeric_tab_is_not_a_role_in_a_team_that_already_exists(
     assert [tab["key"] for tab in config["tabs"]] == \
         [tab["key"] for tab in TABS]
     assert "tb-03" not in json.dumps(project.registry())
-    # Y `discover` tampoco empieza a proponerla.
+    # Y `init --discover` tampoco empieza a proponerla.
     capsys.readouterr()
-    assert project.module.discover(live=True) == 0
+    assert project.module.init(discover=True, live=True) == 0
     proposed = json.loads(capsys.readouterr().out)["tabs"]
     assert "2" not in [tab["name"] for tab in proposed]
 
@@ -2255,8 +2255,8 @@ def test_the_tab_running_the_command_is_never_reported_or_proposed(
         "tabs": [role_tab(1, "Senior Orchestrator", folder), own]}],
         "calls": []}))
 
-    # `discover --live`: neither a warning nor a proposal for the own tab.
-    assert project.module.discover(live=True) == 0
+    # `init --discover --live`: neither a warning nor a proposal for the own tab.
+    assert project.module.init(discover=True, live=True) == 0
     captured = capsys.readouterr()
     assert "no agent running" not in captured.err
     assert [tab["name"] for tab in json.loads(captured.out)["tabs"]] == \

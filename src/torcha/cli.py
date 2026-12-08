@@ -9,7 +9,6 @@ import argparse
 from pathlib import Path
 
 from . import __version__ as VERSION
-from .commands.discover import discover
 from .commands.check import check
 from .commands.handoff import run as run_handoff_command
 from .commands.handoff import validate as validate_handoff_command
@@ -22,7 +21,6 @@ from .commands.resume import resume
 from .commands.save import save
 from .commands.start import start
 from .commands.status import status
-from .commands.templates import templates
 from .errors import TorchaError
 from .output import error
 from .project import configure_project, require_current_layout
@@ -37,14 +35,12 @@ def main() -> int:
     sub = parser.add_subparsers(dest="command")
     for name, help_text in (
         ("init", "Create or recover the space and its tabs."),
-        ("discover", "List declared agents and propose an agents.json."),
         ("status", "The declared team, the registry and what Herdr reports."),
         ("check", "Check the preconditions torcha needs."),
         ("inspect", "Serve the team, its prompts and its handoffs on loopback."),
         ("start", "Start the agents that are not running."),
         ("recover", "Ask a running agent to catch up without replacing its session."),
         ("rename", "Rename a role's tab."),
-        ("templates", "List the bundled teams."),
         ("save", "Snapshot the pinned terminals outside every project."),
         ("resume", "Bring the pinned agents of the snapshot back, project by project."),
     ):
@@ -61,20 +57,27 @@ def main() -> int:
                                     ".torcha/, verify the copy and raise the "
                                     "schema. The only run allowed on a project "
                                     "that has not migrated yet.")
+            child.add_argument("--discover", action="store_true",
+                               help="Report what the project declares and, with "
+                                    "--live, what the workspace runs, then "
+                                    "print a proposed agents.json. Changes "
+                                    "nothing: no file, no space, no interview.")
+            child.add_argument("--live", action="store_true",
+                               help="With --discover, include the tabs open in "
+                                    "Herdr and the role each one appears to "
+                                    "have.")
+            child.add_argument("--template", metavar="NAME",
+                               help="Write the team of this bundled template "
+                                    "when there is no agents.json yet. "
+                                    "--list-templates names them.")
+            child.add_argument("--list-templates", action="store_true",
+                               help="List the bundled teams and exit: nothing "
+                                    "is read from the project or written.")
             child.add_argument("--json", action="store_true",
                                help="JSON output for scripts: the live tabs outside "
                                     "the team and the role each one would add.")
         child.add_argument("--project", metavar="PATH", default=argparse.SUPPRESS,
                            help="Project directory (the current one by default).")
-        if name == "discover":
-            child.add_argument("--live", action="store_true",
-                               help="Include the tabs open in Herdr and the role "
-                                    "each one appears to have.")
-            child.add_argument("--json", action="store_true",
-                               help="Full JSON output, with tab and terminal ids.")
-        if name == "templates":
-            child.add_argument("--json", action="store_true",
-                               help="JSON output for scripts.")
         if name == "save":
             child.add_argument("--json", action="store_true",
                                help="JSON output for scripts: the snapshot that "
@@ -167,11 +170,11 @@ def main() -> int:
             return init(plain=getattr(args, "plain", False),
                         as_json=getattr(args, "json", False),
                         fresh=getattr(args, "fresh", False),
-                        migrate=getattr(args, "migrate", False))
-    elif args.command == "discover":
-        def call():
-            return discover(live=getattr(args, "live", False),
-                            as_json=getattr(args, "json", False))
+                        migrate=getattr(args, "migrate", False),
+                        discover=getattr(args, "discover", False),
+                        live=getattr(args, "live", False),
+                        template=getattr(args, "template", None),
+                        list_templates=getattr(args, "list_templates", False))
     elif args.command == "status":
         def call():
             return status(as_json=getattr(args, "json", False))
@@ -183,9 +186,6 @@ def main() -> int:
             return inspect_command(port=args.port,
                                    open_browser=not getattr(args, "no_open", False),
                                    as_json=getattr(args, "json", False))
-    elif args.command == "templates":
-        def call():
-            return templates(as_json=getattr(args, "json", False))
     elif args.command == "save":
         def call():
             return save(as_json=getattr(args, "json", False),

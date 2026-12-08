@@ -46,9 +46,8 @@ is a usage error, exit 2.
 ### `--json`
 
 Where it exists it prints one JSON object on stdout, with nothing else on
-stdout; human-facing notes still go to stderr. It exists on `init`, `discover`,
-`status`, `check`, `inspect`, `templates`, `save`, `resume` and
-`handoff validate`.
+stdout; human-facing notes still go to stderr. It exists on `init`, `status`,
+`check`, `inspect`, `save`, `resume` and `handoff validate`.
 It is not a global flag — `torcha start --json` and `torcha handoff run --json`
 are usage errors. `init`, `save` and `resume` are the commands whose normal
 output is a narration of what they did rather than a report, so with `--json`
@@ -62,7 +61,7 @@ dispatches to one subcommand; with no subcommand at all it prints the same help
 `--help` prints; it never runs a command of its own.
 
 ```text
-usage: torcha [-h] [--version] [--project PATH] {init,discover,status,check,inspect,start,recover,rename,templates,save,resume,handoff} ...
+usage: torcha [-h] [--version] [--project PATH] {init,status,check,inspect,start,recover,rename,save,resume,handoff} ...
 ```
 
 ### Arguments and options
@@ -94,6 +93,12 @@ only manages handoffs — and sends that session to read the project before it
 proposes anything. The session writes `.torcha/agents.json` itself, with the
 header the document prints, so `init` reads the file back and refuses to create
 any tab when the loader rejects it.
+
+That decision can also be made by a flag, when the human already knows which
+team they want: `init --template NAME` writes that bundled template's `tabs` and
+opens no interview. The two read-only modes report instead of deciding:
+`init --discover` prints the evidence and the proposal without changing
+anything, and `init --list-templates` prints the catalogue.
 
 When the terminal cannot be asked — `--plain`, or stdin or stdout not being a
 terminal — no interview is opened, no worker tab is invented and nothing is
@@ -338,8 +343,51 @@ interview, no tab. `--plain` and `--fresh` describe the run that writes a team
 and do not apply here, and with `--json` these lines go to stderr and no object
 is printed, because a migration has nothing to report as one.
 
+### `--discover`
+
+`init --discover` is the report mode, and it runs before anything else `init`
+does. It reads what the project declares — every agent declaration it can find,
+project-scoped first — and prints a proposed `agents.json` on stdout. With
+`--live` it also reads the workspace once and reports it on stderr first: the
+space, one line per tab with the role the tab's name appears to carry and the
+agent Herdr reports, and the main session; the proposal is then built from those
+tabs instead of from the files.
+
+It changes nothing, and that is the contract: no git repository is created, no
+`.torcha/.gitignore` is written, no space, tab or registry entry is touched, and
+no interview is opened. The only read it pays is the one the report needs, and
+without `--live` it reads no workspace at all. The exit code is the report's
+own: 0 when a proposal or the sentence saying there is nothing to propose was
+printed, 1 when a source could not be read.
+
+This is the mode to run before deciding: `init --discover` says what the team
+would be, and `init` is where it is written.
+
+### `--template`
+
+`init --template NAME` writes the team of a bundled template when there is no
+`agents.json` yet, and then reconciles the workspace as always. A template is
+data: its `tabs` are what `agents.json` carries, verbatim — the same rule the
+setup interview follows — and its `name` and `description` stay in the
+catalogue. Because the team is already decided, no interview is opened.
+
+An unknown name is a refusal that lists the names this torcha ships, so the
+catalogue is always one line away and never needs a second command. A project
+that already has an `agents.json` is also refused: the flag does not overwrite a
+team somebody wrote.
+
+### `--list-templates`
+
+`init --list-templates` prints the team shapes bundled with the package — one
+line per template with its name, how many roles it carries and its description
+— and exits. It reads the packaged files and nothing else: not the project, not
+Herdr. With `--json` the same data comes as `{"templates": [...]}`.
+
+The two read-only flags win over anything that writes: `--discover` and
+`--list-templates` return before git, the space, the interview and `--template`.
+
 ```text
-usage: torcha init [-h] [--plain] [--fresh] [--migrate] [--json] [--project PATH]
+usage: torcha init [-h] [--plain] [--fresh] [--migrate] [--discover] [--live] [--template NAME] [--list-templates] [--json] [--project PATH]
 ```
 
 ### Arguments and options
@@ -349,40 +397,19 @@ usage: torcha init [-h] [--plain] [--fresh] [--migrate] [--json] [--project PATH
 | `--plain` | Skip the interview and its offers and write the team directly. It refuses, with exit 1 and no change, when a role still has an empty `role` or `instructions` — a team materialised half-written is worse than a refusal. Without it, an interview is opened when there is no `agents.json` or a role is still empty, and only when both stdin and stdout are a terminal. On a project with no `agents.json` it writes a single `orchestrator` role and no worker tab. |
 | `--fresh` | A new session instead of resuming the recorded one, on every tab this run launches: the tabs it reopens, the tabs it creates, and the first tab of a space it has to create. Without it a role whose `session_id` the registry records is resumed, and a role with none starts a new conversation because there is nothing to resume. Once a run has resumed a session there is nothing left for `torcha start` to replace, because `start` skips a tab that is already running: this flag is the way back. |
 | `--migrate` | Run the migration and nothing else: copy `.agentorch/` to `.torcha/`, verify the copy and raise the schema. It is the only run allowed on a project whose data still lives in the old directory, and the refusal every other command makes names this flag. `--plain` and `--fresh` do not apply to it. |
-| `--json` | Print one JSON object on stdout — `{"space_id": …, "outside_team": […]}` — and move the run's progress lines to stderr, so stdout holds nothing else. Each `outside_team` entry carries the tab's `name`, `tab_id`, `terminal_id` and `app`, plus `suggested_role` with the `key` and `name` `init` would add. The list is empty when every live tab belongs to the team. The exit code does not change. |
+| `--discover` | Report, and change nothing: what the project declares, what the workspace runs with `--live`, and the `agents.json` that would follow. It runs before git, the space and the interview. See `--discover` above. |
+| `--live` | With `--discover`, include the tabs open in Herdr and the role each one appears to have, and build the proposal from them. On its own it is refused: a modifier with no report to modify would be silently ignored. |
+| `--template` | `--template NAME`: write that bundled template's team when there is no `agents.json` yet. An unknown name is refused with the list of names, and an existing `agents.json` is never overwritten. |
+| `--list-templates` | List the bundled teams with their name, how many roles they carry and their description, and exit. It reads the packaged files only. See `--list-templates` above. |
+| `--json` | Print one JSON object on stdout — `{"space_id": …, "outside_team": […]}` — and move the run's progress lines to stderr, so stdout holds nothing else. Each `outside_team` entry carries the tab's `name`, `tab_id`, `terminal_id` and `app`, plus `suggested_role` with the `key` and `name` `init` would add. The list is empty when every live tab belongs to the team. With `--discover` it is the report's own object, and with `--list-templates` it is `{"templates": [...]}`. The exit code does not change. |
 | `--project` | `--project PATH`, the project directory to act on; the current one by default. Shared by every command (see above). |
 
 ### Exit codes
 
 | Code | Meaning |
 | --- | --- |
-| 0 | Space and tabs reconciled, the registry says `ready`. With `--migrate`: the data was copied and verified and the schema raised, or there was nothing to migrate. |
-| 1 | A precondition failed (not a git repository and the input is not interactive, `git` or `herdr-app` not on PATH), Herdr refused a step, the configuration is invalid, or roles are still unfilled — the interview closed without writing them, or no Pi provider was ready, so no interview was opened — in those cases nothing is applied. A memory setup that was declined, or one that failed, is not a failure: the run continues. A tab that the offer started and that failed is reported, and is not a failure of the run either. With `--migrate`: both directories exist and the run refuses to guess, the old path is not a directory, the copy did not match its source, or a schema version could not be read back. |
-| 2 | Usage error. |
-
-## `torcha discover`
-
-Report what the project already declares and, optionally, what the live workspace
-already runs, then print a proposed `agents.json`.
-
-```text
-usage: torcha discover [-h] [--project PATH] [--live] [--json]
-```
-
-### Arguments and options
-
-| Name | What it does |
-| --- | --- |
-| `--project` | `--project PATH`, the project directory to act on; the current one by default. Shared by every command (see above). |
-| `--live` | Include the tabs open in Herdr and the role each one appears to have. Names the named tabs it leaves out because no agent runs in them. |
-| `--json` | Full JSON output, with tab and terminal ids, instead of the proposal printed as JSON alone. |
-
-### Exit codes
-
-| Code | Meaning |
-| --- | --- |
-| 0 | A proposal was printed, or there was nothing to propose — saying so is not a failure. |
-| 1 | The workspace or the configuration could not be read (`herdr-app ls` failed, `max_tabs` is invalid). |
+| 0 | Space and tabs reconciled, the registry says `ready`. With `--migrate`: the data was copied and verified and the schema raised, or there was nothing to migrate. With `--discover`: a proposal was printed, or there was nothing to propose — saying so is not a failure. With `--list-templates`: the catalogue was printed. |
+| 1 | A precondition failed (not a git repository and the input is not interactive, `git` or `herdr-app` not on PATH), Herdr refused a step, the configuration is invalid, or roles are still unfilled — the interview closed without writing them, or no Pi provider was ready, so no interview was opened — in those cases nothing is applied. A memory setup that was declined, or one that failed, is not a failure: the run continues. A tab that the offer started and that failed is reported, and is not a failure of the run either. With `--migrate`: both directories exist and the run refuses to guess, the old path is not a directory, the copy did not match its source, or a schema version could not be read back. With `--discover`: the workspace or the configuration could not be read (`herdr-app ls` failed, `max_tabs` is invalid). With `--template`: the name is not one this torcha ships, or `agents.json` already exists. With `--list-templates`: no template file was found. With `--live` alone: it has no `--discover` to modify. |
 | 2 | Usage error. |
 
 ## `torcha status`
@@ -698,29 +725,6 @@ name in `agents.json` is what makes the file and the tab agree again.
 | 0 | The tab was renamed and the registry updated. A file that still calls the role by its old name is reported on stderr; it does not change the exit code. |
 | 1 | The name is empty, the role is not in the registry, the entry has no `tab_id`, the tab no longer exists, or `herdr-app` could not be read or refused the rename. |
 | 2 | Usage error, including a missing `role` or `name`. |
-
-## `torcha templates`
-
-List the team templates bundled with the package.
-
-```text
-usage: torcha templates [-h] [--project PATH] [--json]
-```
-
-### Arguments and options
-
-| Name | What it does |
-| --- | --- |
-| `--project` | `--project PATH`, the project directory to act on; the current one by default. Shared by every command (see above). `templates` reads only the bundled files, so the project has to exist but is not otherwise used. |
-| `--json` | Print `{"templates": [...]}` instead of one line per template. |
-
-### Exit codes
-
-| Code | Meaning |
-| --- | --- |
-| 0 | The templates were listed, or the JSON was printed. |
-| 1 | No template is available at all. |
-| 2 | Usage error. |
 
 ## `torcha save`
 

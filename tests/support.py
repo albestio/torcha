@@ -433,7 +433,6 @@ def load_modules():
         del sys.modules[name]
 
     import torcha.bootstrap
-    import torcha.commands.discover
     import torcha.commands.check
     import torcha.commands.handoff
     import torcha.commands.init
@@ -445,7 +444,6 @@ def load_modules():
     import torcha.commands.save
     import torcha.commands.start
     import torcha.commands.status
-    import torcha.commands.templates
     import torcha.templates
     import torcha.config
     import torcha.discovery
@@ -475,7 +473,6 @@ def load_modules():
         paths=torcha.project,
         discovery=torcha.discovery,
         live=torcha.live,
-        discover=torcha.commands.discover.discover,
         config=torcha.config,
         herdr=torcha.herdr,
         team=torcha.team,
@@ -493,7 +490,6 @@ def load_modules():
         resume=torcha.commands.resume.resume,
         resume_module=torcha.commands.resume,
         templates=torcha.templates,
-        templates_command=torcha.commands.templates.templates,
         check=torcha.commands.check.check,
         check_module=torcha.commands.check,
         inspect=torcha.commands.inspect.inspect,

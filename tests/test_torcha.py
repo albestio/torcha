@@ -825,8 +825,9 @@ def test_no_registry_write_mentions_the_app_claim():
     and write are paths a cheap test cannot drive to each branch, so the pin is
     the source: three writer modules that carry no mention of the claim, and
     `init` -- which also builds a live payload -- named line by line. One of its
-    two mentions reads the live listing for the interview, the other reports a
-    live tab; neither writes the registry.
+    mentions reads the live listing for the interview, one reports a live tab in
+    the run's own JSON, and one prints the tab in the `--discover` report;
+    neither writes the registry.
     """
     for relative in ("registry.py", "commands/start.py", "commands/handoff.py"):
         text = (SRC_DIR / "torcha" / relative).read_text(encoding="utf-8")
@@ -837,7 +838,8 @@ def test_no_registry_write_mentions_the_app_claim():
                 .read_text(encoding="utf-8").splitlines()
                 if '"app"' in line]
     assert mentions == ['if not entry.get("renamed") and entry.get("app")',
-                        '"app": item["tab"].app,'], mentions
+                        '"app": item["tab"].app,',
+                        'if tab["app"]:'], mentions
 
 
 # --- the command line reference --------------------------------------------
