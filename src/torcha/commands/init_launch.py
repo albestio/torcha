@@ -231,8 +231,12 @@ def _start_pi_now(names: list[str], config: dict, say=log,
     or must not ask keeps the documented meaning of the flag: materialise,
     sessions included. `bootstrap: none` has nothing to start.
     """
-    if (not names or plain or bootstrap_mode(config) == "none"
-            or not _interactive()):
+    if bootstrap_mode(config) == "none":
+        # Nothing to launch: no prompt means no session to open, so the caller
+        # must not wait for an application that is not coming. The mode prints
+        # its own line.
+        return False
+    if not names or plain or not _interactive():
         return True
     say(start_offer(names))
     say(START_PI_PROMPT)

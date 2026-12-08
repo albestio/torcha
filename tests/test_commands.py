@@ -3758,6 +3758,19 @@ def test_the_notice_is_never_typed_into_a_shell(project, monkeypatch):
 # --- the bootstrap refusal: one sentence, one home --------------------------
 
 
+def test_handoff_alone_prints_its_own_help_not_the_root_help(project):
+    """`torcha handoff` on its own used to print the root parser's help.
+
+    The documentation has always said it prints the help of its subcommands, and
+    a human typing the group name is asking what the group offers.
+    """
+    result = run_cli(project, "handoff")
+
+    assert result.returncode == 0
+    assert "usage: torcha handoff" in result.stdout
+    assert "{run,validate}" in result.stdout
+
+
 def test_no_command_reaches_a_sibling_through_the_package_root():
     """A helper in the same package is imported with '.', never '..commands.'.
 

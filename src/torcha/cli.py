@@ -55,7 +55,9 @@ def main() -> int:
         child = sub.add_parser(name, help=help_text)
         if name == "init":
             child.add_argument("--plain", action="store_true",
-                               help="Do not open the interview; materialise directly.")
+                               help="Skip the interview and its offers and write the "
+                                    "team directly. Refuses when a role still has an "
+                                    "empty role or instructions.")
             child.add_argument("--fresh", action="store_true",
                                help="A new session instead of resuming the recorded one.")
             child.add_argument("--json", action="store_true",
@@ -118,6 +120,8 @@ def main() -> int:
                                     "that run a Pi which is not the role's "
                                     "recorded session.")
     handoff_parser = sub.add_parser("handoff", help="Handoff documents.")
+    # So `torcha handoff` alone can print its own help instead of the root's.
+    parser.set_defaults(handoff_parser=handoff_parser)
     handoff_parser.add_argument("--project", metavar="PATH", default=argparse.SUPPRESS,
                                 help="Project directory (the current one by default).")
     handoff_sub = handoff_parser.add_subparsers(dest="handoff_command")
@@ -216,6 +220,9 @@ def main() -> int:
             return validate_handoff_command(
                 args.path, as_json=getattr(args, "json", False),
                 check_head=getattr(args, "check_head", False))
+    elif args.command == "handoff":
+        args.handoff_parser.print_help()
+        return 0
     else:
         parser.print_help()
         return 0

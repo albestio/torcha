@@ -264,6 +264,24 @@ def test_bootstrap_none_launches_pi_without_a_prompt(project):
         assert "argv" not in options
 
 
+def test_bootstrap_none_does_not_await_an_application_it_never_launched(
+        project, capsys):
+    """Nothing is started, so nothing is awaited.
+
+    `init` read "the mode disables the prompt" as "Pi was launched", filled the
+    expected list with every tab and then printed `No application detected yet
+    in: …` — a failure line for a state the configuration asked for.
+    """
+    (project.root / ".torcha" / "agents.json").write_text(
+        json.dumps({"pi": {"executable": "pi", "bootstrap": "none"}, "tabs": TABS}))
+
+    assert project.module.init() == 0
+
+    captured = capsys.readouterr()
+    assert "No application detected yet" not in captured.out + captured.err
+    assert "no startup prompt" in captured.out
+
+
 def test_the_setup_interview_does_not_load_the_team_skill(project, monkeypatch):
     captured = {}
 
