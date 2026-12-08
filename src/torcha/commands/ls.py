@@ -1,3 +1,6 @@
+# Copyright (C) 2026 Alberto Linares
+# SPDX-License-Identifier: GPL-3.0-or-later
+
 """The ls command: the declared team against what the workspace is running.
 
 `status` compares the registry with Herdr and `discover` lists the live tabs.

@@ -1,3 +1,6 @@
+# Copyright (C) 2026 Alberto Linares
+# SPDX-License-Identifier: GPL-3.0-or-later
+
 """Bundled team templates: ready-made `agents.json` content.
 
 A template is data, not code: the same shape `agents.json` has, so nothing has to

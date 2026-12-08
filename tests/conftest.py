@@ -1,3 +1,6 @@
+# Copyright (C) 2026 Alberto Linares
+# SPDX-License-Identifier: GPL-3.0-or-later
+
 """The fixtures every test module shares."""
 
 from __future__ import annotations

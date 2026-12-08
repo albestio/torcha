@@ -1,3 +1,6 @@
+# Copyright (C) 2026 Alberto Linares
+# SPDX-License-Identifier: GPL-3.0-or-later
+
 """CLI output helpers."""
 
 from __future__ import annotations

@@ -1,3 +1,6 @@
+# Copyright (C) 2026 Alberto Linares
+# SPDX-License-Identifier: GPL-3.0-or-later
+
 """Adapter for the herdr-app CLI and parser for its output."""
 
 from __future__ import annotations

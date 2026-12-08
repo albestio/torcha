@@ -1,3 +1,6 @@
+# Copyright (C) 2026 Alberto Linares
+# SPDX-License-Identifier: GPL-3.0-or-later
+
 """The start command: bring up the agents that are not running.
 
 The usual reason a role has no agent is that Herdr was closed and its terminals

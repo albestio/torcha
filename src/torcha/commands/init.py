@@ -1,3 +1,6 @@
+# Copyright (C) 2026 Alberto Linares
+# SPDX-License-Identifier: GPL-3.0-or-later
+
 """The init command: prepare the workspace and start the Pi sessions.
 
 Five jobs used to live in this file. Three of them now live beside it:

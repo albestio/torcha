@@ -1,3 +1,6 @@
+# Copyright (C) 2026 Alberto Linares
+# SPDX-License-Identifier: GPL-3.0-or-later
+
 """Tests for the torcha commands, `init` excepted.
 
 `status`, `start`, `recover`, `rename`, `ls`, `discover`, `templates`,

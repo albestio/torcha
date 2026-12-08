@@ -1,3 +1,6 @@
+# Copyright (C) 2026 Alberto Linares
+# SPDX-License-Identifier: GPL-3.0-or-later
+
 """The rename command: give a role's tab its final name.
 
 The agent never touches `herdr-app`. It asks torcha by role, and torcha

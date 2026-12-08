@@ -1,3 +1,6 @@
+# Copyright (C) 2026 Alberto Linares
+# SPDX-License-Identifier: GPL-3.0-or-later
+
 """The save command: copy the pinned terminals out before the pin dies with them.
 
 The pin is a label on the terminal in herdr-core, and a label dies with the

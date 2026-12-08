@@ -1,3 +1,6 @@
+# Copyright (C) 2026 Alberto Linares
+# SPDX-License-Identifier: GPL-3.0-or-later
+
 """How many times each command asks the workspace and herdr-core (S8).
 
 A baseline is only worth having if it is pinned where a change shows up in the

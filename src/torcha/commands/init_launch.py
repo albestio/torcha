@@ -1,3 +1,6 @@
+# Copyright (C) 2026 Alberto Linares
+# SPDX-License-Identifier: GPL-3.0-or-later
+
 """The launch offers of `init`: ask before opening the tabs, then open them."""
 
 from __future__ import annotations

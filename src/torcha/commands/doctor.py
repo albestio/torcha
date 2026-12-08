@@ -1,3 +1,6 @@
+# Copyright (C) 2026 Alberto Linares
+# SPDX-License-Identifier: GPL-3.0-or-later
+
 """The doctor command: check the preconditions torcha needs.
 
 It only reports. Fixing is `init`'s job, and a diagnostic that mutates the system

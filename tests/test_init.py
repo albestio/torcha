@@ -1,3 +1,6 @@
+# Copyright (C) 2026 Alberto Linares
+# SPDX-License-Identifier: GPL-3.0-or-later
+
 """Tests for `torcha init` and the setup interview it opens.
 
 The command creates the team in Herdr; the interview is the session

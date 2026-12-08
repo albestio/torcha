@@ -1,3 +1,6 @@
+# Copyright (C) 2026 Alberto Linares
+# SPDX-License-Identifier: GPL-3.0-or-later
+
 """The migrate command: copy the old data directory and raise the schema version.
 
 The rename moved the data directory from `.agentorch/` to `.torcha/`. An adopted

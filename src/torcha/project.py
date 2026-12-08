@@ -1,3 +1,6 @@
+# Copyright (C) 2026 Alberto Linares
+# SPDX-License-Identifier: GPL-3.0-or-later
+
 """Resolved paths of the target project.
 
 The path globals live here and are reassigned by `configure_project()`. Other

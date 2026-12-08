@@ -1,3 +1,6 @@
+# Copyright (C) 2026 Alberto Linares
+# SPDX-License-Identifier: GPL-3.0-or-later
+
 """Discovery of agents and roles a project already declares as files.
 
 Every supported convention uses the same shape: Markdown with YAML frontmatter

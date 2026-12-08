@@ -1,3 +1,6 @@
+# Copyright (C) 2026 Alberto Linares
+# SPDX-License-Identifier: GPL-3.0-or-later
+
 """The resume command: bring the pinned agents back, project by project.
 
 `torcha save` copied the pinned set out because a pin dies with its terminal.

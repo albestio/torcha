@@ -1,3 +1,6 @@
+# Copyright (C) 2026 Alberto Linares
+# SPDX-License-Identifier: GPL-3.0-or-later
+
 """Preflight: whether this machine has a Pi that can answer.
 
 Everything here asks Pi, or reads what Pi wrote, instead of guessing:

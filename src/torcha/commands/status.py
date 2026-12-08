@@ -1,3 +1,6 @@
+# Copyright (C) 2026 Alberto Linares
+# SPDX-License-Identifier: GPL-3.0-or-later
+
 """The status command: compare the registry with what Herdr reports.
 
 It rules on divergence: a role whose space, tab, terminal or pid no longer

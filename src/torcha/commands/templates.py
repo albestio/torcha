@@ -1,3 +1,6 @@
+# Copyright (C) 2026 Alberto Linares
+# SPDX-License-Identifier: GPL-3.0-or-later
+
 """The templates command: list the team shapes torcha ships with."""
 
 from __future__ import annotations

@@ -1,3 +1,6 @@
+# Copyright (C) 2026 Alberto Linares
+# SPDX-License-Identifier: GPL-3.0-or-later
+
 """The handoff document: contract, validation and storage.
 
 A handoff is the operational state of one role at one moment. It is a file, not a

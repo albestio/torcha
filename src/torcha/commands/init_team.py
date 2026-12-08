@@ -1,3 +1,6 @@
+# Copyright (C) 2026 Alberto Linares
+# SPDX-License-Identifier: GPL-3.0-or-later
+
 """The team helpers of `init`: what is on screen, what is pending, what to ignore."""
 
 from __future__ import annotations

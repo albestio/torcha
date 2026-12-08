@@ -1,3 +1,6 @@
+# Copyright (C) 2026 Alberto Linares
+# SPDX-License-Identifier: GPL-3.0-or-later
+
 """Inspection of the live Herdr workspace: which tabs already run an agent.
 
 A tab that a human renamed and that has a coding agent running is evidence of

@@ -1,3 +1,6 @@
+# Copyright (C) 2026 Alberto Linares
+# SPDX-License-Identifier: GPL-3.0-or-later
+
 """The team's state, decided once: what a role is right now.
 
 This is the domain layer the commands share. `Snapshot` is the world as one run

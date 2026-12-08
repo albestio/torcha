@@ -1,3 +1,6 @@
+# Copyright (C) 2026 Alberto Linares
+# SPDX-License-Identifier: GPL-3.0-or-later
+
 """Bootstrap prompts handed to every Pi session."""
 
 from __future__ import annotations

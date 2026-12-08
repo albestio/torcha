@@ -1,3 +1,6 @@
+# Copyright (C) 2026 Alberto Linares
+# SPDX-License-Identifier: GPL-3.0-or-later
+
 """The recover command: ask a running agent to catch up, without replacing it.
 
 A parked or long-idle role needs to catch up on the world, not to be replaced.

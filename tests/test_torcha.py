@@ -1,3 +1,6 @@
+# Copyright (C) 2026 Alberto Linares
+# SPDX-License-Identifier: GPL-3.0-or-later
+
 """Tests for src/torcha.py.
 
 The suite never talks to a real Herdr window. A fake `herdr-app` is placed on
