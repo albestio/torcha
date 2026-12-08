@@ -1387,7 +1387,7 @@ def test_the_tab_running_the_interview_is_never_a_role(project, monkeypatch):
 
 
 def test_the_skeleton_takes_every_named_tab_with_or_without_an_agent(project):
-    """The team is what is on screen; `has_agent` decides who can be asked."""
+    """The team is what is on screen; `claims_agent` decides who can be asked."""
     folder = str(project.root)
     space = {"id": "sp01", "name": "proj", "folder": folder, "active": True,
              "tabs": [role_tab(1, "Senior Orchestrator", folder),
@@ -1853,6 +1853,136 @@ def test_choosing_start_closes_and_reopens_each_named_tab_without_an_agent(
         in out
     assert "Tester: the tab was closed and the new one could not be created." \
         in captured.err
+
+
+# --- the offer closes what the verdict says, not what the claim says --------
+
+
+def _foreground(tab: dict, argv: list[str]) -> dict:
+    """The process in that terminal's foreground, kept apart from the claim.
+
+    `app` is what the workspace says over OSC 7501 and `fg_argv` is what the
+    program in the foreground actually is (see `FAKE_HC`): a test says the two
+    apart on purpose, and the default derivation keeps every other fixture
+    meaning what it meant.
+    """
+    tab["terminals"][0]["fg_argv"] = list(argv)
+    return tab
+
+
+def _interactive(project, monkeypatch) -> None:
+    monkeypatch.setattr(project.module.init_module.sys.stdin, "isatty",
+                        lambda: True)
+    monkeypatch.setattr(project.module.init_module.sys.stdout, "isatty",
+                        lambda: True)
+
+
+def test_a_claim_of_pi_over_a_shell_is_not_closed_by_the_offer(
+        project, monkeypatch, capsys):
+    """One tab, two answers, and the process decides which one closes (S1).
+
+    `app` is the workspace's claim (`tabcabin` reported `pi` over a `/usr/bin/bash`)
+    and the foreground is the process. This offer closes tabs, so it asks the
+    process: a claim that no foreground backs is reported, never acted on, and
+    the human reads why the tab stays where it is instead of finding it gone.
+    """
+    folder = str(project.root)
+    claimed = _foreground(role_tab(2, "Junior", folder), ["/usr/bin/bash"])
+    space = {"id": "sp01", "name": "proj", "folder": folder, "active": True,
+             "tabs": [role_tab(1, "Senior Orchestrator", folder),
+                      claimed,
+                      role_tab(3, "Tester", folder, app=None)]}
+    project.state.write_text(json.dumps({"spaces": [space], "calls": []}))
+    (project.root / ".torcha/agents.json").unlink()
+    _interactive(project, monkeypatch)
+    monkeypatch.setattr(project.module.init_module, "_run_interview",
+                        lambda path, exe: fill_the_roles(project) or 0)
+    project.answers[:] = ["1"]
+
+    assert project.module.init() == 0
+
+    # Only the tab whose two answers agree that no role runs there is closed.
+    assert [opts["id"] for opts in project.options_for("tab.close")] == ["tb-03"]
+    out = without_prefix(capsys.readouterr().out)
+    why = [line for line in out.splitlines()
+           if "Junior" in line and "left alone" in line]
+    assert len(why) == 1, out
+    assert "'pi'" in why[0]          # what the workspace claimed
+    assert "shell" in why[0]          # what the foreground showed instead
+
+
+def test_a_foreground_running_the_executable_keeps_the_tab_alive(
+        project, monkeypatch, capsys):
+    """Absence of a session id, or another one, is not a dead role (S2).
+
+    `start` leaves a tab alone when its foreground runs the configured
+    executable: a `pi` started by hand carries no `--session-id` and the argv
+    then says nothing about which conversation it holds. This offer closed
+    exactly that tab, so it decided the opposite of `start`. It now asks the
+    same question, and the two tabs here are the two states it must not close.
+    """
+    folder, recorded = str(project.root), SESSION
+    other = "77777777-7777-4777-8777-777777777777"
+    entry = {"name": "Orquestador", "tab_id": "tb-01", "terminal_id": "t-01",
+             "pane_id": "p-01", "app": None, "pid": None, "session_id": recorded}
+    write_registry(project, tabs={
+        "orchestrator": entry,
+        "worker_1": dict(entry, name="Worker 1", tab_id="tb-02",
+                         terminal_id="t-02", pane_id="p-02")})
+    (project.root / ".torcha/agents.json").write_text(json.dumps({
+        "pi": {"executable": "pi", "bootstrap": "greet"},
+        "tabs": [dict(TABS[0], role="", instructions=""),
+                 dict(TABS[1], role="", instructions="")]}))
+    space = {"id": "sp01", "name": "proj", "folder": folder, "active": True,
+             "tabs": [_foreground(role_tab(1, "Orquestador", folder, app=None),
+                                   ["pi"]),
+                      _foreground(role_tab(2, "Worker 1", folder, app=None),
+                                  ["pi", "--session-id", other])]}
+    project.state.write_text(json.dumps({"spaces": [space], "calls": []}))
+    _interactive(project, monkeypatch)
+    monkeypatch.setattr(project.module.init_module, "_run_interview",
+                        lambda path, exe: fill_the_roles(project) or 0)
+    project.answers[:] = ["1"]
+
+    assert project.module.init() == 0
+
+    assert project.options_for("tab.close") == []
+    out = without_prefix(capsys.readouterr().out)
+    # There is nothing to offer, so there is no question: the two tabs are named
+    # with the evidence that keeps them, not closed and not called pending.
+    assert "Choose 1 start / 2 later" not in out
+    assert "no agent running" not in out
+    hand_started = [line for line in out.splitlines() if "Orquestador:" in line]
+    assert hand_started and "left alone" in hand_started[0]
+    moved = [line for line in out.splitlines() if "Worker 1:" in line]
+    assert moved and "the session changed" in moved[0]
+
+
+def test_the_reporting_loops_still_answer_from_the_claim(project, capsys):
+    """The claim is a report, and `proposal_from_live` is a report (S1, preserve).
+
+    The offer decides, so it pays for the process; the proposal and the note
+    about named tabs with no agent running only say what the workspace says, and
+    they say exactly what they said before the verdict reached the offer. Neither
+    buys a read of any terminal, and the order of the proposal is the claim's.
+    """
+    folder = str(project.root)
+    space = {"id": "sp01", "name": "proj", "folder": folder, "active": True,
+             "tabs": [role_tab(1, "Senior Orchestrator", folder),
+                      _foreground(role_tab(2, "Junior", folder),
+                                  ["/usr/bin/bash"]),
+                      role_tab(3, "Tester", folder, app=None)]}
+    project.state.write_text(json.dumps({"spaces": [space], "calls": []}))
+    live = project.module.live
+    tabs = live.inspect_space(space, [])
+
+    assert [tab["name"] for tab in live.proposal_from_live(tabs)] == [
+        "Orchestrator", "Junior", "Tester"]
+    assert [tab.name for tab in live.report_tabs_without_agent(tabs)] == [
+        "Tester"]
+    assert project.read_state().get("hc_calls") in (None, [])
+    assert "Named tab(s) with no agent running: Tester." \
+        in capsys.readouterr().err
 
 
 JUNIOR_SESSION = "44444444-4444-4444-8444-444444444444"

@@ -592,7 +592,7 @@ def test_inspect_space_classifies_renamed_tabs_with_agents(project):
     tabs = project.module.live.inspect_space(live_space(str(project.root)), candidates)
 
     assert [tab.renamed for tab in tabs] == [True, True, False]
-    assert [tab.has_agent for tab in tabs] == [True, True, False]
+    assert [tab.claims_agent for tab in tabs] == [True, True, False]
     assert tabs[0].candidate.key == "job_senior"
     assert tabs[1].candidate.key == "job_scout"
     assert tabs[2].candidate is None

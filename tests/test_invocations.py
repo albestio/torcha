@@ -12,11 +12,20 @@ reviewed fact, not an unremarked slowdown.
 
 The rule they encode: one read of the workspace per run, and herdr-core asked
 once per terminal rather than once per role.
+
+One command had no row here because its decision bought nothing: the offer
+`init` makes before the interview read `app`, the workspace's claim, and closed
+tabs on it, so it paid no `hc get` and reached the opposite verdict `torcha
+start` reaches about the same tab. Its row is the last test: the decision now
+buys the verdict, and it pays one read per named role tab.
 """
+
+import json
 
 import pytest
 
-from support import live_tab, notice_sends, seed_live, team_registry, write_registry
+from support import (TABS, live_tab, notice_sends, role_tab, seed_live,
+                     team_registry, write_registry)
 
 ROLES = {
     "orchestrator": {"name": "Orquestador", "tab_id": "tb1", "terminal_id": "t1",
@@ -115,3 +124,37 @@ def test_the_orchestrator_notice_reads_its_terminal_once(project, monkeypatch,
     # Before this collapse the same run read t2 three times and t1 three times.
     assert _get_calls(project) == ["t2", "t2", "t1"]
     assert _get_calls(project).count("t1") == 1
+
+
+def test_the_call_up_decision_pays_one_get_per_role_tab(project):
+    """The offer's decision, measured: one `hc get` per role tab and no more.
+
+    Before this change the offer decided from the workspace's claim and read no
+    terminal at all: this fixture paid zero `hc get` to decide which of its two
+    tabs to close, and then destroyed whichever tab claimed nothing. The claim is
+    not the verdict, so the decision buys the verdict, and the price is one read
+    per named role tab -- the shape `status` already has (one per terminal, never
+    one per role, never one per tab offered).
+
+    The tab that *claims* an agent is read too: without that read the run cannot
+    tell a tab that is really running from one whose claim covers a bare shell,
+    and telling those two apart is the whole point of asking.
+    """
+    folder = str(project.root)
+    config = {"pi": {"executable": "pi", "bootstrap": "greet"},
+              "tabs": [dict(TABS[0], role="", instructions=""),
+                       dict(TABS[1], role="", instructions="")]}
+    (project.root / ".torcha/agents.json").write_text(json.dumps(config))
+    space = {"id": "sp01", "name": "proj", "folder": folder, "active": True,
+             "tabs": [role_tab(1, "Orquestador", folder),
+                      role_tab(2, "Worker 1", folder, app=None)]}
+    project.state.write_text(json.dumps({"spaces": [space], "calls": []}))
+    tabs = project.module.live.inspect_space(space, [])
+
+    closable = project.module.init_launch._closable_roles(
+        config["tabs"], tabs, None, config)
+
+    # One tab is closeable, and both were read: the offered one for the decision,
+    # the claimed one so the claim could be contradicted.
+    assert [item["key"] for item, _tab in closable] == ["worker_1"]
+    assert _get_calls(project) == ["t-01", "t-02"]

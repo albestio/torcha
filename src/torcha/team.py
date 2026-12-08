@@ -48,12 +48,20 @@ second decision about a terminal's foreground. The `--session-id` parser lives
 here, beside the rule that obeys it, because which session a foreground runs is
 the verdict's question and `herdr.py` reads the answer without owning it.
 
-A known second truth, left standing on purpose: `live.LiveTab.has_agent` still
-answers `bool(app)` for the discovery and proposal loops. Routing those through
-the foreground would put an `hc get` inside a loop over every live tab, which is
-the multiplication the snapshot's memo exists to prevent. T5 closes it, when
-those loops share this snapshot instead of each buying its own reads; until then
-`has_agent` says "the workspace claims an agent" and decides no role's state.
+`role_state` is that rule applied to a tab the registry recorded; the half of it
+a terminal's foreground decides is `foreground_state`, which is public because a
+command that is about to close a tab must ask the same question `status` asks --
+`init` decides whether to destroy a tab before any registry entry describes it,
+and composing its own answer there is how two commands came to hold opposite
+verdicts about one tab.
+
+The claim is not the verdict: `live.LiveTab.claims_agent` is `bool(app)`, the
+fact the workspace announces over OSC 7501, and every loop in `live.py` reports
+it because routing those through the foreground would put an `hc get` inside a
+loop over every live tab. A report may be a claim. A decision may not, so
+`herdr.wait_for_agent` and `foreground_state` are the same rule read two ways --
+one polls a world that is changing, the other answers from the memo `Snapshot`
+paid for once -- and nothing closes, creates or fails a tab from the claim.
 """
 
 from __future__ import annotations
@@ -314,28 +322,22 @@ def session_changed(entry: dict[str, Any], foregrounds: Foregrounds,
     return f"the session changed: {recorded} → {running}"
 
 
-def role_state(entry: dict[str, Any], snapshot: Snapshot) -> tuple[str, str]:
-    """What this role is right now, and the sentence that says why.
+def foreground_state(entry: dict[str, Any], foregrounds: Foregrounds,
+                     terminal_id: str | None) -> tuple[str, str]:
+    """What one terminal's foreground says about the role it is meant to run.
 
-    The one verdict: `status` rules on it and `ls` reports it unchanged, so both
-    always agree about what a state means. It reads the program in the terminal's
-    foreground, the `--session-id` it carries and the pid herdr-core reports. It
-    does not read `app`: that is the workspace's claim about a tab, and a claim
-    is not a process.
+    The half of the verdict that is about a process, and the whole of it for a
+    caller that has no registry entry to compare against: `init` decides whether
+    to close a tab before that tab was ever adopted, and it has to ask this or it
+    closes a tab `torcha start` calls "already running".
+
+    `ALIVE` is the executable **and** the conversation, never the executable
+    alone: `session_changed` is what tells a resumed conversation from another
+    one. `UNKNOWN` is a terminal whose foreground nobody can read -- a missing
+    answer, never a verdict, so a caller that destroys things reads it as "do not".
+    The pid a registry recorded is not compared here: a new pid is the same role
+    running again, and only `role_state` reports it as a divergence.
     """
-    if snapshot.space is None:
-        return RoleState.MISSING, "the space no longer exists"
-
-    tab = snapshot.tab(entry.get("tab_id"))
-    if tab is None:
-        return RoleState.MISSING, "the tab no longer exists"
-
-    terminal_id = entry.get("terminal_id")
-    terminal = _find_terminal(tab, terminal_id)
-    if terminal is None:
-        return RoleState.MISSING, "the terminal no longer exists"
-
-    foregrounds = snapshot.foregrounds
     argv = foregrounds.argv(terminal_id)
     if not argv:
         # The terminal is there, but neither herdr-core nor the workspace names
@@ -356,11 +358,44 @@ def role_state(entry: dict[str, Any], snapshot: Snapshot) -> tuple[str, str]:
         return RoleState.MOVED, changed
 
     live = foregrounds.pid(terminal_id)
+    return RoleState.ALIVE, f"pid {live}" if live else "no pid"
+
+
+def role_state(entry: dict[str, Any], snapshot: Snapshot) -> tuple[str, str]:
+    """What this role is right now, and the sentence that says why.
+
+    The one verdict: `status` rules on it, `ls` reports it unchanged and
+    `inspect` shows it, so all of them always agree about what a state means. It
+    adds the three states a registry entry has and a foreground cannot -- a role
+    whose space, tab or terminal is gone is `missing`, whatever a process says --
+    and the `moved` a recorded pid different from the live one means.
+
+    It reads the program in the terminal's foreground, the `--session-id` it
+    carries and the pid herdr-core reports, through `foreground_state`. It does
+    not read `app`: that is the workspace's claim about a tab, and a claim is not
+    a process.
+    """
+    if snapshot.space is None:
+        return RoleState.MISSING, "the space no longer exists"
+
+    tab = snapshot.tab(entry.get("tab_id"))
+    if tab is None:
+        return RoleState.MISSING, "the tab no longer exists"
+
+    terminal_id = entry.get("terminal_id")
+    terminal = _find_terminal(tab, terminal_id)
+    if terminal is None:
+        return RoleState.MISSING, "the terminal no longer exists"
+
+    state, detail = foreground_state(entry, snapshot.foregrounds, terminal_id)
+    if state != RoleState.ALIVE:
+        return state, detail
+
+    live = snapshot.foregrounds.pid(terminal_id)
     recorded = entry.get("pid")
     if recorded and live and recorded != live:
         return RoleState.MOVED, f"the pid changed: {recorded} → {live}"
 
-    detail = f"pid {live}" if live else "no pid"
     renamed = tab_name(tab)
     if renamed and entry.get("name") and renamed != entry["name"]:
         detail += f", renamed to {renamed!r}"

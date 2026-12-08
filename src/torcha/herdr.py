@@ -189,10 +189,13 @@ def wait_for_agent(terminal: str, executable: str, timeout: float = 60.0,
                    interval: float = 1.0) -> bool:
     """Wait until the terminal's foreground is the configured agent.
 
-    The predicate is the domain's (`argv_runs` over the foreground), and it is
-    composed here instead of asked through `team.Foregrounds` because a wait is
-    about a world that is changing: it must buy a fresh read per attempt, where
-    the memo that keeps a team affordable would answer the first read for ever.
+    The same rule the verdict uses -- the executable in the terminal's
+    foreground (`argv_runs`, which `team.foreground_state` asks too), read the
+    other way: a wait is about a world that is changing, so it buys a fresh read
+    per attempt, where the memo that keeps a team affordable would answer the
+    first read for ever. Polling is a strategy, not a second truth: a caller that
+    has to decide about a tab that already exists asks `team.foreground_state`
+    and never this.
     """
     deadline = time.monotonic() + timeout
     while True:

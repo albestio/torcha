@@ -170,6 +170,29 @@ the default and touches nothing: the roles stay pending and the message that nam
 the way forward is printed, `torcha start <role> --recreate` and then `torcha init`
 again. A run whose stdin or stdout is not a terminal, and one with `--plain`, never
 asks; a closed terminal (Ctrl-D) takes the default, exactly like an empty answer.
+
+The list is the workspace's claim; the close is the verdict. `app` in
+`herdr-app ls` is what the program announced over OSC 7501, and it has been wrong
+in the field — a tab claimed `pi` over a `/usr/bin/bash` — so before anything is
+destroyed `init` reads the foreground of each named role tab, once, and closes a
+tab only when that read agrees no role runs there:
+
+```text
+Junior: the workspace claims 'pi' runs there, but no agent (shell); the tab is
+        left alone. Nothing is closed on a claim: run 'torcha start' to bring
+        the role back.
+Orquestador: the workspace claims no agent, but the foreground runs it (pid
+        1204); the tab is left alone.
+```
+
+The second line is the state `torcha start` calls "already running" and refuses
+to touch; `init` now refuses it too instead of closing the tab. A foreground that
+runs the executable with no `--session-id` is not dead either: a `pi` started by
+hand carries none, and absence is not evidence of another conversation. The price
+is one `hc get` per named role tab — the same shape `status` pays — and it is
+paid only where a close is possible. When nothing is left to close there is no
+question to ask, and the tabs are named with that evidence instead.
+
 The setup marker, a tab Herdr still names after its number and the tab
 running the command are never offered, closed or started.
 

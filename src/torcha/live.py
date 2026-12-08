@@ -5,7 +5,12 @@
 
 A tab that a human renamed and that has a coding agent running is evidence of
 the team the project is actually using, which is often more accurate than the
-files in the repository. This module only reports; it never decides.
+files in the repository. This module only reports; it never decides, and the one
+thing it says about a tab is what the workspace *claims*: `LiveTab.claims_agent`
+is `bool(app)`, the fact `herdr-app ls` repeats from OSC 7501, which on
+2026-12-02 claimed `pi` over a `/usr/bin/bash`. The verdict -- is this role
+alive? -- is `team.role_state` over a `team.Snapshot`, and a command that closes,
+creates or fails a tab asks that one instead.
 """
 
 from __future__ import annotations
@@ -42,7 +47,18 @@ class LiveTab:
     terminal_id: str | None = None
 
     @property
-    def has_agent(self) -> bool:
+    def claims_agent(self) -> bool:
+        """What the workspace claims about this tab: it says an agent runs here.
+
+        A claim, not a verdict. It comes from `app`, which `herdr-app ls`
+        repeats from what the program announced over OSC 7501, and a stale or
+        wrong announcement is exactly what this is: `tabcabin` claimed `pi`
+        over a `/usr/bin/bash`. Every loop in this module reports, so every
+        loop reads this; anything that closes, creates or counts a tab as a
+        failure asks the foreground instead (`team.Foregrounds` over one
+        `Snapshot`), or it closes a tab that `torcha start` calls "already
+        running".
+        """
         return bool(self.app)
 
 
@@ -106,7 +122,7 @@ def designate_orchestrator(tabs: list[LiveTab]) -> LiveTab | None:
     for tab in tabs:
         if tab.renamed and tab.candidate is not None and is_orchestrator(tab.candidate):
             return tab
-    live = [tab for tab in tabs if tab.has_agent]
+    live = [tab for tab in tabs if tab.claims_agent]
     if len(live) == 1:
         return live[0]
     return None
@@ -121,7 +137,7 @@ def active_named(tabs: list[LiveTab]) -> list[LiveTab]:
     This is the team in use: the one that will carry handoffs. Declared roles in
     files are a catalogue; these are the sessions someone opened on purpose.
     """
-    return [tab for tab in tabs if tab.renamed and tab.has_agent]
+    return [tab for tab in tabs if tab.renamed and tab.claims_agent]
 
 
 # The name `_mark_setup_tab` writes on the tab the interview runs in. It is a
@@ -178,7 +194,7 @@ def orchestrator_candidates(tabs: list[LiveTab], own_tab_id: str | None = None
     adopts it, with several the human chooses, and a bare shell is not a session.
     """
     return [tab for tab in tabs
-            if not tab.renamed and tab.has_agent
+            if not tab.renamed and tab.claims_agent
             and (own_tab_id is None or tab.tab_id != own_tab_id)]
 
 
@@ -192,7 +208,7 @@ def _cut_by_limit(ordered: list[LiveTab], limit: int, taken: int) -> list[LiveTa
     room = max(0, limit - taken)
     if len(ordered) <= room:
         return ordered
-    dropped = [tab for tab in ordered[room:] if tab.has_agent]
+    dropped = [tab for tab in ordered[room:] if tab.claims_agent]
     if dropped:
         note(f"The limit of {limit} tabs leaves out {len(dropped)} tab(s) with "
              f"an agent: {', '.join(tab.name for tab in dropped)}. Raise it with "
@@ -216,7 +232,7 @@ def report_tabs_without_agent(tabs: list[LiveTab], own_tab_id: str | None = None
     a second path stays silent unless it finds a tab nobody named yet. A caller
     that reaches the report once passes nothing and always prints.
     """
-    idle = [tab for tab in role_tabs(tabs, own_tab_id) if not tab.has_agent]
+    idle = [tab for tab in role_tabs(tabs, own_tab_id) if not tab.claims_agent]
     if seen is None:
         fresh = idle
     else:
@@ -267,7 +283,7 @@ def outside_team(tabs: list[LiveTab], declared: list[dict],
     subject, and describing it twice in one run would train the human to ignore
     both lines. This is a report; nothing is written.
     """
-    members = [tab for tab in role_tabs(tabs, own_tab_id) if tab.has_agent]
+    members = [tab for tab in role_tabs(tabs, own_tab_id) if tab.claims_agent]
     if not members:
         return []
     namespace = repeated_prefixes([tab.name for tab in members])
@@ -303,8 +319,8 @@ def proposal_from_live(tabs: list[LiveTab], max_tabs: int = MAX_TABS,
     main = designate_orchestrator(members)
     namespace = repeated_prefixes([tab.name for tab in members])
     rest = [tab for tab in members if tab is not main]
-    ordered = [tab for tab in rest if tab.has_agent] \
-        + [tab for tab in rest if not tab.has_agent]
+    ordered = [tab for tab in rest if tab.claims_agent] \
+        + [tab for tab in rest if not tab.claims_agent]
 
     result: list[dict[str, str]] = []
     taken: set[str] = {"orchestrator"}
@@ -336,9 +352,9 @@ def skeleton_from_live(tabs: list[LiveTab], max_tabs: int = MAX_TABS,
     are derived from the role the name expresses.
 
     Every named tab is a role of the team, whether or not an agent is running in
-    it right now: `has_agent` answers who can be interviewed today, not who is
-    on the team. A tab the human named and left on a shell is the normal state
-    before the first run, and dropping it is how a freshly created tab was
+    it right now: `claims_agent` answers who can be interviewed today, not who
+    is on the team. A tab the human named and left on a shell is the normal
+    state before the first run, and dropping it is how a freshly created tab was
     ignored; `init` offers to bring its agent up before the interview. The setup
     marker and the tab running the command are never roles.
     """
