@@ -7,7 +7,6 @@ from __future__ import annotations
 
 import json
 import time
-import uuid
 from pathlib import Path
 
 from .. import project
@@ -24,7 +23,7 @@ from ..herdr import (OpeningFailure, agent_state, open_role_tab, send_text,
                      terminal_pid, run_app, wait_for_agent)
 from ..output import log, note
 from ..registry import load_registry, save_registry
-from ..team import Foregrounds, runs_inside
+from ..team import Foregrounds, runs_inside, session_to_launch
 # La edad de un handoff se dice igual aquí y en `status`: una sola redacción.
 from .status import _age_seconds as handoff_age_seconds
 from .status import _age_text as handoff_age_text
@@ -244,7 +243,11 @@ def _swap(key: str, entry: dict, config: dict, registry: dict, timeout: float,
     write_bootstrap_files([item], "recover")
     entry[RECORDED_MODE_FIELD] = "recover"
     log(f"{key}: bootstrap rendered in 'recover' mode for the successor")
-    session_id = str(uuid.uuid4())
+    # A swap exists to replace the conversation, so it asks the one session rule
+    # for a new one instead of minting an id beside it: `fresh=True` is the rule's
+    # own word for "start another", and a second way to make an id is how the
+    # session policy drifts.
+    session_id = session_to_launch(None, fresh=True).session_id
     # No hay `argv` nulo que tratar aquí: `pi_argv` devuelve None solo con el modo
     # `none`, y esa es la condición que acaba de devolver el rechazo.
     argv = pi_argv(config, item, session_id)

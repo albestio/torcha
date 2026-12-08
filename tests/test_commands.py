@@ -4091,6 +4091,19 @@ def test_plain_help_states_the_refusal_the_run_actually_makes(project):
     assert (project.root / ".torcha" / "agents.json").read_text() == before
 
 
+def test_a_swap_asks_the_session_rule_instead_of_minting_its_own_id(project):
+    """A swap replaces the conversation, so it asks the one rule for a fresh one.
+
+    The swap called `uuid.uuid4()` beside `session_to_launch`, which is how a second
+    session policy starts. The proof is structural, the same way the launch path is
+    pinned: the module reaches the rule and no longer owns a way to mint an id.
+    """
+    command = project.module.handoff_command
+
+    assert command.session_to_launch is project.module.team.session_to_launch
+    assert "uuid" not in vars(command), sorted(vars(command))
+
+
 def test_handoff_alone_prints_its_own_help_not_the_root_help(project):
     """`torcha handoff` on its own used to print the root parser's help.
 
