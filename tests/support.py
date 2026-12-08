@@ -439,7 +439,6 @@ def load_modules():
     import torcha.commands.init
     import torcha.commands.init_launch
     import torcha.commands.inspect
-    import torcha.commands.ls
     import torcha.commands.migrate
     import torcha.commands.recover
     import torcha.commands.rename
@@ -484,7 +483,6 @@ def load_modules():
         init_module=torcha.commands.init,
         init_launch=torcha.commands.init_launch,
         migrate_module=torcha.commands.migrate,
-        ls=torcha.commands.ls.ls,
         status=torcha.commands.status.status,
         handoff=torcha.handoff,
         handoff_command=torcha.commands.handoff,
@@ -1481,7 +1479,26 @@ def make_tab(module, name, app=None, candidate=None):
                                candidate=candidate)
 
 
-def ls_registry_tabs():
+def declare(project, *keys):
+    """`agents.json` declaring exactly these roles of the team fixture (TABS).
+
+    `status` answers for the team the configuration declares *and* the registry
+    records, so a fixture whose file declares five roles while one is registered
+    is a project the three sources disagree about: the command reports four
+    `not adopted` roles and exits 1, which is not what those tests are about. A
+    test about one role declares one role.
+    """
+    known = {tab["key"]: tab for tab in TABS}
+    unknown = [key for key in keys if key not in known]
+    assert not unknown, f"no such role in the team fixture: {unknown}"
+    path = project.root / ".torcha" / "agents.json"
+    config = json.loads(path.read_text())
+    config["tabs"] = [dict(known[key]) for key in keys]
+    path.write_text(json.dumps(config))
+    return config
+
+
+def status_registry_tabs():
     """Four of the five declared roles adopted, each in a different state."""
     return {
         "orchestrator": {"name": "Orquestador", "tab_id": "tb1",
@@ -1499,7 +1516,7 @@ def ls_registry_tabs():
     }
 
 
-def ls_live_tabs():
+def status_live_tabs():
     """The live world the five-state table reads: each tab runs what was recorded.
 
     The two tabs whose foreground the table rules on carry the recorded
@@ -1514,10 +1531,14 @@ def ls_live_tabs():
                      session="03c3c3c3-3333-4333")]
 
 
-def ls_rows(stdout):
-    """The role lines, without the `[torcha] ` prefix and keeping the padding."""
+def status_rows(stdout):
+    """The role lines, without the `[torcha] ` prefix and keeping the padding.
+
+    The detail lines under a role are indented further, so a line whose first
+    character after the two-space indent is another space is not a role.
+    """
     return [line[len("[torcha] "):] for line in stdout.splitlines()
-            if line.startswith("[torcha]   ")]
+            if line.startswith("[torcha]   ") and line[11:12] != " "]
 
 
 def recover_registry(project):

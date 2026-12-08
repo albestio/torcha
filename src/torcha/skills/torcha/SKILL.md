@@ -103,8 +103,7 @@ command runs there, you are still the session holding the role.
 
 | Command | What it answers |
 | --- | --- |
-| `torcha ls` | the declared team and the state of each role |
-| `torcha status` | per role: newest handoff, its drift against the repository, tokens of the last turn |
+| `torcha status` | the declared team, the registry and the workspace, with the state of each role, the newest handoff, its drift against the repository and the tokens of the last turn — plus any role declared and never adopted, and any registered role the configuration dropped |
 | `torcha handoff validate <path>` | whether a handoff document is acceptable |
 
 Every other command — `init`, `start`, `recover`, `handoff run` — belongs to the

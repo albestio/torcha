@@ -29,8 +29,7 @@ covers only what a command prints.
 | `torcha init --json` | only when the run reaches its last step | no |
 | `torcha discover --json` | always, once the command itself reaches its print | no (it only returns 0; a failure earlier is exit 1 with no payload) |
 | `torcha discover` (no flag) | only when there is a proposal | no |
-| `torcha status --json` | always, once the registry and `herdr-app ls` were read | yes |
-| `torcha ls --json` | always, once `agents.json` was read | yes |
+| `torcha status --json` | always, once the registry, `agents.json` and `herdr-app ls` were read | yes |
 | `torcha doctor --json` | always | yes |
 | `torcha inspect --json` | always, once the model was built — it is built before any socket | no (no `agents.json` is exit 1 with nothing on stdout) |
 | `torcha templates --json` | only when at least one template was found | no |
@@ -38,7 +37,7 @@ covers only what a command prints.
 | `torcha resume --json` | always, once the snapshot was read | yes (the payload is the report of a run that could not bring everything back) |
 | `torcha handoff validate --json` | always, once the file was read | yes |
 
-`--json` is **not** a global flag. It exists on exactly those ten command
+`--json` is **not** a global flag. It exists on exactly those nine command
 lines. `torcha --json discover`, `torcha start --json`, `torcha handoff run
 --json`, `torcha rename --json`, `torcha recover --json` and `torcha migrate
 --json` are argparse usage errors: stderr, exit code 2, nothing executed, no
@@ -89,12 +88,13 @@ the content is a verdict or a list of complaints.
 | Exit | Meaning for a JSON consumer |
 | --- | --- |
 | 0 | The payload was produced and nothing is wrong by that command's own rule. |
-| 1 | The payload may be present and it is the finding: roles diverged (`status`), the registry or `herdr-app` could not be read (`ls`), a check failed (`doctor`), the handoff is invalid (`handoff validate`). Or there is no payload at all because the run was refused (see below). |
+| 1 | The payload may be present and it is the finding: the team diverged (`status`), a check failed (`doctor`), the handoff is invalid (`handoff validate`). Or there is no payload at all because the run was refused (see below). |
 | 2 | argparse: bad flag, bad value, unknown subcommand. No payload, nothing executed. |
 
-`status` exits 1 when any registered role is `missing` or `moved` — not when one
-is `down`. `ls` exits 1 when the registry or `herdr-app ls` could not be read.
-`doctor` exits 1 when any check is `fail`; a `warn` is still 0. `handoff
+`status` exits 1 when the configuration, the registry and the workspace
+disagree about a role — one is `not adopted`, one is left in the registry after
+`agents.json` dropped it, or one is `missing` or `moved` — not when one is
+`down`. `doctor` exits 1 when any check is `fail`; a `warn` is still 0. `handoff
 validate` exits 1 when `problems` is non-empty. `init`, `discover` and
 `templates` never print a payload together with a non-zero exit: on a non-zero
 exit they print nothing.
@@ -114,10 +114,9 @@ Nothing reaches stdout. This is the normal outcome for:
   it, but only if this run had already written one;
 - `discover`: `herdr-app ls` not running or not returning JSON, or an invalid
   `max_tabs` in `agents.json`;
-- `status`: `load_registry()` or `herdr-app ls` raising — unlike `ls`, `status`
-  has no in-band `errors` field and simply fails;
-- `ls`: an `agents.json` the loader rejects (the file is read before the error
-  collection starts);
+- `status`: `load_registry()`, `herdr-app ls` or `agents.json` raising — this
+  command has no in-band `errors` field and simply fails. A project with no
+  `agents.json` is not a refusal: the registry is reported alone;
 - `templates`: no template file was found (note on stderr, exit 1);
 - `resume`: nothing lives at the snapshot path, the file is not JSON, or it is
   a JSON object with no `entries` list — the three ways a file is not the one
@@ -174,7 +173,7 @@ the command, and any tab the team already accounts for — by id or by name.
 
 What the payload does **not** contain: the team that was written, the ids of the
 tabs torcha created, the registry path, or the `space_id` of a space it did not
-touch. Read `.torcha/agents.json`, or `torcha ls --json`, for the resulting team.
+touch. Read `.torcha/agents.json`, or `torcha status --json`, for the resulting team.
 
 ```json
 {
@@ -342,24 +341,30 @@ stdout is not a failure here.
 
 ## `torcha status --json`
 
-3 top-level fields. This command reads the **registry**, not `agents.json`: a role
-declared in the file but never adopted has no registry entry and does not appear
-here at all. That is `ls`'s subject.
+5 top-level fields. One command answers for the three sources that describe the
+team — `agents.json`, `registry.json` and Herdr — so this payload carries the
+declared team and the live tabs outside it as well as the verdict.
 
 | Field | Type | Meaning |
 | --- | --- | --- |
 | `registry` | object | 2 fields: `status` (string\|null) — the registry's own state, one of `initializing`, `ready`, `partial`, or `null` when the file carries none; and `space_id` (string\|null) — the space the registry recorded. The registry's `error` string is **not** in the payload even when `status` is `partial`; `doctor --json` and the text report are where it is readable. |
-| `roles` | array of object | One entry per registered role, in the registry's insertion order (which follows `agents.json` as it was when `init` wrote it). |
-| `summary` | object | 3 fields: `total` (integer) — the number of registered roles, `alive` (integer) — how many are `alive`, and `diverged` (boolean) — whether any role is `missing` or `moved`, which is exactly the condition for exit code 1. |
+| `space` | object\|null | 2 fields: `id` (string\|null) and `name` (string\|null), as `herdr-app` reports them. `null` when the registry's recorded space is not among the live spaces — a deleted space, or a registry that records none. |
+| `roles` | array of object | The team, in one list: one entry per role `agents.json` declares, in declaration order, then one entry per role the registry still records that the file no longer declares (in the registry's order). |
+| `undeclared` | array of object | Live tabs that a human would count as the team and that neither source accounts for. |
+| `summary` | object | 5 fields, always all five: `total` (integer) — the number of roles the registry records; `declared` (integer\|null) — how many roles `agents.json` declares, `null` when there is no file; `adopted` (integer\|null) — how many of those the registry records a tab for, same nullability; `alive` (integer) — how many reported roles are `alive`; and `diverged` (boolean) — whether the three sources disagree about a role, which is exactly the condition for exit code 1. |
 
-Each `roles` entry has 7 fields:
+Each `roles` entry has 11 fields:
 
 | Field | Type | Meaning |
 | --- | --- | --- |
-| `role` | string | The registry key. (Note: `ls` calls the same value `key`.) |
-| `name` | string\|null | The tab name the registry recorded. |
-| `state` | string | One of `alive`, `down`, `missing`, `moved`, `unknown`. `alive` means the foreground runs the configured executable **and** the `--session-id` that program carries is the session the registry recorded; a registry entry with no recorded session has nothing to compare, so the executable alone decides. `down` is information, not divergence: the terminal exists and its foreground is not the configured executable (a shell, or another program). `missing` covers a space, tab or terminal that no longer exists; `moved` an alive terminal that is not what the registry recorded — a foreground carrying another `--session-id`, or none at all, while the registry has one, or a pid that changed; `unknown` means the verdict could not be taken, because herdr-core did not report the terminal's foreground process. |
-| `detail` | string | The sentence behind the state: `pid 1234`, `no pid`, `no agent (shell)` — or `no agent (<program>)` when the foreground is another program, such as `no agent (vim)` —, `the space no longer exists`, `the tab no longer exists`, `the terminal no longer exists`, `the foreground process could not be read`, `the session changed: <recorded> → <running>` (only when the foreground's argv carries a session id that differs; an absent id is no evidence and is never reported), or `the pid changed: 1234 → 5678` possibly followed by `, renamed to 'X'`. |
+| `role` | string | The role key: the key in `agents.json` when it declares the role, else the key the registry recorded. |
+| `name` | string\|null | The tab name the registry recorded, or the name `agents.json` declares when the registry records no tab for the role. |
+| `terminal` | string\|null | The terminal id the **registry** recorded, `null` when the role was never adopted. It is not checked against the live workspace here: a stale terminal id stays visible and the `state` says `missing`. |
+| `state` | string | One of `alive`, `down`, `missing`, `moved`, `not adopted`, `unknown`. `alive` means the foreground runs the configured executable **and** the `--session-id` that program carries is the session the registry recorded; a registry entry with no recorded session has nothing to compare, so the executable alone decides. `down` is information, not divergence: the terminal exists and its foreground is not the configured executable (a shell, or another program). `missing` covers a space, tab or terminal that no longer exists; `moved` an alive terminal that is not what the registry recorded — a foreground carrying another `--session-id`, or none at all, while the registry has one, or a pid that changed; `not adopted` a role `agents.json` declares and the registry records no tab for; `unknown` means the verdict could not be taken, because herdr-core did not report the terminal's foreground process. |
+| `detail` | string | The sentence behind the state: `pid 1234`, `no pid`, `no agent (shell)` — or `no agent (<program>)` when the foreground is another program, such as `no agent (vim)` —, `no tab in the registry` for `not adopted`, `the space no longer exists`, `the tab no longer exists`, `the terminal no longer exists`, `the foreground process could not be read`, `the session changed: <recorded> → <running>` (only when the foreground's argv carries a session id that differs; an absent id is no evidence and is never reported), or `the pid changed: 1234 → 5678` possibly followed by `, renamed to 'X'`. |
+| `session` | string\|null | The first eight characters of the recorded Pi session id, for a line width. |
+| `session_id` | string\|null | The full recorded Pi session id, `null` when the registry holds none or holds a non-string. |
+| `declared` | boolean\|null | Whether `agents.json` still declares the role. `false` is the role the file dropped and the registry keeps: it is **not** a state, it is where the role stands in the configuration, and it is one of the divergences that make the command exit 1. `null` when there is no `agents.json` to compare with. |
 | `handoff` | object | The newest handoff of the role. Always 10 fields, always present. |
 | `drift` | object | How far the repository has moved since that handoff. Always 6 fields, always present. |
 | `usage` | object | The tokens of the role's last turn. Always 7 fields, always present. |
@@ -402,20 +407,37 @@ be measured", never zero:
 | `context_window` | integer\|null | The role's own presence record (`contextWindow`) when the transcript has one for this session, else the model's `contextWindow` from Pi's catalogue. `null` when neither states it. This is a size, never a divisor for a percentage. |
 | `percent` | integer 0–100\|null | The percentage Pi itself wrote in this session's own presence record, or `null`. It is never derived: `total_tokens` divided by a window from the catalogue is a bill, not an occupancy, so no percentage Pi did not state is printed. |
 | `detail` | string | The sentence. Without a Pi percentage it says what the number is — `176,283 tokens on the last turn · model demo-model · no percentage stated by Pi for this session` — and names the cache re-read when the usage block carries it above zero: `865,487 tokens on the last turn · 861,184 of them cache re-read · model deepseek-v4.1-flash · no percentage stated by Pi for this session`. With a Pi percentage it is `176,283 tokens on the last turn · model deepseek-v4.1-flash · about 47% of a 1,000,000-token window`. It can also be one of the honest refusals (`no session id in the registry: the tokens are unknown`, `no transcript for session 3f2a91cc: the tokens are unknown`, `no message of the transcript carries a usage block: the tokens are unknown`); `model unknown` and `window 1,000,000 tokens as Pi states it` join the sentence when those are what the transcript says. |
+`undeclared` entries have 4 fields:
 
-None of the three blocks can fail the command. A missing handoff, session id,
-transcript, window or git answer is stated per role and the exit code
-depends only on divergence.
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `name` | string | The live tab name. |
+| `tab_id` | string\|null | Herdr's tab id. |
+| `terminal_id` | string\|null | The id of the tab's first terminal. |
+| `app` | string\|null | The agent Herdr detected. **`null` is possible here** — a named tab where no agent runs is still undeclared; `init`'s `outside_team` excludes exactly those, so the same idea has different nullability in the two payloads. |
+
+The exclusions are the shared role predicate (setup tab, bare numeric name, the
+tab running the command) plus any tab the team already accounts for by id or
+name. Empty when there is no space to inspect.
+
+None of the `handoff`, `drift`, `usage` or `undeclared` blocks can fail the
+command. A missing handoff, session id, transcript, window or git answer is
+stated per role, and the exit code depends only on divergence.
 
 ```json
 {
   "registry": { "status": "ready", "space_id": "sp01" },
+  "space": { "id": "sp01", "name": "career-ops" },
   "roles": [
     {
       "role": "orchestrator",
       "name": "Orquestador",
+      "terminal": "t-01",
       "state": "alive",
       "detail": "pid 500",
+      "session": "3f2a91cc",
+      "session_id": "3f2a91cc-7b21-4a8e-9c11-5d0b2a1e77fe",
+      "declared": true,
       "handoff": {
         "present": true,
         "path": "/home/ana/projects/career-ops/.torcha/handoffs/…/20261125T101500Z-22222222.json",
@@ -445,97 +467,61 @@ depends only on divergence.
         "percent": null,
         "detail": "176,283 tokens on the last turn · model demo-model · no percentage stated by Pi for this session"
       }
-    }
-  ],
-  "summary": { "total": 1, "alive": 1, "diverged": false }
-}
-```
-
-## `torcha ls --json`
-
-Its `roles` and `undeclared` lists are what `status` cannot produce: the declared
-team against the live workspace, including the roles that never entered the
-registry.
-
-| Field | Type | Meaning |
-| --- | --- | --- |
-| `space` | object\|null | 2 fields: `id` (string\|null) and `name` (string\|null), as `herdr-app` reports them. `null` when the registry's recorded space is not among the live spaces — a deleted space, a registry that could not be read, or no live data at all. |
-| `roles` | array of object | One entry per tab declared in `agents.json`, in declaration order — at least one, because a file whose `tabs` is empty or not a list is rejected before the payload is printed. |
-| `undeclared` | array of object | Live tabs that a human would count as the team but the file does not declare. |
-| `summary` | object | 3 fields: `declared` (integer), `adopted` (integer\|null), `alive` (integer\|null). |
-| `errors` | array of string | Why the registry or the live workspace could not be read, in that order. Empty is the normal case, and non-empty is exactly the condition for exit code 1. |
-
-Each `roles` entry has 7 fields:
-
-| Field | Type | Meaning |
-| --- | --- | --- |
-| `key` | string | The key in `agents.json`. (`status` calls the same value `role`.) |
-| `name` | string | The name in `agents.json`, not the live tab label. |
-| `terminal` | string\|null | The terminal id the **registry** recorded, `null` when the role was never adopted. It is not checked against the live workspace here: a stale terminal id stays visible and the `state` says `missing`. |
-| `state` | string | `alive`, `down`, `missing`, `moved`, `unknown` — the first four decided by the same function `status` uses, so the two commands cannot disagree — plus `not adopted`, which only `ls` produces (no `tab_id` in the registry: the role exists in the file and nowhere else). `alive` carries the same evidence it does in `status`: the configured executable **and** the recorded `--session-id`, never the executable alone. `unknown` is shared: `ls` reaches it when the registry or the live workspace could not be read, and so does `status` when herdr-core cannot report a terminal's foreground. |
-| `session` | string\|null | The first eight characters of the recorded Pi session id, for a line width. |
-| `session_id` | string\|null | The full recorded Pi session id, `null` when the registry holds none or holds a non-string. |
-| `detail` | string | The sentence behind the state. For `not adopted` it is `no tab in the registry`; for `unknown`, `the registry could not be read`, `the live workspace could not be read` or `the foreground process could not be read`; otherwise the same detail `status` produces. |
-
-`undeclared` entries have 4 fields:
-
-| Field | Type | Meaning |
-| --- | --- | --- |
-| `name` | string | The live tab name. |
-| `tab_id` | string\|null | Herdr's tab id. |
-| `terminal_id` | string\|null | The id of the tab's first terminal. |
-| `app` | string\|null | The agent Herdr detected. **`null` is possible here** — a named tab where no agent runs is still undeclared; `init`'s `outside_team` excludes exactly those, so the same idea has different nullability in the two payloads. |
-
-The exclusions are the shared role predicate (setup tab, bare numeric name, the
-tab running the command) plus any tab the team already accounts for by id or
-name. Empty when there is no space to inspect.
-
-`summary`:
-
-| Field | Type | Meaning |
-| --- | --- | --- |
-| `declared` | integer | How many roles `agents.json` declares. Never null. |
-| `adopted` | integer\|null | How many of them have a `tab_id` in the registry. `null` when the registry could not be read. |
-| `alive` | integer\|null | How many are `alive`. `null` when the registry **or** the live workspace could not be read. |
-
-```json
-{
-  "space": { "id": "sp01", "name": "career-ops" },
-  "roles": [
-    {
-      "key": "orchestrator",
-      "name": "Orquestador",
-      "terminal": "t-01",
-      "state": "alive",
-      "session": "3f2a91cc",
-      "session_id": "3f2a91cc-7b21-4a8e-9c11-5d0b2a1e77fe",
-      "detail": "pid 500"
     },
     {
-      "key": "auditor",
+      "role": "auditor",
       "name": "Auditor",
       "terminal": null,
       "state": "not adopted",
+      "detail": "no tab in the registry",
       "session": null,
       "session_id": null,
-      "detail": "no tab in the registry"
+      "declared": true,
+      "handoff": {
+        "present": false,
+        "path": null,
+        "handoff_id": null,
+        "status": null,
+        "created_at": null,
+        "age_seconds": null,
+        "age": null,
+        "head": null,
+        "branch": null,
+        "detail": "no handoff: nothing to compare"
+      },
+      "drift": {
+        "head": "3c1d0e9f8a7b6c5d4e3f2a1b0c9d8e7f6a5b4c3d",
+        "commits": null,
+        "ancestor": null,
+        "dirty": true,
+        "dirty_files": 1,
+        "detail": "nothing to compare: there is no handoff"
+      },
+      "usage": {
+        "session_id": null,
+        "transcript": null,
+        "model": null,
+        "total_tokens": null,
+        "context_window": null,
+        "percent": null,
+        "detail": "no session id in the registry: the tokens are unknown"
+      }
     }
   ],
   "undeclared": [
     { "name": "Coach", "tab_id": "tb-06", "terminal_id": "t-06", "app": "pi" }
   ],
-  "summary": { "declared": 2, "adopted": 1, "alive": 1 },
-  "errors": []
+  "summary": { "total": 1, "declared": 2, "adopted": 1, "alive": 1, "diverged": true }
 }
 ```
 
-Unlike `status`, this command reports read failures **in band** and still prints
-the payload: with a broken registry, every row is `unknown` with
-`the registry could not be read`, `adopted` and `alive` are `null`, `space` is
-`null`, `errors` names the reason, and the exit code is 1. With a broken
-`herdr-app`, `space` is `null`, rows that were adopted become `unknown` with
-`the live workspace could not be read`, `undeclared` is empty, `alive` is `null`,
-and the exit code is 1.
+`diverged` is `true` in that example because `auditor` is declared and never
+adopted, and the exit code is 1 with it. A source that cannot be read is not in
+this payload at all: `load_registry()`, `herdr-app ls` or an `agents.json` the
+loader rejects raises, `cli.main()` writes `[torcha] ERROR: <reason>` to stderr,
+stdout stays empty and the exit code is 1. A project with **no** `agents.json` is
+not a refusal: `declared` and `adopted` are `null`, every role in `roles` has
+`declared: null`, and the registry is reported alone.
 
 ## `torcha doctor --json`
 
@@ -624,7 +610,7 @@ Each `roles` entry has 9 fields.
 | `name` | string | The name in `agents.json`. |
 | `role` | string | The role's sentence, trimmed. The loader falls back to the role's `name` when the file declares none. |
 | `instructions` | string | The per-role instructions as one block, `""` when the file declares none. |
-| `state` | string | `alive`, `down`, `missing`, `moved`, `not adopted` or `unknown`. The first four are the verdict `role_state` gives, the same one `status` rules on and `ls` reports, so the three commands cannot disagree. `not adopted` is the role having no entry in the registry at all — the state `ls` also reports — and `unknown` is the verdict that could not be given, with the reason in `detail`. |
+| `state` | string | `alive`, `down`, `missing`, `moved`, `not adopted` or `unknown`. The first four are the verdict `role_state` gives, the same one `status` rules on, so the two commands cannot disagree. `not adopted` is the role having no entry in the registry at all, the state `status` also reports, and `unknown` is the verdict that could not be given, with the reason in `detail`. |
 | `detail` | string | The sentence behind the state: `pid 500`, `no agent (shell)`, `the tab no longer exists`, `the session changed: <recorded> → <running>`, `no tab in the registry` — and for `unknown`, whatever could not be read: `live.error`'s sentence when the workspace itself failed, or `the foreground process could not be read`. |
 | `registry` | object | The recorded entry: 6 fields — `name`, `tab_id`, `terminal_id`, `pane_id` and `session_id` (strings or `null`) and `pid` (integer or `null`). It is `{}`, an empty object, when the role has no entry, which is exactly the case `state` calls `not adopted`. |
 | `prompt` | object | 7 fields, below: the prompt `pi` reads as its first message. |
@@ -938,7 +924,7 @@ Each entry has nine fields, always all nine; a field the run could not learn is
 | `reason` | string or null | The sentence after `skipped:` when `outcome` is `skipped`; `null` otherwise. This is the text the human line carries, so a script never has to parse the line. One of the reasons is `the recorded session is not in Pi's store: <id>`: the entry had a role and a conversation, but Pi's store no longer holds that transcript, so launching would start an empty conversation under that id. An entry skipped for it is counted in `not_restored`, and the id appears in `session_id` unchanged — `resume` never mints one. |
 | `performed` | boolean | Whether this entry changed something: `true` only for a `resumed` entry of a real run. A `--dry-run` reports `false` everywhere, and `already running` is `false` because nothing was touched. |
 | `tab_id` | string or null | The tab the role ends up in: the new one when it was created, the recorded one when it was `already running`. `null` when the tab is unknown. |
-| `terminal_id` | string or null | The terminal inside that tab, from `ls`, never from the echo of `tab.new`. |
+| `terminal_id` | string or null | The terminal inside that tab, from `herdr-app ls`, never from the echo of `tab.new`. |
 
 The per-entry narration (`resumed coach of gba-server (session 01a1f453-…)`,
 `skipped: /home/ana/old-proj is gone`) and the staleness warnings go to stderr
@@ -1055,12 +1041,11 @@ These are real disagreements between payloads that emit overlapping data. They
 are stated rather than smoothed over, because a consumer that assumes symmetry
 will misread a field silently.
 
-**The role identifier has three names.** `status.roles[].role`,
-`ls.roles[].key` and `discover.live.tabs[].role` all hold the same kind of value —
-a role key — under three different names, and `init` calls it
-`outside_team[].suggested_role.key`. For a role both `ls` and `status` list, the
-value is the same key; the two lists still differ in membership and order,
-because `status` reads the registry and `ls` reads `agents.json`.
+**The role identifier has two names.** `status.roles[].role` and
+`discover.live.tabs[].role` both hold the same kind of value — a role key — under
+two different names, and `init` calls it `outside_team[].suggested_role.key`.
+`status` reads both the declaration and the registry, so a role key it reports is
+the same key `discover` proposes.
 
 **`role` means two different things inside one `discover --json` payload.**
 `live.tabs[].role` is a candidate **key** (`orchestrator`, `coach`), while
@@ -1075,29 +1060,31 @@ inverts every reading of drift.
 
 **`name` and session fields are not what their names suggest.**
 `discover.live.main_session` is a **tab name**, not a session id.
-`ls.roles[].session` is an eight-character prefix while `session_id` is the full
-id; `status` has no `session` field at all and keeps the id in
-`usage.session_id`. `status.roles[].name` comes from the registry;
-`ls.roles[].name` comes from `agents.json`; `discover.live.tabs[].name` comes
-from Herdr. Three sources, one name.
+`status.roles[].session` is an eight-character prefix while `session_id` is the
+full id, and `usage.session_id` repeats the same id one level down.
+`status.roles[].name` comes from the registry, or from `agents.json` for a role
+the registry records no tab for; `discover.live.tabs[].name` comes from Herdr.
+Two sources, one name.
 
-**`state` has two vocabularies.** `status` and `ls` share `alive`/`down`/
-`missing`/`moved`/`unknown` (the code imports one function), but only `ls`
-produces `not adopted`, and the two reach `unknown` from different unreadable
-sources: `ls` from the registry or the workspace, `status` from herdr-core's
-answer about a terminal. `doctor.checks[].state` uses `ok`/`warn`/`fail` with no
-relation to either.
+**`state` has two vocabularies.** `status`, `inspect` and `init` share the six
+role states (`alive`/`down`/`missing`/`moved`/`not adopted`/`unknown`, one
+function in `team.py`); `doctor.checks[].state` uses `ok`/`warn`/`fail` with no
+relation to them. Where a role stands in `agents.json` is **not** one of the six:
+`status.roles[].declared` carries it, so a role the file dropped is reported
+without inventing a seventh state.
 
-**`summary` has three shapes and no shared meaning.** `status.summary` is
-`total`/`alive`/`diverged` where `total` counts registered roles;
-`ls.summary` is `declared`/`adopted`/`alive` where `alive` is nullable;
+**`summary` has two shapes and no shared meaning.** `status.summary` is
+`total`/`declared`/`adopted`/`alive`/`diverged`, where `total` counts the roles
+the registry records and `declared`/`adopted` count the configuration's;
 `doctor.summary` is `total`/`failures`/`warnings` where `total` counts checks and
 the other two are arrays of names, not counts. A loop that reads `summary.alive`
 or `summary.total` uniformly will produce wrong numbers without erroring.
 
-**`errors` exists only in `ls`.** It is the only payload that reports a read
-failure in band; `status` fails with no payload, and `status.registry` has no
-`error` field even when the registry says `partial`.
+**No payload reports a read failure in band.** Every command that cannot read a
+source raises, and `cli.main()` writes `[torcha] ERROR: <reason>` to stderr with
+nothing on stdout; `status` is no exception, and `status.registry` has no `error`
+field even when the registry says `partial`. A payload that is printed is a
+report, and its exit code is 1 only when the report itself is a divergence.
 
 **`path` is absolute in one payload and verbatim in another.**
 `status.roles[].handoff.path` is the path of a file torcha found;
@@ -1109,12 +1096,12 @@ or the project.
 field is herdr-core's name for the program in the terminal, and a pinned `pi`
 that is nobody's registry entry is stored with `role: null`. The `role` field is
 a key from that project's `registry.json`, so it matches `status.roles[].role`
-and `ls.roles[].key` — when the project's registry was readable at save time.
+— when the project's registry was readable at save time.
 
 **`app` is never null in `init.outside_team` and can be null in
-`ls.undeclared`.** The two lists answer a similar question — which live tabs are
-not in the team — under different inclusion rules: `init` requires an agent,
-`ls` does not.
+`status.undeclared`.** The two lists answer a similar question — which live tabs
+are not in the team — under different inclusion rules: `init` requires an agent,
+`status` does not.
 
 **`proposed.pi` is a constant.** `executable` and `bootstrap` are the literals
 `"pi"` and `"greet"`, not the project's configured values, so they cannot be used

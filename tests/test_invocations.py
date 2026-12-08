@@ -24,7 +24,7 @@ import json
 
 import pytest
 
-from support import (TABS, live_tab, notice_sends, role_tab, seed_live,
+from support import (TABS, declare, live_tab, notice_sends, role_tab, seed_live,
                      team_registry, write_registry)
 
 ROLES = {
@@ -42,6 +42,13 @@ def _tally(project) -> tuple[int, int]:
 
 @pytest.fixture
 def two_roles(project):
+    """Two roles the configuration declares, the registry records and Herdr runs.
+
+    `agents.json` declares them, so the merged view reports them and nothing
+    else: a cost measured on a project whose file declared five roles while the
+    registry recorded two would be a cost measured on a disagreement.
+    """
+    declare(project, *ROLES)
     write_registry(project, tabs=ROLES)
     seed_live(project, [live_tab("tb1", "Orquestador", "t1", pid=500),
                         live_tab("tb2", "Worker 1", "t2", pid=501)])
@@ -57,12 +64,6 @@ def _cost(project, call) -> tuple[int, int]:
 
 def test_status_reads_the_workspace_once_and_each_terminal_once(two_roles, capsys):
     assert _cost(two_roles, lambda: two_roles.module.status(as_json=True)) == (1, 2)
-    capsys.readouterr()
-
-
-def test_ls_reads_the_workspace_once_and_each_terminal_once(two_roles, capsys):
-    """One `ls` for herdr-app, one `get` per terminal, and its own `hc ls`."""
-    assert _cost(two_roles, lambda: two_roles.module.ls(as_json=True)) == (1, 3)
     capsys.readouterr()
 
 

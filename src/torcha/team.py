@@ -5,8 +5,8 @@
 
 This is the domain layer the commands share. `Snapshot` is the world as one run
 of a command sees it, and `role_state` is the only rule that turns that world
-into a verdict about a role. `status` rules on the verdict and `ls` reports it
-unchanged, so the two can never disagree about what `alive` means.
+into a verdict about a role. `status` rules on the verdict and `inspect` shows
+it, so the two can never disagree about what `alive` means.
 
 `launch_plan` is the same for a launch: which prompt, which session, resume or
 fresh, and whether at all. It spawns nothing; the mechanical sequence -- close
@@ -239,10 +239,11 @@ class Snapshot:
 
     `config` is the loaded `agents.json` when the command that built the snapshot
     read it, and the executable comes from that same value when it is there. A
-    command that rules on the registry alone (`status`) passes nothing, so the
-    executable is read from the project's configuration by `config`'s one
-    tolerant reader instead of being defaulted here: two commands deciding
-    `alive` against two different executables would be two verdicts for one role.
+    command that rules without a declaration -- no `agents.json`, or one not read
+    yet -- passes nothing, so the executable is read from the project's
+    configuration by `config`'s one tolerant reader instead of being defaulted
+    here: two commands deciding `alive` against two different executables would be
+    two verdicts for one role.
     """
 
     def __init__(self, registry: dict[str, Any] | None,
@@ -367,11 +368,11 @@ def foreground_state(entry: dict[str, Any], foregrounds: Foregrounds,
 def role_state(entry: dict[str, Any], snapshot: Snapshot) -> tuple[str, str]:
     """What this role is right now, and the sentence that says why.
 
-    The one verdict: `status` rules on it, `ls` reports it unchanged and
-    `inspect` shows it, so all of them always agree about what a state means. It
-    adds the three states a registry entry has and a foreground cannot -- a role
-    whose space, tab or terminal is gone is `missing`, whatever a process says --
-    and the `moved` a recorded pid different from the live one means.
+    The one verdict: `status` rules on it and `inspect` shows it, so both always
+    agree about what a state means. It adds the three states a registry entry has
+    and a foreground cannot -- a role whose space, tab or terminal is gone is
+    `missing`, whatever a process says -- and the `moved` a recorded pid
+    different from the live one means.
 
     It reads the program in the terminal's foreground, the `--session-id` it
     carries and the pid herdr-core reports, through `foreground_state`. It does

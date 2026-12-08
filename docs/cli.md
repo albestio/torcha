@@ -47,7 +47,7 @@ is a usage error, exit 2.
 
 Where it exists it prints one JSON object on stdout, with nothing else on
 stdout; human-facing notes still go to stderr. It exists on `init`, `discover`,
-`status`, `ls`, `doctor`, `inspect`, `templates`, `save`, `resume` and
+`status`, `doctor`, `inspect`, `templates`, `save`, `resume` and
 `handoff validate`.
 It is not a global flag — `torcha start --json` and `torcha handoff run --json`
 are usage errors. `init`, `save` and `resume` are the commands whose normal
@@ -62,7 +62,7 @@ dispatches to one subcommand; with no subcommand at all it prints the same help
 `--help` prints; it never runs a command of its own.
 
 ```text
-usage: torcha [-h] [--version] [--project PATH] {init,migrate,discover,status,ls,doctor,inspect,start,recover,rename,templates,save,resume,handoff} ...
+usage: torcha [-h] [--version] [--project PATH] {init,migrate,discover,status,doctor,inspect,start,recover,rename,templates,save,resume,handoff} ...
 ```
 
 ### Arguments and options
@@ -399,8 +399,21 @@ usage: torcha discover [-h] [--project PATH] [--live] [--json]
 
 ## `torcha status`
 
-Compare the registry with what Herdr reports now, and add per role the newest
-handoff, the drift since it, and the tokens the role's last turn used.
+Answer whether the configuration, the registry and the workspace agree, and add
+per role the newest handoff, the drift since it, and the tokens the role's last
+turn used.
+
+Three sources describe one team and any of the three can be the one that is
+wrong: `agents.json` declares it, `registry.json` records what was adopted, and
+Herdr is what is running now. The report has one line per declared role, in the
+order the file declares them, then one line per role the registry still records
+that the file no longer declares. Three disagreements, three names:
+
+| Disagreement | What the line says |
+| --- | --- |
+| A role `agents.json` declares and the registry records no tab for | `not adopted`, with `no tab in the registry`. Nothing about it is guessed and no terminal is read. |
+| A role the registry records and `agents.json` no longer declares | The role keeps its line, with the verdict it always had, and the report adds one sentence of its own: `agents.json no longer declares <n> role(s) the registry still records: <keys>`. It is not a seventh state: the state vocabulary still has six names, and where the role stands in the configuration is a fact the `--json` payload carries as `declared`. |
+| A registered role whose space, tab, terminal or pid no longer matches the workspace | `missing` or `moved`, with the sentence that names the cause — the space, the tab or the terminal that is gone, `the session changed: <recorded> → <running>`, `the pid changed: 1234 → 5678`. |
 
 A role is `alive` when the program in its terminal's foreground is the
 configured executable **and** carries the `--session-id` the registry recorded.
@@ -412,6 +425,13 @@ reported as another conversation: a Pi resumed by hand starts as a bare `pi` and
 may well hold the recorded session, so an absent id is evidence of nothing. A
 registry entry with no recorded session has nothing
 to compare, so the executable alone decides for it, as it always did.
+
+A role that is `down` — its terminal holds a shell, or another program — is
+information, not divergence: not every agent has to be running. A live tab that
+no declared or registered role accounts for is named after the role lines
+(`Tabs not in the team (2): Coach, Reviewer`), and is not a failure either: the
+setup tab, a tab Herdr still names after its number and the tab running the
+command are never named.
 
 The `tokens` line names what its number is — `<n> tokens on the last turn`, how
 much of it Pi re-read from cache, and the model — and adds a context percentage
@@ -428,38 +448,18 @@ usage: torcha status [-h] [--project PATH] [--json]
 | Name | What it does |
 | --- | --- |
 | `--project` | `--project PATH`, the project directory to act on; the current one by default. Shared by every command (see above). |
-| `--json` | Print the registry state, every role with its `handoff`, `drift` and `usage` objects, and the summary, instead of the text report. |
+| `--json` | Print the same report as one object: the registry state, the live space, every role with its `handoff`, `drift` and `usage` objects, the tabs outside the team and the summary, instead of the text report. |
 
 ### Exit codes
 
-| Code | Meaning |
-| --- | --- |
-| 0 | No role is `missing` or `moved`. |
-| 1 | At least one role is `missing` or `moved` — the registry no longer describes reality — or the registry or the live workspace could not be read. |
-| 2 | Usage error. |
-
-## `torcha ls`
-
-List one line per role declared in `agents.json` against the live workspace, then
-the live tabs outside the team, then the declared, adopted and alive counts.
-
-```text
-usage: torcha ls [-h] [--project PATH] [--json]
-```
-
-### Arguments and options
-
-| Name | What it does |
-| --- | --- |
-| `--project` | `--project PATH`, the project directory to act on; the current one by default. Shared by every command (see above). |
-| `--json` | Print the same data as `space`, `roles`, `undeclared`, `summary` and `errors`. |
-
-### Exit codes
+The rule, once: **any divergence the command reports makes it exit 1, and a
+source it cannot read is a `TorchaError` — exit 1 with the reason on stderr and
+nothing on stdout, like every other command.** It has no in-band error report.
 
 | Code | Meaning |
 | --- | --- |
-| 0 | Everything it reads was read. Declared roles that are `not adopted` are information, not a failure. |
-| 1 | The registry or `herdr-app ls` could not be read; the report is still printed with `?` where a count cannot be computed, and the reason is named on stderr. Also 1 when `agents.json` is invalid. |
+| 0 | The configuration, the registry and the workspace agree about every role: no role is `not adopted`, no role the file dropped is left in the registry, and no role is `missing` or `moved`. |
+| 1 | At least one divergence: a declared role the registry never adopted, a registry role `agents.json` no longer declares, or a role that is `missing` or `moved`. Also 1, with the reason on stderr and no report, when a source cannot be read — no `agents.json` is not a failure, one that is unreadable is; and so is a registry or a `herdr-app ls` that raises, or `agents.json` rejected by the loader. |
 | 2 | Usage error. |
 
 ## `torcha doctor`
@@ -784,7 +784,7 @@ Who is asked is decided by two rules, and both are about not breaking live
 work:
 
 - The terminal's foreground has to be the agent its own project configures
-  (`pi.executable`), the rule `status`, `ls` and `handoff` already apply. A shell
+  (`pi.executable`), the rule `status` and `handoff` already apply. A shell
   is not an agent and is never typed into: `not asked: no agent in the
   foreground`. A foreground that cannot be read at all is
   `not asked: the foreground process could not be read` — a missing verdict is

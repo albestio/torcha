@@ -20,6 +20,31 @@ uses semantic versioning.
   `http.server`, `html`, `urllib.parse` and `secrets`. `--json` prints the same
   model without binding a port.
 
+### Changed
+
+- `torcha status` answers for all three sources that describe the team —
+  `agents.json`, `registry.json` and the workspace — instead of the registry
+  alone. A role the file declares and the registry never adopted is reported as
+  `not adopted` and makes the command exit 1; a role the registry still records
+  that the file no longer declares keeps its line and is named in a sentence of
+  its own, with `declared: false` in the payload rather than a seventh state.
+  A role that is `down` is still information, not a failure.
+- `torcha status --json` carries what `torcha ls --json` carried in the same
+  object: `space`, the declared team in `roles` with each role's `terminal`,
+  `session`, `session_id` and `declared`, the `undeclared` live tabs, and
+  `declared`/`adopted` counts in `summary`. One payload, documented once.
+- `status` has one exit-code rule: any divergence it reports exits 1, and a
+  source it cannot read is a `TorchaError` with the reason on stderr and nothing
+  on stdout. It no longer reports read failures in band: `errors` is gone and a
+  project whose `agents.json` is gone is reported as the registry alone, not as
+  a failure.
+
+### Removed
+
+- `torcha ls`, with no alias and no grace period: `torcha status` absorbs it.
+  The parser no longer defines it (so `torcha ls` is a usage error, exit 2), and
+  `docs/cli.md`, `docs/json.md` and the README describe the one command.
+
 ## [0.6.3] - 2026-12-03
 
 ### Added

@@ -3,7 +3,7 @@
 
 """Tests for the torcha commands, `init` excepted.
 
-`status`, `start`, `recover`, `rename`, `ls`, `discover`, `templates`,
+`status`, `start`, `recover`, `rename`, `discover`, `templates`,
 `doctor`, `migrate` and `handoff`: each one is exercised as a command,
 through what it prints, sends, writes and exits with. The files and
 formats those commands read stay in `tests/test_torcha.py`; the harness
@@ -39,6 +39,7 @@ from support import (
     commit_empty,
     consumed_series,
     created_tab,
+    declare,
     fill_on_send,
     force_glob_order,
     handoff_asks,
@@ -48,9 +49,9 @@ from support import (
     live_space,
     live_tab,
     local_author_file,
-    ls_live_tabs,
-    ls_registry_tabs,
-    ls_rows,
+    status_live_tabs,
+    status_registry_tabs,
+    status_rows,
     made_tabs,
     make_old_layout,
     nested_handoff,
@@ -98,19 +99,22 @@ def test_status_reports_an_alive_role(project, capsys):
         "pane_id": "p1", "app": "pi", "pid": 500}})
     seed_live(project, [live_tab("tb1", "Orquestador", "t1", pid=500)])
 
+    declare(project, "orchestrator")
     assert project.module.status(as_json=True) == 0
 
     payload = json.loads(capsys.readouterr().out)
     assert payload["roles"][0]["state"] == "alive"
-    assert payload["summary"] == {"total": 1, "alive": 1, "diverged": False}
+    assert payload["summary"] == {"total": 1, "declared": 1, "adopted": 1,
+                                  "alive": 1, "diverged": False}
 
 
 def test_status_reports_a_down_role_without_failing(project, capsys):
-    write_registry(project, tabs={"worker_1": {
-        "name": "Worker 1", "tab_id": "tb1", "terminal_id": "t1",
+    write_registry(project, tabs={"orchestrator": {
+        "name": "Orquestador", "tab_id": "tb1", "terminal_id": "t1",
         "pane_id": "p1", "app": None, "pid": None}})
-    seed_live(project, [live_tab("tb1", "Worker 1", "t1", app=None)])
+    seed_live(project, [live_tab("tb1", "Orquestador", "t1", app=None)])
 
+    declare(project, "orchestrator")
     assert project.module.status(as_json=True) == 0
 
     payload = json.loads(capsys.readouterr().out)
@@ -133,6 +137,7 @@ def test_a_registry_that_still_carries_the_app_claim_is_used_as_before(project,
     write_registry(project, tabs={"orchestrator": dict(entry)})
     seed_live(project, [live_tab("tb1", "Orquestador", "t1", pid=500)])
 
+    declare(project, "orchestrator")
     assert project.module.status(as_json=True) == 0
     without_the_claim = json.loads(capsys.readouterr().out)
 
@@ -157,12 +162,14 @@ def test_status_does_not_trust_the_app_the_workspace_claims(project, capsys):
     seed_live(project, [live_tab("tb1", "Porteador", "t1", pid=500,
                                  fg=["/usr/bin/bash"])])
 
+    declare(project, "orchestrator")
     assert project.module.status(as_json=True) == 0
 
     payload = json.loads(capsys.readouterr().out)
     assert payload["roles"][0]["state"] == "down"
     assert payload["roles"][0]["detail"] == "no agent (shell)"
-    assert payload["summary"] == {"total": 1, "alive": 0, "diverged": False}
+    assert payload["summary"] == {"total": 1, "declared": 1, "adopted": 1,
+                                  "alive": 0, "diverged": False}
 
 
 def test_status_does_not_rule_when_the_core_cannot_name_the_foreground(
@@ -181,12 +188,14 @@ def test_status_does_not_rule_when_the_core_cannot_name_the_foreground(
     state["hc_down"] = True
     project.state.write_text(json.dumps(state))
 
+    declare(project, "orchestrator")
     assert project.module.status(as_json=True) == 0
 
     payload = json.loads(capsys.readouterr().out)
     assert payload["roles"][0]["state"] == "unknown"
     assert payload["roles"][0]["detail"] == "the foreground process could not be read"
-    assert payload["summary"] == {"total": 1, "alive": 0, "diverged": False}
+    assert payload["summary"] == {"total": 1, "declared": 1, "adopted": 1,
+                                  "alive": 0, "diverged": False}
 
 
 def test_status_reports_another_program_as_no_agent(project, capsys):
@@ -200,6 +209,7 @@ def test_status_reports_another_program_as_no_agent(project, capsys):
     seed_live(project, [live_tab("tb1", "Porteador", "t1", pid=500,
                                  fg=["/usr/bin/vim"])])
 
+    declare(project, "orchestrator")
     assert project.module.status(as_json=True) == 0
 
     payload = json.loads(capsys.readouterr().out)
@@ -236,13 +246,12 @@ def test_status_refuses_a_configuration_it_cannot_read(project):
         project.module.status()
 
 
-def test_status_and_ls_agree_when_the_project_runs_another_executable(
-        project, capsys):
+def test_status_rules_with_the_configured_executable(project, capsys):
     """S4: one role, one verdict, whatever `pi.executable` configures.
 
-    `status` rules on the registry alone and `ls` reads `agents.json`; if the two
-    picked their executable differently they would call the same live role alive
-    and down at once, which is the disagreement this layer exists to prevent.
+    The verdict is taken against the executable `agents.json` configures, read
+    from the same file the command now compares the registry with: a second
+    reader with another default would call the same live role alive and down.
     """
     (project.root / ".torcha/agents.json").write_text(json.dumps({
         "pi": {"executable": "claude", "bootstrap": "greet"},
@@ -256,12 +265,9 @@ def test_status_and_ls_agree_when_the_project_runs_another_executable(
 
     assert project.module.status(as_json=True) == 0
     status_role = json.loads(capsys.readouterr().out)["roles"][0]
-    assert project.module.ls(as_json=True) == 0
-    ls_role = json.loads(capsys.readouterr().out)["roles"][0]
 
     assert status_role["state"] == "alive"
-    assert (status_role["state"], status_role["detail"]) == (
-        ls_role["state"], ls_role["detail"])
+    assert status_role["detail"] == "pid 500"
 
 
 def test_status_reports_a_tab_that_no_longer_exists(project, capsys):
@@ -323,6 +329,7 @@ def test_alive_needs_the_recorded_session_and_not_only_the_executable(project,
                                      "--session-id", SESSION,
                                      "@.torcha/bootstrap/orchestrator.md"])])
 
+    declare(project, "orchestrator")
     assert project.module.status(as_json=True) == 0
 
     role = status_roles(capsys)[0]
@@ -344,6 +351,7 @@ def test_the_session_flag_is_read_in_the_spelling_pi_accepts(project, capsys):
     seed_live(project, [live_tab("tb1", "Orquestador", "t1", pid=500,
                                  fg=["pi", "--session", SESSION])])
 
+    declare(project, "orchestrator")
     assert project.module.status(as_json=True) == 0
 
     role = status_roles(capsys)[0]
@@ -371,6 +379,7 @@ def test_the_session_is_read_in_either_spelling_and_never_invented(project,
 
     # Both roles are on the recorded conversation as far as anything can tell,
     # so nothing diverges and the command succeeds.
+    declare(project, "orchestrator", "worker_1")
     assert project.module.status(as_json=True) == 0
 
     roles = status_roles(capsys)
@@ -414,6 +423,7 @@ def test_a_pi_started_by_hand_is_not_accused_of_another_conversation(
     seed_live(project, [live_tab("tb1", "Orquestador", "t1", pid=500,
                                  fg=["pi"])])
 
+    declare(project, "orchestrator")
     assert project.module.status(as_json=True) == 0
 
     role = status_roles(capsys)[0]
@@ -439,6 +449,7 @@ def test_nothing_recorded_leaves_the_executable_as_the_only_evidence(
                         live_tab("tb2", "Worker 1", "t2", pid=501,
                                  session="01a21214-4e63-7118")])
 
+    declare(project, "orchestrator", "worker_1")
     assert project.module.status(as_json=True) == 0
 
     roles = status_roles(capsys)
@@ -468,6 +479,7 @@ def test_a_shell_in_a_role_tab_stays_down_whatever_was_recorded(project, capsys)
         "pane_id": "p1", "pid": 500, "session_id": SESSION}})
     seed_live(project, [live_tab("tb1", "Orquestador", "t1", app=None)])
 
+    declare(project, "orchestrator")
     assert project.module.status(as_json=True) == 0
 
     role = status_roles(capsys)[0]
@@ -481,6 +493,7 @@ def test_status_notes_a_renamed_tab_without_failing(project, capsys):
         "pane_id": "p1", "app": "pi", "pid": 500}})
     seed_live(project, [live_tab("tb1", "Orchestrator", "t1", pid=500)])
 
+    declare(project, "orchestrator")
     assert project.module.status(as_json=True) == 0
 
     payload = json.loads(capsys.readouterr().out)
@@ -509,6 +522,7 @@ def test_status_reports_the_age_and_the_head_of_the_newest_handoff(project, caps
                                   created_at=iso_ago(hours=2),
                                   handoff_id="22222222-2222-4222-8222-222222222222")
 
+    declare(project, "orchestrator")
     assert project.module.status() == 0
     out = capsys.readouterr().out
     assert head[:7] in out
@@ -535,6 +549,7 @@ def test_status_says_a_role_has_no_handoff_on_its_own_line(project, capsys):
     seed_live(project, [live_tab("tb1", "Orquestador", "t1", pid=500),
                         live_tab("tb2", "Worker 1", "t2", pid=501)])
 
+    declare(project, "orchestrator", "worker_1")
     assert project.module.status() == 0
     out = capsys.readouterr().out
     said = [line for line in out.splitlines() if "no handoff:" in line]
@@ -560,6 +575,7 @@ def test_status_measures_how_far_the_repository_moved(project, capsys):
     commit_empty(project, "one")
     commit_empty(project, "two")
 
+    declare(project, "orchestrator")
     assert project.module.status(as_json=True) == 0
     drift = status_roles(capsys)[0]["drift"]
     assert drift["commits"] == 2
@@ -585,6 +601,7 @@ def test_status_says_a_rewritten_branch_instead_of_inventing_a_count(project, ca
     one_role(project)
     write_status_handoff(project, "orchestrator", abandoned_commit(project))
 
+    declare(project, "orchestrator")
     assert project.module.status() == 0
     out = capsys.readouterr().out
     assert "not an ancestor" in out
@@ -601,6 +618,7 @@ def test_status_reports_the_tokens_of_the_last_turn(project, pi_agent, capsys):
     one_role(project, session_id=session)
     path = write_transcript(pi_agent, session)
 
+    declare(project, "orchestrator")
     assert project.module.status() == 0
     out = capsys.readouterr().out
     assert "176,283 tokens on the last turn" in out
@@ -628,6 +646,7 @@ def test_status_says_how_much_of_the_last_turn_was_cache_re_read(
         "opencode-go": {"models": [
             {"id": "deepseek-v4.1-flash", "contextWindow": 1000000}]}}))
 
+    declare(project, "orchestrator")
     assert project.module.status() == 0
     out = capsys.readouterr().out
     assert "865,487 tokens on the last turn" in out
@@ -650,6 +669,7 @@ def test_a_catalogue_window_is_a_size_not_a_percentage(project, pi_agent, capsys
     (pi_agent / "models.json").write_text(json.dumps({"providers": {"local": {
         "models": [{"id": "test-model", "contextWindow": 200000}]}}}))
 
+    declare(project, "orchestrator")
     assert project.module.status() == 0
     out = capsys.readouterr().out
     assert "176,283 tokens on the last turn" in out
@@ -670,6 +690,7 @@ def test_a_stated_window_without_a_stated_percentage_is_not_divided(
     write_transcript(pi_agent, session, model="deepseek-v4.1-flash",
                      total=473271, presence=presence_block(contextWindow=1000000))
 
+    declare(project, "orchestrator")
     assert project.module.status() == 0
     out = capsys.readouterr().out
     assert "window 1,000,000 tokens as Pi states it" in out
@@ -694,6 +715,7 @@ def test_status_prefers_the_percentage_the_transcript_states(
                   presence_block(contextPct=47, contextTokens=473271,
                                  contextWindow=1000000)])
 
+    declare(project, "orchestrator")
     assert project.module.status() == 0
     out = capsys.readouterr().out
     assert "176,283 tokens" in out
@@ -721,6 +743,7 @@ def test_status_reads_the_presence_record_wherever_the_line_puts_it(
                                              contextWindow=1000000),
                      presence_shape=shape)
 
+    declare(project, "orchestrator")
     assert project.module.status(as_json=True) == 0
     usage = status_roles(capsys)[0]["usage"]
     assert usage["percent"] == 6
@@ -740,6 +763,7 @@ def test_status_ignores_a_presence_block_of_another_session(
         "opencode-go": {"models": [
             {"id": "deepseek-v4.1-flash", "contextWindow": 1000000}]}}))
 
+    declare(project, "orchestrator")
     assert project.module.status() == 0
     out = capsys.readouterr().out
     assert "473,271 tokens on the last turn" in out
@@ -767,6 +791,7 @@ def test_status_trusts_the_transcript_window_over_the_catalogue(
         "opencode-go": {"models": [
             {"id": "deepseek-v4.1-flash", "contextWindow": 200000}]}}))
 
+    declare(project, "orchestrator")
     assert project.module.status() == 0
     out = capsys.readouterr().out
     assert "about 6% of a 1,000,000-token window" in out
@@ -785,6 +810,7 @@ def test_status_falls_back_to_the_model_store_outside_the_providers_block(
             {"id": "another-model", "contextWindow": 65536},
             {"id": "deepseek-v4.1-flash", "contextWindow": 1000000}]}}))
 
+    declare(project, "orchestrator")
     assert project.module.status() == 0
     out = capsys.readouterr().out
     assert "473,271 tokens on the last turn" in out
@@ -808,6 +834,7 @@ def test_status_prefers_the_store_over_the_hand_written_model_file(
     (pi_agent / "models.json").write_text(json.dumps({"providers": {"local": {
         "models": [{"id": "test-model", "contextWindow": 200000}]}}}))
 
+    declare(project, "orchestrator")
     assert project.module.status() == 0
     out = capsys.readouterr().out
     assert "176,283 tokens on the last turn" in out
@@ -830,6 +857,7 @@ def test_a_catalogue_window_that_is_not_a_positive_integer_is_ignored(
     (pi_agent / "models-store.json").write_text(json.dumps({"local": {
         "models": [{"id": "test-model", "contextWindow": window}]}}))
 
+    declare(project, "orchestrator")
     assert project.module.status() == 0
     out = capsys.readouterr().out
     assert "no percentage stated by Pi" in out
@@ -848,6 +876,7 @@ def test_status_states_a_percentage_the_transcript_gives_without_a_window(
     write_transcript(pi_agent, session,
                      presence=presence_block(contextPct=6, contextTokens=61390))
 
+    declare(project, "orchestrator")
     assert project.module.status() == 0
     out = capsys.readouterr().out
     assert "about 6% of its context window" in out
@@ -879,6 +908,7 @@ def test_the_tokens_degrade_per_role_not_per_command(project, pi_agent, capsys):
                      presence=presence_block(contextPct=47, contextTokens=473271,
                                              contextWindow=1000000))
 
+    declare(project, "orchestrator", "worker_1")
     assert project.module.status() == 0
     out = capsys.readouterr().out
     assert "about 47% of a 1,000,000-token window" in out
@@ -905,6 +935,7 @@ def test_status_says_which_source_is_missing_for_the_tokens(project, pi_agent, c
                                  session=known),
                         live_tab("tb2", "Worker 1", "t2", pid=501)])
 
+    declare(project, "orchestrator", "worker_1")
     assert project.module.status() == 0
     out = capsys.readouterr().out
     assert "no transcript" in out
@@ -923,6 +954,7 @@ def test_a_missing_session_store_does_not_fail_the_command(
     monkeypatch.delenv("PI_SESSION_FILE", raising=False)
     one_role(project, session_id="11111111-2222-4333-8444-666666666666")
 
+    declare(project, "orchestrator")
     assert project.module.status(as_json=True) == 0
     usage = status_roles(capsys)[0]["usage"]
     assert usage["total_tokens"] is None
@@ -935,6 +967,7 @@ def test_an_unreadable_handoff_does_not_fail_the_command(project, capsys):
     directory.mkdir(parents=True)
     (directory / "broken.json").write_text("{not json")
 
+    declare(project, "orchestrator")
     assert project.module.status() == 0
     out = capsys.readouterr().out
     assert "could not be read" in out
@@ -952,10 +985,13 @@ def test_status_keeps_its_contract_with_the_new_detail(project, capsys):
         "pane_id": "p1", "app": "pi", "pid": 500}})
     seed_live(project, [live_tab("tb2", "Other", "t2", pid=500)])
 
+    declare(project, "orchestrator")
     assert project.module.status(as_json=True) == 1
     payload = json.loads(capsys.readouterr().out)
-    assert set(payload) == {"registry", "roles", "summary"}
-    assert payload["summary"] == {"total": 1, "alive": 0, "diverged": True}
+    assert {"registry", "roles", "summary"} <= set(payload)
+    assert set(payload) == {"registry", "space", "roles", "undeclared", "summary"}
+    assert payload["summary"] == {"total": 1, "declared": 1, "adopted": 1,
+                                  "alive": 0, "diverged": True}
     assert payload["roles"][0]["state"] == "missing"
     assert {"role", "name", "state", "detail"} <= set(payload["roles"][0])
 
@@ -3445,30 +3481,34 @@ def test_a_failed_create_is_reported_and_the_registry_does_not_lie(project, monk
     assert entry["terminal_id"] is None
 
 
-# --- ls: the declared team against reality ----------------------------------
+# --- status: the declared team, the registry and the workspace --------------
 
 
-def test_ls_prints_one_line_per_declared_role_in_declaration_order(project, capsys):
-    write_registry(project, tabs=ls_registry_tabs())
-    seed_live(project, ls_live_tabs())
+def test_status_prints_one_line_per_role_in_declaration_order(project, capsys):
+    """The five states of the table, one line each, in the order agents.json has."""
+    write_registry(project, tabs=status_registry_tabs())
+    seed_live(project, status_live_tabs())
 
-    assert project.module.ls() == 0
+    assert project.module.status() == 1
 
     out = capsys.readouterr().out
     assert "[torcha] Space sp01 · proj" in out
-    assert ls_rows(out) == [
-        "  orchestrator  Orquestador  t1        alive        01a1f453  pid 500",
-        "  worker_1      Worker 1     t2        down         —         no agent (shell)",
-        "  worker_2      Worker 2     t9        missing      02b2b2b2  the tab no longer exists",
-        "  worker_3      Worker 3     t3        moved        03c3c3c3  the pid changed: 500 → 777",
-        "  worker_4      Worker 4     —         not adopted  —         no tab in the registry",
+    assert status_rows(out) == [
+        "  orchestrator  alive       pid 500",
+        "  worker_1      down        no agent (shell)",
+        "  worker_2      missing     the tab no longer exists",
+        "  worker_3      moved       the pid changed: 500 → 777",
+        "  worker_4      not adopted no tab in the registry",
     ]
     assert "[torcha] No live tab is outside the team." in out
-    assert "[torcha] 5 declared · 4 adopted · 1 alive" in out
+    assert "[torcha] 5 declared · 4 adopted" in out
+    assert "[torcha] 1 of 4 role(s) alive" in out
+    assert "the configuration, the registry and the workspace disagree" in out
 
 
-def test_ls_names_the_live_tabs_that_are_not_in_the_team(project, capsys):
+def test_status_names_the_live_tabs_that_are_not_in_the_team(project, capsys):
     """The setup marker, a bare number and the caller's tab are never named."""
+    declare(project, "orchestrator")
     write_registry(project, tabs={"orchestrator": {
         "name": "Orquestador", "tab_id": "tb1", "terminal_id": "t1",
         "pane_id": "p1", "app": "pi", "pid": 500,
@@ -3486,7 +3526,7 @@ def test_ls_names_the_live_tabs_that_are_not_in_the_team(project, capsys):
         own,
     ])
 
-    assert project.module.ls() == 0
+    assert project.module.status() == 0
 
     out = capsys.readouterr().out
     assert "[torcha] Tabs not in the team (2): Coach, Reviewer" in out
@@ -3495,36 +3535,38 @@ def test_ls_names_the_live_tabs_that_are_not_in_the_team(project, capsys):
     assert ", 7" not in out
 
 
-def test_ls_json_carries_the_same_data(project, capsys):
-    write_registry(project, tabs=ls_registry_tabs())
-    seed_live(project, ls_live_tabs())
+def test_status_json_carries_the_declared_team(project, capsys):
+    """One payload: the declared team, the verdict and the tabs outside it."""
+    write_registry(project, tabs=status_registry_tabs())
+    seed_live(project, status_live_tabs())
 
-    assert project.module.ls(as_json=True) == 0
+    assert project.module.status(as_json=True) == 1
 
     payload = json.loads(capsys.readouterr().out)
-    assert [role["key"] for role in payload["roles"]] == [
+    assert [role["role"] for role in payload["roles"]] == [
         "orchestrator", "worker_1", "worker_2", "worker_3", "worker_4"]
-    assert payload["roles"][0] == {
-        "key": "orchestrator", "name": "Orquestador", "terminal": "t1",
-        "state": "alive", "session": "01a1f453",
-        "session_id": "01a1f453-0174-7369", "detail": "pid 500"}
+    assert payload["roles"][0]["terminal"] == "t1"
+    assert payload["roles"][0]["session"] == "01a1f453"
+    assert payload["roles"][0]["session_id"] == "01a1f453-0174-7369"
+    assert payload["roles"][0]["state"] == "alive"
+    assert all(role["declared"] is True for role in payload["roles"])
     assert payload["roles"][-1]["state"] == "not adopted"
     assert payload["roles"][-1]["terminal"] is None
     assert payload["roles"][-1]["session"] is None
     assert payload["space"] == {"id": "sp01", "name": "proj"}
     assert payload["undeclared"] == []
-    assert payload["errors"] == []
-    assert payload["summary"] == {"declared": 5, "adopted": 4, "alive": 1}
+    assert payload["summary"] == {"total": 4, "declared": 5, "adopted": 4,
+                                  "alive": 1, "diverged": True}
 
 
-def test_ls_is_read_only(project, capsys):
+def test_status_is_read_only(project, capsys):
     """No tab is created, closed, moved or focused, and the registry is untouched."""
-    write_registry(project, tabs=ls_registry_tabs())
-    seed_live(project, ls_live_tabs() + [live_tab("tb9", "Coach", "t9")])
+    write_registry(project, tabs=status_registry_tabs())
+    seed_live(project, status_live_tabs() + [live_tab("tb9", "Coach", "t9")])
     registry_file = project.root / ".torcha" / "registry.json"
     before = registry_file.read_text()
 
-    assert project.module.ls() == 0
+    assert project.module.status() == 1
     capsys.readouterr()
 
     assert project.commands() == []
@@ -3533,78 +3575,143 @@ def test_ls_is_read_only(project, capsys):
     assert "hc_sent" not in project.read_state()
 
 
-def test_ls_says_what_it_can_when_the_registry_is_unreadable(project, capsys):
+def test_status_reports_a_declared_role_that_was_never_adopted(project, capsys):
+    """The case `status` could not see: a role in agents.json and nowhere else."""
+    declare(project, "orchestrator", "worker_1")
+    write_registry(project, tabs={"orchestrator": {
+        "name": "Orquestador", "tab_id": "tb1", "terminal_id": "t1",
+        "pane_id": "p1", "pid": 500, "session_id": None}})
+    seed_live(project, [live_tab("tb1", "Orquestador", "t1", pid=500)])
+
+    assert project.module.status(as_json=True) == 1
+
+    payload = json.loads(capsys.readouterr().out)
+    assert [(role["role"], role["state"]) for role in payload["roles"]] == [
+        ("orchestrator", "alive"), ("worker_1", "not adopted")]
+    assert payload["roles"][1]["detail"] == "no tab in the registry"
+    assert payload["roles"][1]["handoff"]["present"] is False
+    assert payload["summary"] == {"total": 1, "declared": 2, "adopted": 1,
+                                  "alive": 1, "diverged": True}
+
+    assert project.module.status() == 1
+    assert "  worker_1      not adopted no tab in the registry" \
+        in capsys.readouterr().out
+
+
+def test_status_reports_a_registered_role_the_configuration_dropped(project,
+                                                                    capsys):
+    """The case `ls` could not see: the registry keeps a role the file dropped."""
+    declare(project, "orchestrator")
+    write_registry(project, tabs={
+        "orchestrator": {"name": "Orquestador", "tab_id": "tb1",
+                         "terminal_id": "t1", "pane_id": "p1", "pid": 500,
+                         "session_id": None},
+        "legacy": {"name": "Legacy", "tab_id": "tb2", "terminal_id": "t2",
+                   "pane_id": "p2", "pid": 501, "session_id": None}})
+    seed_live(project, [live_tab("tb1", "Orquestador", "t1", pid=500),
+                        live_tab("tb2", "Legacy", "t2", pid=501)])
+
+    assert project.module.status() == 1
+
+    out = capsys.readouterr().out
+    assert ("[torcha] agents.json no longer declares 1 role(s) the registry "
+            "still records: legacy") in out
+    # The role keeps its own line: nothing disappears from the report.
+    assert "  legacy        alive       pid 501" in out
+
+    assert project.module.status(as_json=True) == 1
+    payload = json.loads(capsys.readouterr().out)
+    assert [(role["role"], role["declared"]) for role in payload["roles"]] == [
+        ("orchestrator", True), ("legacy", False)]
+    assert payload["summary"] == {"total": 2, "declared": 1, "adopted": 1,
+                                  "alive": 2, "diverged": True}
+
+
+def test_status_is_green_when_the_three_sources_agree(project, capsys):
+    """Configuration, registry and workspace telling the same story is exit 0."""
+    declare(project, "orchestrator", "worker_1")
+    write_registry(project, tabs={
+        "orchestrator": {"name": "Orquestador", "tab_id": "tb1",
+                         "terminal_id": "t1", "pane_id": "p1", "pid": 500,
+                         "session_id": None},
+        "worker_1": {"name": "Worker 1", "tab_id": "tb2",
+                     "terminal_id": "t2", "pane_id": "p2", "pid": 501,
+                     "session_id": None}})
+    seed_live(project, [live_tab("tb1", "Orquestador", "t1", pid=500),
+                        live_tab("tb2", "Worker 1", "t2", pid=501)])
+
+    assert project.module.status() == 0
+
+    out = capsys.readouterr().out
+    assert "[torcha] 2 declared · 2 adopted" in out
+    assert "[torcha] 2 of 2 role(s) alive" in out
+    assert "no longer" not in out
+    assert "disagree" not in out
+
+    assert project.module.status(as_json=True) == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["summary"] == {"total": 2, "declared": 2, "adopted": 2,
+                                  "alive": 2, "diverged": False}
+    assert payload["undeclared"] == []
+
+
+def test_ls_is_not_a_command_any_more(project):
+    """The retired name: no alias, no grace period, exit 2 on the parser."""
+    declare(project, "orchestrator")
+    seed_live(project, [])
+
+    result = run_cli(project, "ls")
+
+    assert result.returncode == 2, result.stdout
+    assert "invalid choice" in result.stderr
+    assert "Traceback" not in result.stderr
+    assert project.read_state()["calls"] == []
+
+
+def test_status_refuses_an_unreadable_registry(project, capsys):
+    """A read error is a refusal with its reason, not a report in band."""
     (project.root / ".torcha" / "registry.json").unlink(missing_ok=True)
-    seed_live(project, ls_live_tabs())
+    seed_live(project, status_live_tabs())
 
-    assert project.module.ls() == 1
+    result = run_cli(project, "status")
 
-    captured = capsys.readouterr()
-    rows = ls_rows(captured.out)
-    assert len(rows) == 5
-    for row, key in zip(rows, ["orchestrator", "worker_1", "worker_2",
-                               "worker_3", "worker_4"]):
-        assert row.startswith(f"  {key}")
-        assert "unknown" in row
-        assert "the registry could not be read" in row
-    assert "[torcha] 5 declared · ? adopted · ? alive" in captured.out
-    assert "The registry does not exist" in captured.err
+    assert result.returncode == 1, result.stdout
+    assert "The registry does not exist" in result.stderr
+    assert result.stdout == ""
+    assert "Traceback" not in result.stderr
 
 
-def test_ls_says_what_it_can_when_the_live_workspace_is_unreadable(project, capsys):
-    tabs = ls_registry_tabs()
-    tabs["worker_4"] = {"name": "Worker 4", "tab_id": "tb4", "terminal_id": "t4",
-                        "pane_id": "p4", "app": "pi", "pid": 700,
-                        "session_id": None}
-    write_registry(project, tabs=tabs)
+def test_status_refuses_an_unreadable_live_workspace(project):
+    """Same rule the other way: no payload, no `?`, one refusal."""
+    write_registry(project, tabs=status_registry_tabs())
     project.state.write_text(json.dumps(
         {"spaces": [], "calls": [], "ls_fails": True}))
 
-    assert project.module.ls() == 1
+    result = run_cli(project, "status")
 
-    captured = capsys.readouterr()
-    rows = ls_rows(captured.out)
-    assert len(rows) == 5
-    assert all("unknown" in row for row in rows)
-    assert all("the live workspace could not be read" in row for row in rows)
-    assert "[torcha] 5 declared · 5 adopted · ? alive" in captured.out
-    assert "herdr-app returned code 1" in captured.err
+    assert result.returncode == 1, result.stdout
+    assert "herdr-app returned code 1" in result.stderr
+    assert result.stdout == ""
+    assert "Traceback" not in result.stderr
 
 
-
-def test_status_keeps_reading_only_the_registry(project, capsys):
-    """ls adds the declared team; status keeps comparing the registry alone."""
-    write_registry(project, tabs={"orchestrator": {
-        "name": "Orquestador", "tab_id": "tb1", "terminal_id": "t1",
-        "pane_id": "p1", "app": "pi", "pid": 500}})
-    seed_live(project, [live_tab("tb1", "Orquestador", "t1", pid=500)])
-
-    assert project.module.status(as_json=True) == 0
-
-    payload = json.loads(capsys.readouterr().out)
-    assert [role["role"] for role in payload["roles"]] == ["orchestrator"]
-    assert payload["summary"] == {"total": 1, "alive": 1, "diverged": False}
-
-
-def test_ls_reports_a_space_the_registry_remembers_but_herdr_lost(project, capsys):
-    """The space is missing, so the roles are: it says which space and exits 0.
-
-    Ruling on that divergence is `status`'s job; `ls` only has to avoid claiming
-    the project never had a space.
-    """
+def test_status_says_a_space_the_registry_remembers_is_gone(project, capsys):
+    """The space is missing, so the roles are: it says which space, and exits 1."""
+    declare(project, "orchestrator")
     write_registry(project, space="sp-gone", tabs={"orchestrator": {
         "name": "Orquestador", "tab_id": "tb1", "terminal_id": "t1",
-        "pane_id": "p1", "app": "pi", "pid": 500,
+        "pane_id": "p1", "pid": 500,
         "session_id": "01a1f453-0174-7369"}})
     seed_live(project, [live_tab("tb1", "Orquestador", "t1", pid=500)],
               space="sp-other")
 
-    assert project.module.ls() == 0
+    assert project.module.status() == 1
 
     out = capsys.readouterr().out
     assert "[torcha] Space sp-gone is no longer in Herdr." in out
     assert "the space no longer exists" in out
-    assert "[torcha] 5 declared · 1 adopted · 0 alive" in out
+    assert "[torcha] 1 declared · 1 adopted" in out
+    assert "[torcha] 0 of 1 role(s) alive" in out
 
 
 # --- recover: catch up without replacing the session -------------------------
@@ -3831,20 +3938,6 @@ def test_status_refuses_cleanly_without_herdr_app(project):
     assert "Traceback" not in result.stderr
 
 
-def test_ls_refuses_cleanly_without_herdr_app(project):
-    write_registry(project, tabs=ls_registry_tabs())
-
-    result = run_cli(project, "ls", path=without_binaries(project))
-
-    assert result.returncode == 1, result.stdout
-    assert "'herdr-app' is not on PATH" in result.stderr
-    assert "the Herdr workspace cannot be read" in result.stderr
-    assert "Install Herdr" in result.stderr
-    assert "Traceback" not in result.stderr
-    # It still reports the team it can read, saying what it could not read.
-    assert "the live workspace could not be read" in result.stdout
-
-
 def test_status_still_reports_a_herdr_app_that_fails(project):
     """Only the missing binary gets the new message; a failing one speaks for itself."""
     write_registry(project, tabs={})
@@ -4020,7 +4113,7 @@ def test_migrate_refuses_a_step_whose_result_the_loader_does_not_confirm(
 
 
 @pytest.mark.parametrize("args", [
-    ("init", "--plain"), ("discover",), ("status",), ("ls",), ("doctor",),
+    ("init", "--plain"), ("discover",), ("status",), ("doctor",),
     ("start",), ("recover", "orchestrator"),
     ("rename", "orchestrator", "New name"), ("templates",),
     ("handoff", "validate", "handoff.md"), ("handoff", "run"),

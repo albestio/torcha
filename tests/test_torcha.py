@@ -53,6 +53,7 @@ from support import (
     pinned_repository,
     record_sends,
     reusable_handoff,
+    role_tab,
     run_cli,
     seed_live,
     team_space,
@@ -683,13 +684,22 @@ def test_a_new_run_asks_the_tree_again(project, tmp_path, monkeypatch):
     monkeypatch.setenv("PS_LOG", str(walked))
 
     space = team_space(str(project.root))
+    # A named tab nobody declared: naming it costs the walk that identifies the
+    # tab this command runs in, which is the one the two runs must not share.
+    space["tabs"].append(role_tab(9, "Coach", str(project.root)))
     project.state.write_text(json.dumps({"spaces": [space], "calls": []}))
-    write_registry(project)
+    # The team the fixture declares, adopted: the command is green on it, so a
+    # non-zero exit here would be about the run and not about the workspace.
+    write_registry(project, tabs={
+        tab["key"]: {"name": tab["name"], "tab_id": "tb-%02d" % number,
+                     "terminal_id": "t-%02d" % number,
+                     "pane_id": "p-%02d" % number}
+        for number, tab in enumerate(TABS, start=1)})
     path = os.pathsep.join([str(counting), str(project.bin_dir),
                             os.environ["PATH"]])
 
     for _ in range(2):
-        assert run_cli(project, "ls", path=path).returncode == 0
+        assert run_cli(project, "status", path=path).returncode == 0
 
     assert len(walked.read_text().splitlines()) == 2
 
@@ -744,7 +754,7 @@ def test_a_config_without_a_schema_version_is_read_as_version_one(project):
 
     assert project.module.load_config()["schema"] == 1
     # Y el comando que la lee no la rechaza por el campo que no está.
-    result = run_cli(project, "ls")
+    result = run_cli(project, "status")
     assert "schema" not in result.stderr
 
 
@@ -769,8 +779,11 @@ def test_a_command_refuses_the_config_schema_version_it_does_not_know(project):
     (project.root / ".torcha" / "agents.json").write_text(json.dumps({
         "schema": 7,
         "pi": {"executable": "pi", "bootstrap": "greet"}, "tabs": TABS}))
+    # A registry it can read, so the refusal is the configuration's and not the
+    # first source the command tries.
+    write_registry(project, tabs={})
 
-    result = run_cli(project, "ls")
+    result = run_cli(project, "status")
 
     assert result.returncode == 1, result.stdout
     assert "agents.json declares schema 7" in result.stderr

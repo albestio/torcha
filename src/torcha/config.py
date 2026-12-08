@@ -143,12 +143,12 @@ def parse_executable(pi_raw: Any) -> str:
 def configured_executable() -> str:
     """The executable the project configures, or `pi` when it configures none.
 
-    `status` rules on the registry alone and `init` asks before a configuration
-    exists, so the absence of the file is not an error here: only a value that is
-    there is read, and one that is invalid is refused instead of guessed. This is
-    the same shape as `configured_max_tabs`, and the same answer `load_config`
-    gives, because `status` and `ls` decide "alive" with it and must never
-    disagree about a role.
+    `status` compares the declaration with the registry, so it reads this value
+    and `init` asks before a configuration exists: the absence of the file is not
+    an error here, only a value that is there is read, and one that is invalid is
+    refused instead of guessed. This is the same shape as `configured_max_tabs`,
+    and the same answer `load_config` gives, because every command that decides
+    "alive" uses it and they must never disagree about a role.
     """
     if not project.CONFIG_FILE.exists():
         return PI_DEFAULT

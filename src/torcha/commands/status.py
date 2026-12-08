@@ -1,13 +1,26 @@
 # Copyright (C) 2026 Alberto Linares
 # SPDX-License-Identifier: GPL-3.0-or-later
 
-"""The status command: compare the registry with what Herdr reports.
+"""The status command: the declared team, the registry and the workspace, once.
 
-It rules on divergence: a role whose space, tab, terminal or pid no longer
-matches the registry is `missing` or `moved`, and the command exits 1. That
-contract does not move.
+One command answers whether the three agree, because they can disagree in three
+directions and each used to have its own blind spot. `agents.json` declares the
+team, `registry.json` records what was adopted, and Herdr is what is running
+now; a role can be in one and missing from another:
 
-On top of it, and without ever changing the verdict, it prints the detail that
+- a declared role the registry never adopted is `not adopted`, the state the
+  vocabulary already had, with the sentence it already had;
+- a registry role `agents.json` no longer declares is said in its own sentence
+  and keeps the line it always had, because the registry still records it;
+- a registered role whose space, tab, terminal or pid no longer matches the
+  workspace is `missing` or `moved`.
+
+Any of those is a divergence and makes the command exit 1. A role that is `down`
+is information, not divergence: not every agent has to be running. A source that
+cannot be read is a `TorchaError` with its reason on stderr, like every other
+command -- this one never reports a read failure in band.
+
+On top of that, and without ever changing the verdict, it prints the detail that
 decides a handoff: the newest handoff of the role with its age and the `git.head`
 it recorded, how far the repository has moved since that head and whether the
 working tree is dirty, and the tokens the role spent on its last turn read from
@@ -29,14 +42,18 @@ import re
 from datetime import datetime
 from pathlib import Path
 
+from .. import project as project_paths
+from ..config import load_config
 from ..errors import TorchaError
 from ..git import commits_between, is_ancestor, repo_head, working_tree
 from ..handoff import load_handoff, newest_handoff
-from ..herdr import get_spaces, parse_json_output, run_app
+from ..herdr import get_spaces, parse_json_output, run_app, space_id, tab_id
+from ..live import inspect_space, normalize, own_tab, role_tabs
 from ..output import log, note
 from ..registry import load_registry
 # The verdict on a role is one rule, not one per command: the state vocabulary
-# and `role_state` live in the domain layer, and `ls` reports the same answer.
+# and `role_state` live in the domain layer, and this command is the one surface
+# that rules on it.
 from ..team import RoleState, Snapshot, role_state
 
 # A session id is a file name fragment and a glob: anything else is not looked
@@ -531,31 +548,159 @@ def _usage(entry: dict) -> dict:
     return block
 
 
+# --- the team the configuration declares -------------------------------------
+
+
+def _declared() -> dict | None:
+    """The team `agents.json` declares, or None when the project declares none.
+
+    The command answers for the configuration as well as the registry, so it
+    reads the file here. Absence is not an error -- a project whose `agents.json`
+    is gone still gets a verdict on its registry, exactly as before -- but a file
+    that is there and unreadable is refused by the one loader that validates it,
+    like every other command.
+    """
+    if not project_paths.CONFIG_FILE.exists():
+        return None
+    return load_config()
+
+
+def _entries(registry: dict) -> dict[str, dict]:
+    """The registry's tab entries, in the order it recorded them."""
+    raw = (registry.get("herdr") or {}).get("tabs")
+    if not isinstance(raw, dict):
+        return {}
+    return {key: value for key, value in raw.items() if isinstance(value, dict)}
+
+
+def _adopted(entry: dict | None) -> bool:
+    """Whether the registry records a tab for the role: what `not adopted` denies."""
+    return bool(entry and entry.get("tab_id"))
+
+
+def _role(key: str, declared_name: str | None, entry: dict | None,
+          snapshot: Snapshot, current: str | None, tree: dict | None,
+          *, declared: bool | None) -> dict:
+    """One role of the team, with every fact the decision about it needs.
+
+    A role the file declares and the registry records no tab for is `not
+    adopted`: the state the vocabulary already had, with the sentence it already
+    had, and no read of its own. Every other role gets the verdict, so a role the
+    configuration dropped keeps the line it always had.
+
+    `declared` says whether `agents.json` still declares the role: `True`, `False`
+    for one the registry keeps and the file dropped, and `None` when there is no
+    file to compare with. It is not a state: the states are the six the domain
+    layer names, and a role missing from the configuration is a fact about the
+    configuration, not a seventh thing a role can be.
+    """
+    if not _adopted(entry):
+        state, detail = (RoleState.NOT_ADOPTED,
+                         RoleState.DETAIL[RoleState.NOT_ADOPTED])
+    else:
+        state, detail = role_state(entry, snapshot)
+    handoff = _handoff_of(key)
+    session_id = (entry or {}).get("session_id")
+    session_id = session_id if isinstance(session_id, str) else None
+    return {
+        "role": key,
+        "name": (entry or {}).get("name") or declared_name,
+        "terminal": (entry or {}).get("terminal_id") if _adopted(entry) else None,
+        "state": state,
+        "detail": detail,
+        "session": _short_session(session_id) if session_id else None,
+        "session_id": session_id,
+        "declared": declared,
+        "handoff": handoff,
+        "drift": _drift(handoff, current, tree),
+        "usage": _usage(entry or {}),
+    }
+
+
+def _space_line(snapshot: Snapshot) -> None:
+    """The space the team lives in, or the sentence that says it is gone."""
+    if snapshot.space is not None:
+        log(f"Space {space_id(snapshot.space)} · "
+            f"{snapshot.space.get('name') or 'unnamed'}")
+    elif snapshot.wanted:
+        log(f"Space {snapshot.wanted} is no longer in Herdr. Run 'torcha init' "
+            "to create it again.")
+    else:
+        log("No Herdr space for this project was found. Run 'torcha init'.")
+
+
+def _undeclared(snapshot: Snapshot, entries: dict[str, dict],
+                declared: list[dict]) -> list:
+    """Live tabs a human would count as the team but `agents.json` never declares.
+
+    The exclusion predicate is the shared one: the setup marker, a tab Herdr
+    named after its number and the tab running this command are not roles, so
+    naming them would train the human to ignore the message. Identifying the tab
+    this command runs in costs a listing of herdr-core, so it is bought only when
+    there is something to name: a project whose space holds exactly its team pays
+    nothing for an answer that would change no line.
+    """
+    if snapshot.space is None:
+        return []
+    names = {normalize(item["name"]) for item in declared}
+    ids = {entries[item["key"]].get("tab_id") for item in declared
+           if item["key"] in entries}
+    candidates = [tab for tab in role_tabs(inspect_space(snapshot.space, []))
+                  if tab.tab_id not in ids and normalize(tab.name) not in names]
+    if not candidates:
+        return []
+    own = own_tab()
+    own_id = tab_id(own) if own else None
+    return [tab for tab in candidates
+            if own_id is None or tab.tab_id != own_id]
+
+
 def status(as_json: bool = False) -> int:
     registry = load_registry()
     data = parse_json_output(run_app(["ls"]), "herdr-app ls")
-    snapshot = Snapshot(registry=registry, spaces=get_spaces(data))
+    config = _declared()
+    snapshot = Snapshot(registry=registry, spaces=get_spaces(data), config=config)
     current, tree = _repository()
+    entries = _entries(registry)
+    declared = config["tabs"] if config is not None else []
+    declared_keys = {item["key"] for item in declared}
 
-    roles = []
-    for key, entry in ((registry.get("herdr") or {}).get("tabs") or {}).items():
-        state, detail = role_state(entry, snapshot)
-        handoff = _handoff_of(key)
-        roles.append({"role": key, "name": entry.get("name"),
-                      "state": state, "detail": detail,
-                      "handoff": handoff,
-                      "drift": _drift(handoff, current, tree),
-                      "usage": _usage(entry)})
+    roles = [_role(item["key"], item.get("name"), entries.get(item["key"]),
+                   snapshot, current, tree,
+                   declared=None if config is None else True)
+             for item in declared]
+    # A role the file dropped keeps its line: the registry still records it, and
+    # hiding it would lose the handoff, the drift and the tokens of a live agent.
+    # No seventh state is invented for it: `declared` says where it stands and the
+    # report says it in a sentence of its own.
+    roles += [_role(key, None, entry, snapshot, current, tree,
+                    declared=None if config is None else False)
+              for key, entry in entries.items() if key not in declared_keys]
 
     alive = sum(1 for role in roles if role["state"] == RoleState.ALIVE)
-    diverged = any(role["state"] in RoleState.DIVERGENT for role in roles)
+    adopted = (sum(1 for item in declared if _adopted(entries.get(item["key"])))
+               if config is not None else None)
+    dropped = [role["role"] for role in roles if role["declared"] is False]
+    diverged = (any(role["state"] in RoleState.DIVERGENT for role in roles)
+                or any(role["state"] == RoleState.NOT_ADOPTED for role in roles)
+                or bool(dropped))
+    summary = {"total": len(entries),
+               "declared": len(declared) if config is not None else None,
+               "adopted": adopted, "alive": alive, "diverged": diverged}
+    undeclared = _undeclared(snapshot, entries, declared)
 
     if as_json:
         print(json.dumps({
             "registry": {"status": registry.get("status"),
                          "space_id": snapshot.wanted},
+            "space": ({"id": space_id(snapshot.space),
+                       "name": snapshot.space.get("name")}
+                      if snapshot.space is not None else None),
             "roles": roles,
-            "summary": {"total": len(roles), "alive": alive, "diverged": diverged},
+            "undeclared": [{"name": tab.name, "tab_id": tab.tab_id,
+                            "terminal_id": tab.terminal_id, "app": tab.app}
+                           for tab in undeclared],
+            "summary": summary,
         }, indent=2, ensure_ascii=False))
         return 1 if diverged else 0
 
@@ -563,12 +708,28 @@ def status(as_json: bool = False) -> int:
         note(f"The registry is in state {registry.get('status')!r}"
              + (f": {registry['error']}" if registry.get("error") else ""))
 
+    _space_line(snapshot)
     width = max((len(role["role"]) for role in roles), default=4)
     for role in roles:
         log(f"  {role['role']:<{width}}  {role['state']:<11} {role['detail']}")
         log(f"      {'handoff':<8} {role['handoff']['detail']}")
         log(f"      {'drift':<8} {role['drift']['detail']}")
         log(f"      {'tokens':<8} {role['usage']['detail']}")
-    log(f"{alive} of {len(roles)} role(s) alive"
-        + ("" if not diverged else " · the registry no longer describes reality"))
+    if dropped:
+        log(f"agents.json no longer declares {len(dropped)} role(s) the registry "
+            "still records: " + ", ".join(dropped))
+    if snapshot.space is not None:
+        if undeclared:
+            log(f"Tabs not in the team ({len(undeclared)}): "
+                + ", ".join(tab.name for tab in undeclared))
+        else:
+            log("No live tab is outside the team.")
+    if config is None:
+        log("No agents.json: the registry is reported alone, with no team to "
+            "compare it with.")
+    else:
+        log(f"{summary['declared']} declared · {summary['adopted']} adopted")
+    log(f"{alive} of {summary['total']} role(s) alive"
+        + ("" if not diverged else " · the configuration, the registry and the "
+           "workspace disagree"))
     return 1 if diverged else 0

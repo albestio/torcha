@@ -29,7 +29,7 @@ that the provider works, which only `/claude-code-status` inside Pi can say.
 
 ## Status
 
-Early prototype: `init`, `migrate`, `discover`, `status`, `ls`, `doctor`,
+Early prototype: `init`, `migrate`, `discover`, `status`, `doctor`,
 `inspect`, `start`, `recover`, `rename`, `templates`, `save`, `resume` and
 `handoff` exist, in the order `torcha --help` lists them. There is no memory of
 its own: durable knowledge belongs to Engram, `doctor` reports whether Pi is
@@ -53,7 +53,7 @@ Then, with Herdr open and Pi authenticated:
 ```bash
 cd /path/to/your/project
 torcha init                # opens the setup interview and creates the team
-torcha ls                  # the team you declared, against the tabs that exist
+torcha status              # the team you declared, against the tabs that exist
 ```
 
 Three things must already be true, and each one fails with its own message
@@ -337,18 +337,22 @@ running the command is refused like the swap's guard. An agent that is mid-turn
 is not reported as answered: the message is sent, queues behind its current
 turn, and the run says so.
 
-## Listing the team
+## Status: the team, the registry and the workspace
 
-`torcha ls` answers "does `agents.json` match what is on screen?": one line
-per declared role, in declaration order, with its key, name, terminal, state and
-session; then the live tabs that are not in the team; then a summary with the
-declared, adopted and alive counts. A declared role that was never adopted shows
-`not adopted`, which is the case neither `status` nor `discover` can see.
-`ls --json` gives the same data to scripts. It is read-only — it never creates,
-closes, moves or focuses a tab and never writes the registry — and it does not
-replace `torcha status`, which stays the one that rules on divergence. When
-the registry or `herdr-app ls` cannot be read it prints what it can, shows `?`
-for the counts it cannot compute and exits non-zero.
+`torcha status` answers one question — do `agents.json`, `registry.json` and the
+workspace agree about the team? — and rules on the answer. One line per declared
+role, in declaration order, with its state; then any role the registry still
+records that the file no longer declares; then the live tabs that are not in the
+team; then the declared, adopted and alive counts.
+
+A declared role that was never adopted shows `not adopted`; a registered role
+whose tab, terminal, session or pid no longer matches is `missing` or `moved`;
+a role the file dropped keeps its line and one sentence says the file no longer
+declares it. Any of those disagreements exits 1, and `--json` gives the same
+report to scripts. A role that is `down` is information, not a failure: not
+every agent has to be running. It is read-only — it never creates, closes, moves
+or focuses a tab and never writes the registry — and a source it cannot read is
+refused with its reason, not papered over with a guess.
 
 ## Inspecting the team
 
@@ -534,11 +538,11 @@ asking the agent` — instead of quietly doing the other thing.
 
 ## Status: what decides a handoff
 
-`torcha status` still rules on divergence: per registered role it reports
-`alive`, `down`, `missing` or `moved`, prints a summary and exits 1 when any role
-is `missing` or `moved`. Those states, that rule, the exit code and `--json` do
-not change. Under each role line it now adds the three facts that decide who
-needs a handoff:
+`torcha status` rules on divergence: per declared role it reports `alive`,
+`down`, `missing`, `moved` or `not adopted`, prints a summary and exits 1 when
+the configuration, the registry and the workspace disagree about a role. Those
+states, that rule and the exit code are the command's contract. Under each role
+line it adds the three facts that decide who needs a handoff:
 
 ```
   orchestrator  alive       pid 500

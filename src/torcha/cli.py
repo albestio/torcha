@@ -16,7 +16,6 @@ from .commands.handoff import validate as validate_handoff_command
 from .commands.init import init
 from .commands.inspect import DEFAULT_PORT
 from .commands.inspect import inspect as inspect_command
-from .commands.ls import ls
 from .commands.migrate import migrate
 from .commands.recover import recover as recover_command
 from .commands.rename import rename
@@ -41,8 +40,7 @@ def main() -> int:
         ("init", "Create or recover the space and its tabs."),
         ("migrate", "Copy .agentorch/ to .torcha/ and verify the copy."),
         ("discover", "List declared agents and propose an agents.json."),
-        ("status", "Compare the registry with what Herdr reports now."),
-        ("ls", "List the declared team against the live workspace."),
+        ("status", "The declared team, the registry and what Herdr reports."),
         ("doctor", "Check the preconditions torcha needs."),
         ("inspect", "Serve the team, its prompts and its handoffs on loopback."),
         ("start", "Start the agents that are not running."),
@@ -89,7 +87,7 @@ def main() -> int:
             child.add_argument("--dry-run", action="store_true",
                                help="Print what would be resumed and touch "
                                     "nothing: no space, no tab, no registry write.")
-        if name in ("status", "ls"):
+        if name == "status":
             child.add_argument("--json", action="store_true",
                                help="JSON output for scripts.")
         if name == "doctor":
@@ -175,9 +173,6 @@ def main() -> int:
     elif args.command == "status":
         def call():
             return status(as_json=getattr(args, "json", False))
-    elif args.command == "ls":
-        def call():
-            return ls(as_json=getattr(args, "json", False))
     elif args.command == "doctor":
         def call():
             return doctor(as_json=getattr(args, "json", False))
