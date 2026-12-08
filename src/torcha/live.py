@@ -429,13 +429,29 @@ def inspect_space(space: dict, candidates: list[Candidate]) -> list[LiveTab]:
     return tabs
 
 
-def match_tab_entry(label: str, tabs: list[dict], claimed: set[str]):
-    """Find the Herdr tab for a configured label: by name first, then by role.
+def match_tab_entry(label: str, tabs: list[dict], claimed: set[str],
+                    recorded_id: str | None = None):
+    """Find the Herdr tab of a configured label: by recorded id, then name, then role.
 
-    Without the second step, a config seeded from the live workspace with role
-    names would not recognise a tab called "Lead" and would create a duplicate,
-    losing the session the human wanted to keep.
+    The identity of a role's tab is the id the registry records, not the name it
+    carries: `torcha rename` changes the name in Herdr and in the registry and
+    cannot touch `agents.json`, so the configured name of a renamed role is the
+    old one. A tab whose id is the recorded one *is* that role, whatever it is
+    called, and asking the name first created a second tab beside it.
+
+    The name rules stay as the answer the record cannot give: a project with no
+    registry has nothing recorded yet, and a recorded id whose tab no longer
+    exists describes nothing -- that is a real case, not an error. The second
+    step, by role, is why a config seeded from the live workspace with role
+    names recognises a tab called "Lead" instead of creating a duplicate.
+
+    `claimed` wins over every rule, identity included: the answer for one role
+    is never the tab another role already took.
     """
+    if recorded_id and recorded_id not in claimed:
+        for candidate in tabs:
+            if (tab_id(candidate) or "") == recorded_id:
+                return candidate
     for candidate in tabs:
         if (tab_id(candidate) or "") in claimed:
             continue

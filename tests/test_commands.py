@@ -1722,6 +1722,33 @@ def test_rename_refuses_an_unknown_role(project):
     assert project.module.rename("nobody", "Whatever") == 1
 
 
+def test_rename_names_the_file_that_still_calls_the_role_by_its_old_name(
+        project, capsys):
+    """The drift `rename` leaves is said once, so the human can close it."""
+    write_registry(project, tabs={"orchestrator": {
+        "name": "Orquestador", "tab_id": "tb1", "terminal_id": "t1",
+        "pane_id": "p1", "app": "pi", "pid": 500, "session_id": None}})
+    seed_live(project, [live_tab("tb1", "Orquestador", "t1", pid=500)])
+
+    assert project.module.rename("orchestrator", "Orchestrator") == 0
+
+    err = capsys.readouterr().err
+    assert "agents.json" in err
+    assert "Orquestador" in err
+
+
+def test_rename_says_nothing_when_the_configuration_agrees(project, capsys):
+    """Renaming a role to the name it is already configured with is not drift."""
+    write_registry(project, tabs={"orchestrator": {
+        "name": "Orquestador", "tab_id": "tb1", "terminal_id": "t1",
+        "pane_id": "p1", "app": "pi", "pid": 500, "session_id": None}})
+    seed_live(project, [live_tab("tb1", "Orquestador", "t1", pid=500)])
+
+    assert project.module.rename("orchestrator", "Orquestador") == 0
+
+    assert "agents.json" not in capsys.readouterr().err
+
+
 def test_rename_refuses_a_tab_that_no_longer_exists(project):
     write_registry(project, tabs={"orchestrator": {
         "name": "Orquestador", "tab_id": "tb-gone", "terminal_id": "t1",

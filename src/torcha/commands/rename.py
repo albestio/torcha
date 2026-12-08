@@ -10,10 +10,29 @@ the rename.
 
 from __future__ import annotations
 
+from .. import project
+from ..config import load_config
 from ..errors import TorchaError
 from ..herdr import get_spaces, parse_json_output, run_app, tab_id, tabs_of
 from ..output import log, note
 from ..registry import load_registry, save_registry
+
+
+def _configured_name(role: str) -> str | None:
+    """The name `agents.json` gives this role, or None when it does not name it.
+
+    This command cannot keep the two files in step: `agents.json` is the truth a
+    human edits, and the registry is what this command writes. Reading the file
+    is how the run knows whether it just left them disagreeing.
+    """
+    try:
+        config = load_config()
+    except TorchaError:
+        return None
+    for tab in config["tabs"]:
+        if tab["key"] == role:
+            return str(tab["name"])
+    return None
 
 
 def rename(role: str, name: str) -> int:
@@ -50,4 +69,14 @@ def rename(role: str, name: str) -> int:
     entry["name"] = name
     save_registry(registry)
     log(f"{role}: tab renamed to {name!r}")
+    # El fichero que este comando no puede tocar: si sigue llamando al rol por el
+    # nombre viejo, el humano tiene que saberlo una vez, no tropezarse con una
+    # segunda tab. `init` reconoce la tab por el id que el registro guarda, así
+    # que la discrepancia no duplica nada; callarla sí deja dos verdades.
+    configured = _configured_name(role)
+    if configured is not None and configured.casefold() != name.casefold():
+        note(f"{project.CONFIG_FILE} still calls this role {configured!r}, so "
+             "the file and the tab now disagree. 'torcha init' matches the tab "
+             "by the id the registry records and reuses it either way; edit the "
+             "name in that file to make the two agree.")
     return 0

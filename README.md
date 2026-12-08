@@ -145,6 +145,12 @@ does it write a single `orchestrator` role with an empty `role`, left pending
 for the next interactive run. Editing `agents.json` afterwards is how the tabs,
 their names and their roles change.
 
+`init` finds the tab a role already has by the id `registry.json` records for it,
+and only then by the configured name and then by the role slug. A tab whose id is
+the recorded one is that role whatever it is called, so renaming a tab in Herdr
+never costs a second tab; a recorded id whose tab is gone answers nothing and the
+name rules decide, which is also what a project with no registry gets.
+
 ## Memory is optional
 
 Engram is the durable memory the team's prompts use: the catch-up message and the

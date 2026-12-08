@@ -198,16 +198,20 @@ def start_offer(names: list[str]) -> str:
 
 
 def _planned_tabs(tabs_config: list[dict], current_tabs: list[dict],
-                  has_space: bool) -> list[dict]:
+                  has_space: bool,
+                  recorded_ids: dict[str, str] | None = None) -> list[dict]:
     """The configured tabs this run will create, mirroring the creation loop.
 
     The `claimed` set is rebuilt instead of shared with the loop: asking about a
-    count needs a pure answer, and the loop keeps its own.
+    count needs a pure answer, and the loop keeps its own. `recorded_ids` is the
+    same record the loop matches by, so the offer and the loop cannot disagree
+    about which role already has its tab.
     """
     planned: list[dict] = []
     claimed: set[str] = set()
     for index, item in enumerate(tabs_config):
-        found = match_tab_entry(item["name"], current_tabs, claimed)
+        found = match_tab_entry(item["name"], current_tabs, claimed,
+                                (recorded_ids or {}).get(item["key"]))
         if found is not None:
             claimed.add(tab_id(found) or "")
             continue

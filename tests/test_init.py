@@ -404,6 +404,114 @@ def test_init_reuses_a_live_orchestrator_named_lead(project):
     assert project.commands().count("space.new") == 0
 
 
+# --- the tab a role already has, found by identity --------------------------
+
+# The smallest team that can show one role's own tab: a coordinator, as the
+# loader requires, and the worker the drift is about.
+SMALL_TEAM = [
+    {"key": "orchestrator", "name": "Orquestador", "role": "Coordina.",
+     "instructions": "- Reparte el trabajo."},
+    {"key": "worker_1", "name": "Worker 1", "role": "Investiga.",
+     "instructions": "- Investiga y reporta."},
+]
+
+
+def small_team(project):
+    """Write `agents.json` for the smallest team one rename can divide."""
+    (project.root / ".torcha/agents.json").write_text(json.dumps({
+        "pi": {"executable": "pi", "bootstrap": "greet"},
+        "tabs": SMALL_TEAM}))
+
+
+def space_of_this_project(project, tabs):
+    """The live space of this project, holding exactly these tabs.
+
+    The folder is the project's own: a space under another folder is a fresh
+    workspace to `init`, and a test about matching a role's tab must not measure
+    that instead.
+    """
+    project.state.write_text(json.dumps({"spaces": [{
+        "id": "sp01", "name": project.root.name, "folder": str(project.root),
+        "active": True, "tabs": tabs}], "calls": []}))
+
+
+def recorded_role(tab_id_value, name, terminal, pid=None):
+    """A registry entry that records which tab a role lives in."""
+    return {"name": name, "tab_id": tab_id_value, "terminal_id": terminal,
+            "pane_id": "p-" + terminal, "pid": pid, "session_id": None}
+
+
+def test_init_reuses_the_tab_a_rename_left_under_the_old_name(project):
+    """The registry records a tab's identity: a rename must not duplicate it.
+
+    `torcha rename` changes the name in Herdr and in the registry and cannot
+    touch `agents.json`, so the configured name of that role is the old one.
+    Matching by the configured name alone missed the tab and created a second
+    one beside it, for a role that already had its own.
+    """
+    small_team(project)
+    write_registry(project, tabs={
+        "orchestrator": recorded_role("tb-01", "Orquestador", "t-01", 500),
+        "worker_1": recorded_role("tb-02", "Renamed", "t-02", 501)})
+    folder = str(project.root)
+    space_of_this_project(project, [role_tab(1, "Orquestador", folder),
+                                    role_tab(2, "Renamed", folder)])
+
+    assert project.module.init(plain=True) == 0
+
+    assert project.options_for("tab.new") == []
+    assert project.registry()["herdr"]["tabs"]["worker_1"]["tab_id"] == "tb-02"
+
+
+def test_init_falls_back_to_the_name_when_the_recorded_tab_is_gone(project):
+    """An id whose tab no longer exists is a fact, not an error: the name decides."""
+    small_team(project)
+    write_registry(project, tabs={
+        "orchestrator": recorded_role("tb-01", "Orquestador", "t-01", 500),
+        "worker_1": recorded_role("tb-gone", "Worker 1", "t-gone", 501)})
+    folder = str(project.root)
+    space_of_this_project(project, [role_tab(1, "Orquestador", folder),
+                                    role_tab(2, "Worker 1", folder)])
+
+    assert project.module.init(plain=True) == 0
+
+    assert project.options_for("tab.new") == []
+    assert project.registry()["herdr"]["tabs"]["worker_1"]["tab_id"] == "tb-02"
+
+
+def test_a_recorded_tab_id_another_role_claimed_is_not_stolen(project):
+    """`claimed` wins over identity: one tab is never two roles' answer."""
+    small_team(project)
+    write_registry(project, tabs={
+        "orchestrator": recorded_role("tb-01", "Orquestador", "t-01", 500),
+        # El registro del worker apunta a la tab del orquestador: una identidad
+        # ya tomada no puede servir para el segundo rol.
+        "worker_1": recorded_role("tb-01", "Worker 1", "t-01", 500)})
+    folder = str(project.root)
+    space_of_this_project(project, [role_tab(1, "Orquestador", folder),
+                                    role_tab(2, "Worker 1", folder)])
+
+    assert project.module.init(plain=True) == 0
+
+    assert project.options_for("tab.new") == []
+    tabs = project.registry()["herdr"]["tabs"]
+    assert tabs["orchestrator"]["tab_id"] == "tb-01"
+    assert tabs["worker_1"]["tab_id"] == "tb-02"
+
+
+def test_a_project_with_no_registry_matches_tabs_by_name_as_before(project):
+    """A fresh project has no identity to offer: the name rules still decide."""
+    folder = str(project.root)
+    space_of_this_project(project, [role_tab(1, "Orquestador", folder)])
+
+    assert project.module.init(plain=True) == 0
+
+    assert [opts["name"] for opts in project.options_for("tab.new")] == \
+        ["Worker 1", "Worker 2", "Worker 3", "Worker 4"]
+    assert project.registry()["herdr"]["tabs"]["orchestrator"]["tab_id"] == \
+        "tb-01"
+
+
 def test_created_tabs_record_their_session_id_and_adopted_ones_do_not(project):
     project.state.write_text(json.dumps({"spaces": [
         seeded_space("sp01", "proj", "/wrong", str(project.root), "t01")],

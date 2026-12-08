@@ -110,6 +110,18 @@ command, is a role whether or not a Pi is running in it. A tab named and left on
 a shell is the normal state before the first run, so it is adopted instead of
 ignored, and after its agent is up the interview asks it too.
 
+Reconciling the configured tabs with the ones on screen asks three questions in
+this order: is there a live tab whose id is the one `registry.json` records for
+this role, does a live tab carry the configured name, and does a live tab
+express the role's own slug. The identity comes first because a tab renamed in
+Herdr still is that role: `torcha rename` changes the name in Herdr and in the
+registry and cannot touch `agents.json`, so without that first question the
+configured name is the only thing asked and the answer is a second tab for a
+role that already had one. A recorded id whose tab no longer exists answers
+nothing and the name rules decide, exactly as they do in a project that has no
+registry yet; a tab another role already claimed is never taken, not even by
+its recorded id.
+
 A project with no `agents.json` and no role tab is a different case: the session
 you already have open is the only thing that can carry context about the project,
 so it is not thrown away beside a team designed from scratch. When exactly one
@@ -652,6 +664,14 @@ Rename a role's tab in Herdr and record the new name in the registry.
 usage: torcha rename [-h] [--project PATH] role name
 ```
 
+The command changes the tab in Herdr and the name the registry records; it does
+not edit `agents.json`, which is the file a human owns. When that file still
+calls the role by its old name, the run says so once and names the file, because
+the two now disagree. The disagreement is not a trap: `torcha init` matches a
+role's tab by the id the registry records before it looks at any name, so the
+next run reuses the renamed tab instead of creating a second one. Editing the
+name in `agents.json` is what makes the file and the tab agree again.
+
 ### Arguments and options
 
 | Name | What it does |
@@ -664,7 +684,7 @@ usage: torcha rename [-h] [--project PATH] role name
 
 | Code | Meaning |
 | --- | --- |
-| 0 | The tab was renamed and the registry updated. |
+| 0 | The tab was renamed and the registry updated. A file that still calls the role by its old name is reported on stderr; it does not change the exit code. |
 | 1 | The name is empty, the role is not in the registry, the entry has no `tab_id`, the tab no longer exists, or `herdr-app` could not be read or refused the rename. |
 | 2 | Usage error, including a missing `role` or `name`. |
 

@@ -44,7 +44,8 @@ from ..live import (inspect_space, live_payload, match_tab_entry,
                     own_tab as _own_tab, proposal_from_live,
                     report_tabs_without_agent, role_tabs, skeleton_from_live)
 from ..output import error, log, note
-from ..registry import registry_template, save_registry, timestamp, write_json_atomic
+from ..registry import (load_registry, registry_template, save_registry,
+                        timestamp, write_json_atomic)
 from ..team import Foregrounds, session_to_launch
 # Las ofertas de lanzamiento viven en su propio módulo: este comando las pide
 # por el mismo nombre y en el mismo punto que cuando vivían aquí.
@@ -111,6 +112,35 @@ def ignore_file_content() -> str:
 
 # The fields a role carries prose in: either one being empty leaves it pending.
 ROLE_FIELDS = ("role", "instructions")
+
+
+def recorded_tab_ids() -> dict[str, str]:
+    """The tab id the registry on disk records for each role, when it records one.
+
+    This is the identity a tab is matched by before its name: `rename` changes
+    the name in Herdr and in the registry and cannot touch `agents.json`, so the
+    configured name of a renamed role is the old one and only this record still
+    says which tab that role lives in.
+
+    It is read before this run writes its own registry template, for the same
+    reason `recorded_sessions` is. A registry that cannot be read is not a
+    refusal: reconciling a workspace in that state is what `init` is for, and the
+    answer is "nothing was recorded", so the name rules decide as they always did.
+    """
+    try:
+        registry = load_registry()
+    except TorchaError:
+        return {}
+    entries = ((registry.get("herdr") or {}).get("tabs")
+               if isinstance(registry, dict) else None)
+    if not isinstance(entries, dict):
+        return {}
+    recorded = {}
+    for key, entry in entries.items():
+        value = entry.get("tab_id") if isinstance(entry, dict) else None
+        if isinstance(value, str) and value:
+            recorded[str(key)] = value
+    return recorded
 
 
 def unfilled_roles() -> list[str]:
@@ -506,6 +536,10 @@ def init(plain: bool = False, as_json: bool = False,
     # su plantilla encima: son lo único que puede reanudar, y el registro que
     # viene se construye desde cero.
     recorded = recorded_sessions()
+    # La identidad de cada tab, por la misma razón y en el mismo punto: la
+    # plantilla de este run sustituye el fichero, y lo que el registro anterior
+    # decía de cada rol es lo único que puede reconocer una tab renombrada.
+    recorded_ids = recorded_tab_ids()
     # La plantilla no lleva `bootstrap_mode`: este run acaba de renderizar cada
     # fichero con el modo configurado, así que la configuración vuelve a ser la
     # verdad para todos los roles y el registro que dejó un relevo ya no manda
@@ -608,13 +642,15 @@ def init(plain: bool = False, as_json: bool = False,
         if matches:
             start_pi = _start_pi_now(
                 [item["name"] for item in
-                 _planned_tabs(tabs_config, current_tabs, True)], config, say, plain)
+                 _planned_tabs(tabs_config, current_tabs, True, recorded_ids)],
+                config, say, plain)
 
         # 4. Crear solo las tabs ausentes, arrancando Pi en cada una.
         created: list[str] = []
         for index, item in enumerate(tabs_config):
             key, name = item["key"], item["name"]
-            found = match_tab_entry(name, current_tabs, claimed)
+            found = match_tab_entry(name, current_tabs, claimed,
+                                    recorded_ids.get(key))
             if found is not None:
                 claimed.add(tab_id(found) or "")
                 say(f"Existing tab recovered: {name}")
@@ -657,7 +693,8 @@ def init(plain: bool = False, as_json: bool = False,
         foregrounds = Foregrounds(config["pi"]["executable"])
         for item in tabs_config:
             name, key = item["name"], item["key"]
-            tab = match_tab_entry(name, final_tabs, claimed)
+            tab = match_tab_entry(name, final_tabs, claimed,
+                                  recorded_ids.get(key))
             if tab is None:
                 raise TorchaError(f"Tab '{name}' does not appear in Herdr's final state.")
             claimed.add(tab_id(tab) or "")
