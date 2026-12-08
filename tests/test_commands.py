@@ -3758,6 +3758,29 @@ def test_the_notice_is_never_typed_into_a_shell(project, monkeypatch):
 # --- the bootstrap refusal: one sentence, one home --------------------------
 
 
+def test_plain_help_states_the_refusal_the_run_actually_makes(project):
+    """§2.3: the flag's help and its exit code have to tell the same story.
+
+    The help promised "materialise directly" while the run refused with exit 1 on
+    a role whose fields are still empty. Both halves are asserted here, because
+    the trap was the disagreement, not either sentence alone.
+    """
+    broken = [dict(TABS[0]), dict(TABS[1], instructions="")]
+    (project.root / ".torcha" / "agents.json").write_text(
+        json.dumps({"pi": {"executable": "pi", "bootstrap": "greet"}, "tabs": broken}))
+    before = (project.root / ".torcha" / "agents.json").read_text()
+
+    hello = run_cli(project, "init", "--help")
+    assert "materialise directly" not in hello.stdout
+    assert "Refuses when a role still has an empty role or instructions" \
+        in " ".join(hello.stdout.split())
+
+    result = run_cli(project, "init", "--plain")
+    assert result.returncode == 1
+    assert "unfilled" in result.stderr
+    assert (project.root / ".torcha" / "agents.json").read_text() == before
+
+
 def test_handoff_alone_prints_its_own_help_not_the_root_help(project):
     """`torcha handoff` on its own used to print the root parser's help.
 

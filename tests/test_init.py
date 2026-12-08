@@ -282,6 +282,28 @@ def test_bootstrap_none_does_not_await_an_application_it_never_launched(
     assert "no startup prompt" in captured.out
 
 
+def test_bootstrap_none_never_awaits_a_tab_that_cannot_report_an_app(
+        project, capsys):
+    """A real `bootstrap: none` launches nothing, so no tab ever reports an app.
+
+    The test beside this one asserts the same sentence, but its fake reports `pi`
+    instantly, so the pending list is empty with or without the fix and the test
+    locks nothing. This one sets the delay the fake honours: that is the state the
+    trap describes, and it fails without the fix.
+    """
+    state = json.loads(project.state.read_text())
+    state["app_delay_default"] = 50
+    project.state.write_text(json.dumps(state))
+    (project.root / ".torcha" / "agents.json").write_text(
+        json.dumps({"pi": {"executable": "pi", "bootstrap": "none"}, "tabs": TABS}))
+
+    assert project.module.init() == 0
+
+    captured = capsys.readouterr()
+    assert "No application detected yet" not in captured.out + captured.err
+    assert "Pi started with no startup prompt" in captured.out
+
+
 def test_the_setup_interview_does_not_load_the_team_skill(project, monkeypatch):
     captured = {}
 
