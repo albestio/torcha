@@ -39,8 +39,8 @@ covers only what a command prints.
 
 `--json` is **not** a global flag. It exists on exactly those seven command
 lines. `torcha --json discover`, `torcha start --json`, `torcha handoff run
---json`, `torcha rename --json` and `torcha recover --json` are argparse usage
-errors: stderr, exit code 2, nothing executed, no payload.
+--json`, `torcha rename --json` and `torcha handoff catch-up --json` are
+argparse usage errors: stderr, exit code 2, nothing executed, no payload.
 
 `torcha init --discover` is the one surface that writes JSON **without** a flag:
 with no `--json` its stdout is the `proposed` object alone, pretty-printed, or

@@ -3,7 +3,7 @@
 
 """Tests for the torcha commands, `init` excepted.
 
-`status`, `start`, `recover`, `rename`, `check` and `handoff`: each one is
+`status`, `start`, `handoff catch-up`, `rename`, `check` and `handoff`: each one is
 exercised as a command,
 through what it prints, sends, writes and exits with. The files and
 formats those commands read stay in `tests/test_torcha.py`; the harness
@@ -35,6 +35,7 @@ from support import (
     a_space_without_the_role,
     abandoned_commit,
     career_ops_space_with_a_dead_agent,
+    catch_up_registry,
     catch_up_text,
     commit_empty,
     consumed_series,
@@ -64,7 +65,6 @@ from support import (
     pinned_repository,
     presence_block,
     record_sends,
-    recover_registry,
     registry_bytes,
     render_bootstrap,
     repo_head_now,
@@ -2396,12 +2396,16 @@ def test_the_swap_creates_the_tab_through_the_one_launch_path(project):
     space, qué nombre, cerrar antes o no, crear el space cuando falta y qué se
     devuelve -- es `herdr.open_role_tab` para este relevo y para los otros tres
     llamantes.
+
+    `tab_id` y `tab_name` salieron de la lista porque ya no son de la copia: el
+    catch-up vive en este módulo y su guarda de identidad *lee* la tab que el
+    registro apunta — su id y su nombre — sin componer ninguna, que es lo que
+    esta lista prohibe. Los cuatro nombres que quedan son los de crear.
     """
     command = project.module.handoff_command
 
     assert command.open_role_tab is project.module.herdr.open_role_tab
-    inline = {"wait_for_apps", "extract_tab_ids", "tab_name", "tabs_of",
-              "tab_id", "create_tab"}
+    inline = {"wait_for_apps", "extract_tab_ids", "tabs_of", "create_tab"}
     assert inline & set(vars(command)) == set()
 
 
@@ -3929,22 +3933,21 @@ def test_status_says_a_space_the_registry_remembers_is_gone(project, capsys):
     assert "[torcha] 0 of 1 role(s) alive" in out
 
 
-# --- recover: catch up without replacing the session -------------------------
+# --- handoff catch-up: catch up without replacing the session ---------------
 
 
-def test_recover_sends_a_catch_up_to_the_running_agent(project):
+def test_handoff_catch_up_sends_the_catch_up_to_the_running_agent(project):
     """The effect, not the shape: one message, nothing touched, no tab moved."""
-    recover_registry(project)
+    catch_up_registry(project)
     seed_live(project, [live_tab("tb1", "Orquestador", "t1", pid=500)])
     before = registry_bytes(project)
 
-    assert project.module.recover("orchestrator") == 0
+    assert project.module.catch_up("orchestrator") == 0
 
-    # Llega texto al agente vivo, y ese texto es el del catch-up de su rol.
+    # Llega texto al agente vivo, y ese texto es el catch-up de su rol, entero:
+    # el mismo que `recover` enviaba, palabra por palabra.
     assert [address for address, _ in sent(project)] == ["t1"]
-    text = sent(project)[0][1]
-    assert ".torcha/handoffs/orchestrator/" in text
-    assert "git rev-parse HEAD" in text
+    assert sent(project)[0][1] == catch_up_text(project)
 
     # Nada más se toca: ni tab, ni sesión, ni registro, ni handoff.
     assert project.commands() == []
@@ -3952,24 +3955,65 @@ def test_recover_sends_a_catch_up_to_the_running_agent(project):
     assert not (project.root / ".torcha" / "handoffs").exists()
 
 
-def test_recover_refuses_a_role_that_is_not_in_the_registry(project, capsys):
-    recover_registry(project)
+def test_the_handoff_catch_up_command_types_into_the_role(project):
+    """`torcha handoff catch-up <role>`: the name the reference promises.
+
+    What the function underneath does is pinned above, message included. This
+    adds the wiring: the subcommand the parser defines reaches that function,
+    prints its line and sends the same catch-up `recover` sent.
+    """
+    catch_up_registry(project)
+    seed_live(project, [live_tab("tb1", "Orquestador", "t1", pid=500)])
+
+    result = run_cli(project, "handoff", "catch-up", "orchestrator")
+
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == (
+        "[torcha] orchestrator: catch-up message sent to its running session "
+        "(no tab, no session id and no handoff touched)")
+    assert sent(project) == [["t1", catch_up_text(project)]]
+
+
+def test_recover_is_not_a_command_any_more(project):
+    """The retired name: no alias and no grace period, exit 2 on the parser.
+
+    `handoff catch-up` is the same command under the group it belongs to, so
+    nothing is left to run under the old name — and nothing is read, sent or
+    written either: the parser refuses the word before `--project` is applied.
+    """
+    catch_up_registry(project)
+    seed_live(project, [live_tab("tb1", "Orquestador", "t1", pid=500)])
+    before = snapshot_tree(project.root)
+
+    result = run_cli(project, "recover", "orchestrator")
+
+    assert result.returncode == 2, result.stdout
+    assert result.stdout == ""
+    assert "invalid choice" in result.stderr
+    assert "Traceback" not in result.stderr
+    assert snapshot_tree(project.root) == before
+    assert project.read_state()["calls"] == []
+    assert sent(project) == []
+
+
+def test_handoff_catch_up_refuses_a_role_that_is_not_in_the_registry(project, capsys):
+    catch_up_registry(project)
     seed_live(project, [live_tab("tb1", "Orquestador", "t1", pid=500)])
     before = registry_bytes(project)
 
-    assert project.module.recover("ghost") == 1
+    assert project.module.catch_up("ghost") == 1
 
     assert "There is no role 'ghost' in the registry" in capsys.readouterr().err
     assert sent(project) == []
     assert registry_bytes(project) == before
 
 
-def test_recover_refuses_a_role_with_no_running_agent(project, capsys):
+def test_handoff_catch_up_refuses_a_role_with_no_running_agent(project, capsys):
     """No agent in that terminal: nothing is typed and `start` is the way forward."""
-    recover_registry(project)
+    catch_up_registry(project)
     seed_live(project, [live_tab("tb2", "Worker 1", "t2", app=None)])
 
-    assert project.module.recover("worker_1") == 1
+    assert project.module.catch_up("worker_1") == 1
 
     err = capsys.readouterr().err
     assert "no agent is running" in err
@@ -3978,14 +4022,14 @@ def test_recover_refuses_a_role_with_no_running_agent(project, capsys):
     assert project.commands() == []
 
 
-def test_recover_refuses_the_terminal_running_the_command(project, monkeypatch,
+def test_handoff_catch_up_refuses_the_terminal_running_the_command(project, monkeypatch,
                                                          capsys):
-    recover_registry(project)
+    catch_up_registry(project)
     seed_live(project, [live_tab("tb1", "Orquestador", "t1", pid=500)])
-    monkeypatch.setattr(project.module.recover_module, "runs_inside",
+    monkeypatch.setattr(project.module.handoff_command, "runs_inside",
                         lambda *_: True)
 
-    assert project.module.recover("orchestrator") == 1
+    assert project.module.catch_up("orchestrator") == 1
 
     assert ("that terminal is the one running this command"
             in capsys.readouterr().err)
@@ -4012,15 +4056,15 @@ def test_the_catch_up_message_is_its_own_text(project):
     assert "Fill in the handoff" not in text
 
 
-def test_recover_refuses_a_terminal_that_now_lives_in_another_tab(project, capsys):
+def test_handoff_catch_up_refuses_a_terminal_that_now_lives_in_another_tab(project, capsys):
     """A terminal running the right executable is not enough: the id can carry
     another role's tab, and this role's handoff path would go to a stranger.
     """
-    recover_registry(project)
+    catch_up_registry(project)
     seed_live(project, [live_tab("tb9", "Worker 1", "t1", pid=500)])
     before = registry_bytes(project)
 
-    assert project.module.recover("orchestrator") == 1
+    assert project.module.catch_up("orchestrator") == 1
 
     err = capsys.readouterr().err
     assert "tb1" in err and "tb9" in err
@@ -4030,12 +4074,12 @@ def test_recover_refuses_a_terminal_that_now_lives_in_another_tab(project, capsy
     assert registry_bytes(project) == before
 
 
-def test_recover_warns_about_a_renamed_tab_and_still_sends(project, capsys):
+def test_handoff_catch_up_warns_about_a_renamed_tab_and_still_sends(project, capsys):
     """Renombrar la tab no cambia quién está dentro: se avisa y se envía."""
-    recover_registry(project)
+    catch_up_registry(project)
     seed_live(project, [live_tab("tb1", "Another name", "t1", pid=500)])
 
-    assert project.module.recover("orchestrator") == 0
+    assert project.module.catch_up("orchestrator") == 0
 
     err = capsys.readouterr().err
     assert "Another name" in err and "Orquestador" in err
@@ -4043,7 +4087,7 @@ def test_recover_warns_about_a_renamed_tab_and_still_sends(project, capsys):
     assert [address for address, _ in sent(project)] == ["t1"]
 
 
-def test_recover_refuses_an_entry_with_no_terminal(project, capsys):
+def test_handoff_catch_up_refuses_an_entry_with_no_terminal(project, capsys):
     """No terminal id: nothing to prove, so nothing is sent and `start` is the way."""
     write_registry(project, tabs={"orchestrator": {
         "name": "Orquestador", "tab_id": "tb1", "terminal_id": None,
@@ -4051,7 +4095,7 @@ def test_recover_refuses_an_entry_with_no_terminal(project, capsys):
     seed_live(project, [live_tab("tb1", "Orquestador", "t1", pid=500)])
     before = registry_bytes(project)
 
-    assert project.module.recover("orchestrator") == 1
+    assert project.module.catch_up("orchestrator") == 1
 
     err = capsys.readouterr().err
     assert "the registry has no terminal" in err
@@ -4060,15 +4104,15 @@ def test_recover_refuses_an_entry_with_no_terminal(project, capsys):
     assert registry_bytes(project) == before
 
 
-def test_recover_fails_when_herdr_core_refuses_the_send(project, capsys):
+def test_handoff_catch_up_fails_when_herdr_core_refuses_the_send(project, capsys):
     """A refusal is a failure, never a silent success."""
-    recover_registry(project)
+    catch_up_registry(project)
     seed_live(project, [live_tab("tb1", "Orquestador", "t1", pid=500)])
     state = project.read_state()
     state["hc_send_fails"] = True
     project.state.write_text(json.dumps(state))
 
-    assert project.module.recover("orchestrator") == 1
+    assert project.module.catch_up("orchestrator") == 1
 
     captured = capsys.readouterr()
     assert "did not accept the send" in captured.err
@@ -4077,15 +4121,15 @@ def test_recover_fails_when_herdr_core_refuses_the_send(project, capsys):
     assert sent(project) == []
 
 
-def test_recover_reports_a_mid_turn_agent_as_queued(project, capsys):
+def test_handoff_catch_up_reports_a_mid_turn_agent_as_queued(project, capsys):
     """The message is sent, but the human is not told the agent has answered."""
-    recover_registry(project)
+    catch_up_registry(project)
     seed_live(project, [live_tab("tb1", "Orquestador", "t1", pid=500)])
     state = project.read_state()
     state["spaces"][0]["tabs"][0]["terminals"][0]["status"] = "working"
     project.state.write_text(json.dumps(state))
 
-    assert project.module.recover("orchestrator") == 0
+    assert project.module.catch_up("orchestrator") == 0
 
     captured = capsys.readouterr()
     assert "the agent is working" in captured.err
@@ -4105,17 +4149,17 @@ def test_the_catch_up_says_what_to_do_without_a_handoff_or_engram(project):
     assert "If there is nothing" in text     # nothing in Engram for this role
 
 
-def test_recover_names_the_project_it_was_run_in(project):
+def test_handoff_catch_up_names_the_project_it_was_run_in(project):
     """The project in the message is the one measured here, not a constant.
 
     `"proj" in text` would also match the word "project", so the whole phrase
     is compared against the name the fixture's own `project.PROJECT_NAME` holds.
     """
-    recover_registry(project)
+    catch_up_registry(project)
     seed_live(project, [live_tab("tb1", "Orquestador", "t1", pid=500)])
     measured = project.module.paths.PROJECT_NAME
 
-    assert project.module.recover("orchestrator") == 0
+    assert project.module.catch_up("orchestrator") == 0
 
     text = sent(project)[0][1]
     assert f"the project `{measured}`" in text
@@ -4381,7 +4425,7 @@ def test_init_migrate_with_json_leaves_stdout_for_the_machine(project):
 @pytest.mark.parametrize("args", [
     ("init", "--plain"), ("init", "--discover"), ("init", "--list-templates"),
     ("status",), ("check",),
-    ("start",), ("recover", "orchestrator"),
+    ("start",), ("handoff", "catch-up", "orchestrator"),
     ("rename", "orchestrator", "New name"),
     ("handoff", "validate", "handoff.md"), ("handoff", "run"),
 ])
@@ -4486,13 +4530,14 @@ def test_handoff_alone_prints_its_own_help_not_the_root_help(project):
     """`torcha handoff` on its own used to print the root parser's help.
 
     The documentation has always said it prints the help of its subcommands, and
-    a human typing the group name is asking what the group offers.
+    a human typing the group name is asking what the group offers: the write
+    side, the check, and the catch-up that used to be `torcha recover`.
     """
     result = run_cli(project, "handoff")
 
     assert result.returncode == 0
     assert "usage: torcha handoff" in result.stdout
-    assert "{run,validate}" in result.stdout
+    assert "{run,validate,catch-up}" in result.stdout
 
 
 def test_no_command_reaches_a_sibling_through_the_package_root():

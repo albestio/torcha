@@ -10,12 +10,12 @@ from pathlib import Path
 
 from . import __version__ as VERSION
 from .commands.check import check
+from .commands.handoff import catch_up as catch_up_handoff_command
 from .commands.handoff import run as run_handoff_command
 from .commands.handoff import validate as validate_handoff_command
 from .commands.init import init
 from .commands.inspect import DEFAULT_PORT
 from .commands.inspect import inspect as inspect_command
-from .commands.recover import recover as recover_command
 from .commands.rename import rename
 from .commands.resume import resume
 from .commands.save import save
@@ -39,7 +39,6 @@ def main() -> int:
         ("check", "Check the preconditions torcha needs."),
         ("inspect", "Serve the team, its prompts and its handoffs on loopback."),
         ("start", "Start the agents that are not running."),
-        ("recover", "Ask a running agent to catch up without replacing its session."),
         ("rename", "Rename a role's tab."),
         ("save", "Snapshot the pinned terminals outside every project."),
         ("resume", "Bring the pinned agents of the snapshot back, project by project."),
@@ -111,9 +110,6 @@ def main() -> int:
         if name == "rename":
             child.add_argument("role", help="Role in the registry.")
             child.add_argument("name", help="New name of the tab.")
-        if name == "recover":
-            child.add_argument("role", help="Role in the registry, running in its "
-                                            "own tab.")
         if name == "start":
             child.add_argument("role", nargs="?",
                                help="Start only this role.")
@@ -154,6 +150,11 @@ def main() -> int:
                                  help="JSON output for scripts.")
     validate_parser.add_argument("--check-head", action="store_true",
                                  help="Compare git.head with the current commit.")
+    catch_up_parser = handoff_sub.add_parser(
+        "catch-up", help="Send one catch-up message to a role's running agent, "
+                          "without replacing its session.")
+    catch_up_parser.add_argument("role", help="Role in the registry, running in "
+                                              "its own tab.")
     args = parser.parse_args()
     try:
         configure_project(Path(args.project) if getattr(args, "project", None) else None)
@@ -202,9 +203,6 @@ def main() -> int:
             return start(role=getattr(args, "role", None),
                          fresh=getattr(args, "fresh", False),
                          recreate=getattr(args, "recreate", False))
-    elif args.command == "recover":
-        def call():
-            return recover_command(args.role)
     elif args.command == "handoff" and getattr(args, "handoff_command", None) == "run":
         def call():
             return run_handoff_command(
@@ -218,6 +216,9 @@ def main() -> int:
             return validate_handoff_command(
                 args.path, as_json=getattr(args, "json", False),
                 check_head=getattr(args, "check_head", False))
+    elif args.command == "handoff" and getattr(args, "handoff_command", None) == "catch-up":
+        def call():
+            return catch_up_handoff_command(args.role)
     elif args.command == "handoff":
         args.handoff_parser.print_help()
         return 0

@@ -438,7 +438,6 @@ def load_modules():
     import torcha.commands.init
     import torcha.commands.init_launch
     import torcha.commands.inspect
-    import torcha.commands.recover
     import torcha.commands.rename
     import torcha.commands.resume
     import torcha.commands.save
@@ -481,9 +480,8 @@ def load_modules():
         status=torcha.commands.status.status,
         handoff=torcha.handoff,
         handoff_command=torcha.commands.handoff,
+        catch_up=torcha.commands.handoff.catch_up,
         start=torcha.commands.start.start,
-        recover=torcha.commands.recover.recover,
-        recover_module=torcha.commands.recover,
         rename=torcha.commands.rename.rename,
         save=torcha.commands.save.save,
         save_module=torcha.commands.save,
@@ -1535,7 +1533,7 @@ def status_rows(stdout):
             if line.startswith("[torcha]   ") and line[11:12] != " "]
 
 
-def recover_registry(project):
+def catch_up_registry(project):
     """Two roles: one running, one whose terminal no longer holds an agent."""
     write_registry(project, tabs={
         "orchestrator": {"name": "Orquestador", "tab_id": "tb1", "terminal_id": "t1",
@@ -1556,10 +1554,10 @@ def sent(project):
 
 
 def catch_up_text(project, **overrides):
-    """The catch-up as the command renders it, with every field it names."""
+    """The catch-up as `handoff catch-up` renders it, with every field it names."""
     fields = {"project": "proj", "key": "orchestrator", "name": "Orquestador"}
     fields.update(overrides)
-    return project.module.recover_module.CATCH_UP.format(**fields)
+    return project.module.handoff_command.CATCH_UP.format(**fields)
 
 
 def run_cli(project, *args, path=None):

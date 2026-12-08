@@ -4,7 +4,8 @@
 """The loopback server of the inspection surface.
 
 It binds `127.0.0.1` and nothing else, and it refuses a request that did not come
-from its own origin: the pages may run `torcha start` and `torcha recover`, so a
+from its own origin: the pages may run `torcha start` and `torcha handoff
+catch-up`, so a
 browser tab anywhere on the machine must not be able to make it act. The four
 guards are independent on purpose --
 

@@ -325,10 +325,10 @@ def _actions(role: dict[str, Any], token: str) -> str:
         f'<span class="path">torcha start {key}</span></form>'
         f'<form class="action" method="post" action="/role/{key}/recover">{field}'
         f'<button class="secondary" type="submit">Recover</button>'
-        f'<span class="path">torcha recover {key}</span></form>'
-        '<p class="dim">Launch resumes the session the registry records; recover '
-        'types the catch-up message into the agent already running. Nothing else '
-        'is touched.</p>')
+        f'<span class="path">torcha handoff catch-up {key}</span></form>'
+        '<p class="dim">Launch resumes the session the registry records; '
+        'catch-up types the message into the agent already running. Nothing '
+        'else is touched.</p>')
 
 
 def _result(result: dict[str, Any] | None) -> str:

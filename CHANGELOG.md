@@ -13,7 +13,8 @@ uses semantic versioning.
   state and the whole handoff history — every document at any depth, newest
   first, with its author, its status and its age. It is read-only except for the
   two actions that repair a role, Launch and Recover, which run `torcha start`
-  and `torcha recover` behind the token of that run, which only the page this
+  and `torcha handoff catch-up` behind the token of that run, which only the
+  page this
   surface served carries. The socket is bound to `127.0.0.1` and nothing
   else, a request addressed to another host is refused, and a role whose tab is
   the tab the surface runs in refuses both actions. No new dependency: it is
@@ -95,6 +96,16 @@ uses semantic versioning.
 - `torcha doctor`, with no alias and no grace period: it was the same command
   `torcha check` now is. The parser no longer defines it (so `torcha doctor` is
   a usage error, exit 2), and no document names it.
+- `torcha recover`, with no alias and no grace period: `torcha handoff catch-up
+  <role>` is the same command beside the other two sides of the protocol it
+  belongs to — `handoff run` writes a document, `handoff validate` checks one,
+  and `catch-up` makes a live agent read its newest one. The same message, the
+  same refusals, the same exit codes, the same cost: one read of the workspace
+  for the tab identity, one read of the terminal for the guard, one for its OSC
+  state and one send. The parser no longer defines `recover` (so `torcha recover`
+  is a usage error, exit 2, and nothing is read, sent or written), the module
+  that ran it is gone, and `docs/cli.md`, `docs/json.md`, the README and the
+  team skill name the new form.
 
 ## [0.6.3] - 2026-12-03
 

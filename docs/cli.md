@@ -39,9 +39,9 @@ The parsers declare it with argparse's `SUPPRESS` default, so a `--project`
 given at one level is not overwritten by a level that omits it.
 
 `torcha handoff` is a group: `--project` belongs to it and must come **before**
-the subcommand (`torcha handoff --project PATH run <role>`). `handoff run` and
-`handoff validate` define no `--project` of their own, so putting it after them
-is a usage error, exit 2.
+the subcommand (`torcha handoff --project PATH run <role>`). `handoff run`,
+`handoff validate` and `handoff catch-up` define no `--project` of their own, so
+putting it after any of them is a usage error, exit 2.
 
 ### `--json`
 
@@ -61,7 +61,7 @@ dispatches to one subcommand; with no subcommand at all it prints the same help
 `--help` prints; it never runs a command of its own.
 
 ```text
-usage: torcha [-h] [--version] [--project PATH] {init,status,check,inspect,start,recover,rename,save,resume,handoff} ...
+usage: torcha [-h] [--version] [--project PATH] {init,status,check,inspect,start,rename,save,resume,handoff} ...
 ```
 
 ### Arguments and options
@@ -537,7 +537,7 @@ the same wiring step after either.
 Serve one project's team on loopback and open it in a browser: every declared
 role with its key, name, role sentence and instructions, the system prompt `pi`
 reads in both modes, what the role is doing now, and its whole handoff history —
-plus the two actions that repair a role, `start` and `recover`.
+plus the two actions that repair a role, `start` and `handoff catch-up`.
 
 ```text
 usage: torcha inspect [-h] [--project PATH] [--port PORT] [--no-open] [--json]
@@ -563,7 +563,8 @@ files, the registry and the handoff directory are read, and the model is built
 again on every request, so a page reflects the world at the moment it was asked
 for. The only two things that change anything are the actions — **Launch** and
 **Recover**, which run the same code `torcha start <role>` and
-`torcha recover <role>` run, with their rules and their refusals. An action is a
+`torcha handoff catch-up <role>` run, with their rules and their refusals. An
+action is a
 `POST` whose form must carry the token of this run: the token is minted when the
 server starts and appears only in a hidden field of the page served from here, no
 `Access-Control-Allow-Origin` header is ever sent, and the CSP forbids frames, so
@@ -669,30 +670,6 @@ exit code: the roles are already started by then.
 | 0 | No role reported a problem. A role already running the session the registry recorded is counted as skipped, and skipping is not a failure. |
 | 1 | At least one role failed: a tab or terminal missing without `--recreate`, a tab whose foreground runs a different Pi session than the recorded one (reported and left alone, never closed without `--recreate`), a terminal that is not a shell, a bootstrap file that does not hold the mode recorded for the role (or, with no record, the configured one), a tab that could not be created, an agent that did not appear in time, a role that is not in the registry, a space the registry names but Herdr no longer has, or a live workspace that could not be read at all. |
 | 2 | Usage error. |
-
-## `torcha recover`
-
-Send one catch-up message to a role's running agent and return, without touching
-the tab, the session id, the registry or any handoff.
-
-```text
-usage: torcha recover [-h] [--project PATH] role
-```
-
-### Arguments and options
-
-| Name | What it does |
-| --- | --- |
-| `--project` | `--project PATH`, the project directory to act on; the current one by default. Shared by every command (see above). |
-| `role` | The role in the registry, running in its own tab. Required. |
-
-### Exit codes
-
-| Code | Meaning |
-| --- | --- |
-| 0 | The message was sent, or queued behind the agent's current turn — the run says which. |
-| 1 | Nothing was sent: the role is not in the registry, the entry has no terminal, no agent is running there, the terminal is not in the tab the registry records for the role, the terminal is the one running this command, or herdr-core refused the send. |
-| 2 | Usage error, including the missing `role`. |
 
 ## `torcha rename`
 
@@ -904,18 +881,19 @@ usage: torcha resume [-h] [--project PATH] [--json] [--dry-run]
 
 ## `torcha handoff`
 
-The group for handoff documents. On its own it prints the help of its
+The group for handoff documents: the write side (`run`), the check
+(`validate`) and the read side (`catch-up`). On its own it prints the help of its
 subcommands and does nothing else.
 
 ```text
-usage: torcha handoff [-h] [--project PATH] {run,validate} ...
+usage: torcha handoff [-h] [--project PATH] {run,validate,catch-up} ...
 ```
 
 ### Arguments and options
 
 | Name | What it does |
 | --- | --- |
-| `--project` | `--project PATH`, the project directory to act on; the current one by default. Shared by every command (see above), and here it must come before `run` or `validate`. |
+| `--project` | `--project PATH`, the project directory to act on; the current one by default. Shared by every command (see above), and here it must come before `run`, `validate` or `catch-up`. |
 
 ### Exit codes
 
@@ -923,7 +901,7 @@ usage: torcha handoff [-h] [--project PATH] {run,validate} ...
 | --- | --- |
 | 0 | The help was printed. |
 | 1 | `--project` points at something that is not an existing directory. |
-| 2 | Usage error, including an unknown subcommand or a `--project` placed after `run` or `validate`. |
+| 2 | Usage error, including an unknown subcommand or a `--project` placed after `run`, `validate` or `catch-up`. |
 
 ## `torcha handoff run`
 
@@ -1051,3 +1029,48 @@ usage: torcha handoff validate [-h] [--json] [--check-head] path
 | 0 | The document is valid. |
 | 1 | At least one problem, or the file does not exist or is not readable JSON. |
 | 2 | Usage error, including the missing `path`. |
+
+## `torcha handoff catch-up`
+
+Send one catch-up message to a role's running agent and return, without touching
+the tab, the session id, the registry or any handoff. It is the read side of the
+handoff protocol: `run` asks a session to write the state its successor inherits,
+`validate` checks a document on disk, and `catch-up` types one message into the
+agent that is already running so it reads its newest handoff, measures it against
+the repository and looks itself up in Engram.
+
+The message names the project, the role and its human name, and it has a branch
+for each empty source: with no handoff, or with nothing in Engram for that role,
+the agent is told to say so and continue instead of reporting a comparison it
+could not make. The answer arrives in the agent's own tab. The session keeps its
+id: nothing is restarted, no tab is created, closed, moved or focused and no
+handoff is opened.
+
+Nothing is sent unless the target is that role's own tab. The terminal is looked
+up in the live workspace and must belong to the tab id the registry records for
+it, and to the same name when both sides report one — otherwise the run is
+refused, says which tab it found and asks for `torcha start <role>`, because
+delivering one role's handoff path to another agent is worse than not sending. A
+role with no agent and an entry with no terminal are refused the same way, and
+the terminal running the command is refused like the swap's guard.
+
+An agent that is mid-turn is not reported as answered: the message is sent, it
+queues behind the current turn, and the run says so.
+
+```text
+usage: torcha handoff catch-up [-h] role
+```
+
+### Arguments and options
+
+| Name | What it does |
+| --- | --- |
+| `role` | The role in the registry, running in its own tab. Required; a role that is not in the registry is a refusal, exit 1. |
+
+### Exit codes
+
+| Code | Meaning |
+| --- | --- |
+| 0 | The message was sent, or queued behind the agent's current turn — the run says which. |
+| 1 | Nothing was sent: the role is not in the registry, the entry has no terminal, no agent is running there, the terminal is not in the tab the registry records for the role, the terminal is the one running this command, or herdr-core refused the send. |
+| 2 | Usage error, including the missing `role`. |

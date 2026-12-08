@@ -127,6 +127,25 @@ def test_the_orchestrator_notice_reads_its_terminal_once(project, monkeypatch,
     assert _get_calls(project).count("t1") == 1
 
 
+def test_the_catch_up_pays_the_guard_and_the_send(two_roles, capsys):
+    """`handoff catch-up` costs what `recover` cost: reading a live terminal.
+
+    One read of the workspace, for the tab the registry records for the role:
+    a terminal running the right executable is not enough when the id was reused
+    and now carries another role's tab. The guard asks two questions of that one
+    terminal -- is the configured agent in its foreground, is it the terminal
+    running this command -- and the run's memo answers both from one `hc get`.
+    The OSC state that decides whether the message queues is read separately,
+    because a send in flight is not decided by an answer taken before the
+    previous turn ended. Then the send itself. Nothing is created or moved.
+    """
+    assert _cost(two_roles,
+                 lambda: two_roles.module.catch_up("orchestrator")) == (1, 3)
+
+    assert _get_calls(two_roles) == ["t1", "t1"]
+    capsys.readouterr()
+
+
 def test_the_call_up_decision_pays_one_get_per_role_tab(project):
     """The offer's decision, measured: one `hc get` per role tab and no more.
 

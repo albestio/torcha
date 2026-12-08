@@ -27,10 +27,10 @@ design. Read it once, then act.
 
 ## Catch up on your own
 
-Nobody can do this for you: `torcha recover <role>` refuses the terminal that
-runs the command, because sending a message to yourself is pointless. You have
-the file system, `git` and Engram, so run the procedure yourself — at launch,
-and whenever the human asks where your role stands.
+Nobody can do this for you: `torcha handoff catch-up <role>` refuses the
+terminal that runs the command, because sending a message to yourself is
+pointless. You have the file system, `git` and Engram, so run the procedure
+yourself — at launch, and whenever the human asks where your role stands.
 
 1. **Read your newest handoff.** The newest file by modification time in
    `.torcha/handoffs/<key>/`. Read it whole, not a snippet.
@@ -106,8 +106,8 @@ command runs there, you are still the session holding the role.
 | `torcha status` | the declared team, the registry and the workspace, with the state of each role, the newest handoff, its drift against the repository and the tokens of the last turn — plus any role declared and never adopted, and any registered role the configuration dropped |
 | `torcha handoff validate <path>` | whether a handoff document is acceptable |
 
-Every other command — `init`, `start`, `recover`, `handoff run` — belongs to the
-human or to the orchestrator, not to you.
+Every other command — `init`, `start`, `handoff run`, `handoff catch-up` —
+belongs to the human or to the orchestrator, not to you.
 
 ## Never
 
@@ -118,6 +118,6 @@ human or to the orchestrator, not to you.
 - Silence something you do not understand — a second data directory, a moved
   path — by adding it to a `.gitignore` or ignoring it. Say what you saw.
 - Write the registry, the bootstrap files or `git` in a handoff.
-- Run `recover` or `handoff run --swap` against yourself.
+- Run `handoff catch-up` or `handoff run --swap` against yourself.
 - Report a handoff as swapped, or a role as relieved, before someone outside
   your tab ran the command.

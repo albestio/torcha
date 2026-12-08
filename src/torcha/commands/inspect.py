@@ -5,13 +5,13 @@
 
 The surface answers on `127.0.0.1` and only there (`inspect_server` owns that
 rule), it reads the project it was launched in and never another one, and the two
-things it can do are the two commands that repair a role: `start` and `recover`.
-Nothing else is reachable from a browser.
+things it can do are the two commands that repair a role: `start` and
+`handoff catch-up`. Nothing else is reachable from a browser.
 
 One guard is added here because only this process knows it: the tab the surface
 was started from. Replacing that tab kills the server halfway through the action
 and leaves a role with no agent and no page to report it from, which is the same
-reason `recover` refuses the terminal running it.
+reason the catch-up refuses the terminal running it.
 """
 
 from __future__ import annotations
@@ -28,8 +28,13 @@ from ..inspect_server import DEFAULT_PORT, Surface, make_server
 from ..live import own_tab
 from ..output import log, note
 from ..registry import load_registry
-from .recover import recover
+from .handoff import catch_up
 from .start import start
+
+# The page's second action is still the recover action -- its form posts to
+# `/role/<key>/recover` -- and it runs the catch-up `handoff catch-up` runs: one
+# command with a name in each surface, never two functions.
+recover = catch_up
 
 OWN_TAB_REFUSAL = (
     "{role}: this surface runs in that role's own tab, so launching or "

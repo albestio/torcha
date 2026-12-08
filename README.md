@@ -37,7 +37,7 @@ while `torcha init --list-templates` names the ones that ship.
 ## Status
 
 Early prototype: `init`, `status`, `check`,
-`inspect`, `start`, `recover`, `rename`, `save`, `resume` and
+`inspect`, `start`, `rename`, `save`, `resume` and
 `handoff` exist, in the order `torcha --help` lists them. There is no memory of
 its own: durable knowledge belongs to Engram, `check` reports whether Pi is
 wired to it and `init` offers to do it. Do not expect stability.
@@ -285,8 +285,9 @@ Every agent `torcha` launches receives the packaged team skill as well, with
 teaches the agent what no command can do for it: how to catch up on its own from
 its newest handoff, `git rev-parse HEAD` and Engram, and how to hand over — fill
 the document torcha created, validate it with `torcha handoff validate`,
-then ask the human or the orchestrator to run the swap, because neither the swap
-nor `torcha recover` can target the tab running the command. The path comes
+then ask the human or the orchestrator to run the swap, because neither the
+swap nor `torcha handoff catch-up` can target the tab running the command. The
+path comes
 from the package, so the target project needs nothing. This costs tokens in
 every session, by design: a skill an agent must discover on demand is one it can
 skip. With `pi.bootstrap: "none"` no session is launched, so no skill is loaded
@@ -324,11 +325,13 @@ workflow those flags implement.
 
 ## Catching a running agent up
 
-`torcha recover <role>` sends one short catch-up message to that role's
+`torcha handoff catch-up <role>` sends one short catch-up message to that role's
 running agent: read your newest handoff (the newest file by modification time),
 compare its `git.head` with `git rev-parse HEAD`, treat the working tree as the
 source of truth, look the role up in Engram, and answer with what is done, what
-is pending and what the repository contradicts. The message names the project
+is pending and what the repository contradicts. It is the read side of the same
+protocol `torcha handoff run` writes and `torcha handoff validate` checks, and it
+used to be a command of its own, `torcha recover`. The message names the project
 and the role, and it has a branch for each empty source: with no handoff, or
 with nothing in Engram for that role, the agent is told to say so and continue
 instead of reporting a comparison it could not make.
@@ -377,8 +380,9 @@ beside it, and the same drift sentence `start` refuses on is shown when the two
 disagree — or "what has this role been doing?" without opening a session to ask.
 
 It reads. The only two things it changes are its two buttons: Launch runs
-`torcha start <role>` and Recover runs `torcha recover <role>`, with their rules
-and their refusals, and each form carries a token minted for that run, so no
+`torcha start <role>` and Recover runs `torcha handoff catch-up <role>`, with
+their rules and their refusals, and each form carries a token minted for that
+run, so no
 other page on the machine can press them. The surface is loopback-only — it
 never listens on anything but `127.0.0.1`, refuses a request addressed to another
 host, and reads only the project it was launched in. `torcha inspect --json`
