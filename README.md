@@ -506,25 +506,31 @@ the old layout survive.
 
 After a relief the document is already written and validated, so asking for it
 again costs a turn and rewrites what was just agreed. `--use-existing` reuses
-the newest handoff that already validates instead: nothing is sent to the agent,
-no new document is created and the document is left exactly as written. The run
-states the document's age in words (`reusing the handoff written 2h ago`), so
-reusing something from last week is visible rather than silent.
+the newest handoff that already validates and whose head still holds instead:
+nothing is sent to the agent, no new document is created and the document is left
+exactly as written. The run states the document's age in words (`reusing the
+handoff written 2h ago`), so reusing something from last week is visible rather
+than silent.
 
 Every flag of `torcha handoff run` — including `--all` and `--timeout`, and
 the combinations the command refuses — is in
 [`docs/cli.md`](docs/cli.md#torcha-handoff-run); the paragraphs above are the
 relief this implements.
 
-Reuse is only as good as the document on disk. The `git.head` check is not
-waived: a repository that moved since the document was written is refused,
-naming both shas and asking for a new handoff. The file is also validated
-again before it is used, so one that stopped being `prepared`, or whose
-`agent_id` or `project` no longer matches, is not eligible and an older valid
-document is chosen instead of it. And when a role has no valid prepared handoff
-at all, the run says it is falling back to asking the agent — `no valid prepared
-handoff on disk; falling back to asking the agent` — instead of quietly doing
-the other thing.
+Reuse is only as good as the document on disk, and `--use-existing` asks the same
+question the skip path asks: is this document `prepared`, does it validate, and is
+the commit it declares still the repository's? The newest document that answers
+all three wins. The `git.head` check is not waived: a document the repository has
+moved past is passed over even when it is the newest one, and the run names both
+— the one it used and the one it passed over, with both shas — so an older valid
+handoff is not hidden behind a stale one. The file is also validated again before
+it is used, so one that stopped being `prepared`, or whose `agent_id` or `project`
+no longer matches, is not eligible and an older valid document is chosen instead
+of it. When nothing is usable and a document was refused for its head,
+`--use-existing` refuses with the same sentence the skip path prints for that
+document; when there is no prepared document at all, the run says it is falling
+back to asking the agent — `no valid prepared handoff on disk; falling back to
+asking the agent` — instead of quietly doing the other thing.
 
 ## Status: what decides a handoff
 

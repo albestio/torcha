@@ -135,9 +135,10 @@ def main() -> int:
     run_parser.add_argument("--swap", action="store_true",
                             help="Replace the session after validating the handoff.")
     run_parser.add_argument("--use-existing", action="store_true",
-                            help="Reuse the newest handoff already on disk instead "
-                                 "of asking the agent for another one. Requires "
-                                 "--swap, and the git.head check still applies.")
+                            help="Reuse the newest handoff on disk that is still "
+                                 "usable — prepared, valid, and its git.head is "
+                                 "still the repository's — instead of asking the "
+                                 "agent for another one. Requires --swap.")
     run_parser.add_argument("--timeout", type=float, default=300.0,
                             help="Seconds to wait per agent (300 by default).")
     run_parser.add_argument("--force", action="store_true",

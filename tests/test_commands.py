@@ -2413,7 +2413,7 @@ def test_a_role_with_a_valid_handoff_is_skipped(project, monkeypatch, capsys):
 
 def test_a_handoff_the_repository_moved_past_does_not_skip_the_role(
         project, monkeypatch, capsys):
-    """`_prepared` compares git.head too: the same rule `--use-existing` uses."""
+    """One policy: the skip path and `--use-existing` refuse the same document."""
     handoff_registry(project)
     seed_live(project, [live_tab("tb1", "Orquestador", "t1", pid=500)])
     pinned_repository(project, monkeypatch, head=MOVED)
@@ -2661,15 +2661,140 @@ def test_use_existing_consumes_the_newest_eligible_document(
     assert statuses.count("consumed") == 1                # exactamente uno
 
 
-def test_the_prepared_lookup_breaks_a_tie_by_name(project, monkeypatch):
+def test_use_existing_takes_the_older_document_when_the_newer_head_is_stale(
+        project, monkeypatch, capsys):
+    """A newer document the repository moved past does not block an older one.
+
+    `git.head` is the question this policy asks of every document, so the newest
+    one that answers it is usable even when a newer one does not. The run names
+    both: the one it passed over and why, and the one it used.
+    """
+    handoff_registry(project)
+    seed_live(project, [live_tab("tb1", "Orquestador", "t1", pid=500)])
+    pinned_repository(project, monkeypatch, head=HEAD)
+    now = time.time()
+    older = reusable_handoff(
+        project, minutes=300, mtime=now - 3600,
+        handoff_id="22222222-2222-4222-8222-222222222222")
+    newer = reusable_handoff(
+        project, head=MOVED, minutes=5, mtime=now,
+        handoff_id="33333333-3333-4333-8333-333333333333")
+    newer_before = newer.read_text()
+    sent = record_sends(project, monkeypatch)
+
+    assert project.module.handoff_command.run(
+        role="orchestrator", use_existing=True, timeout=0.2, interval=0.01,
+        swap=True) == 0
+
+    out = capsys.readouterr().out
+    assert handoff_asks(sent) == []                 # no se pide otro handoff
+    assert len(sent) == 1 and sent[0].startswith("orchestrator handed off: ")
+    assert "reusing the handoff written 5h ago" in out
+    assert older.name in out                       # el que se usó
+    assert newer.name in out                       # el que se saltó
+    assert f"the handoff declares {MOVED} and the repository is at {HEAD}" in out
+    assert json.loads(older.read_text())["status"] == "consumed"
+    assert newer.read_text() == newer_before        # el rancio no se toca
+
+
+def test_the_skip_path_takes_the_older_document_and_names_what_it_passed(
+        project, monkeypatch, capsys):
+    """The skip path is the same policy, so it says what it passed over."""
+    handoff_registry(project)
+    seed_live(project, [live_tab("tb1", "Orquestador", "t1", pid=500)])
+    pinned_repository(project, monkeypatch, head=HEAD)
+    now = time.time()
+    older = reusable_handoff(
+        project, minutes=300, mtime=now - 3600,
+        handoff_id="22222222-2222-4222-8222-222222222222")
+    newer = reusable_handoff(
+        project, head=MOVED, minutes=5, mtime=now,
+        handoff_id="33333333-3333-4333-8333-333333333333")
+    newer_before = newer.read_text()
+    sent = record_sends(project, monkeypatch)
+
+    assert project.module.handoff_command.run(
+        role="orchestrator", timeout=0.2, interval=0.01) == 0
+
+    out = capsys.readouterr().out
+    assert "skipped" in out
+    assert older.name in out                       # el que sostiene el salto
+    assert newer.name in out                       # el que se pasó
+    assert f"the handoff declares {MOVED} and the repository is at {HEAD}" in out
+    assert handoff_asks(sent) == []
+    assert newer.read_text() == newer_before        # el rancio no se toca
+    assert json.loads(older.read_text())["status"] == "prepared"
+
+
+def test_both_callers_print_the_same_verdict_for_a_document_they_refuse(
+        project, monkeypatch, capsys):
+    """One document, one verdict: the sentence does not depend on the caller."""
+    handoff_registry(project)
+    seed_live(project, [live_tab("tb1", "Orquestador", "t1", pid=500)])
+    pinned_repository(project, monkeypatch, head=MOVED)
+    document = reusable_handoff(project, head=HEAD)
+    before = document.read_text()
+    verdict = (f"{document.name}: the handoff declares {HEAD} "
+               f"and the repository is at {MOVED}")
+
+    # Sin --swap: el documento no sirve para saltar el rol, y se dice por qué
+    # antes de pedir otro.
+    record_sends(project, monkeypatch)
+    assert project.module.handoff_command.run(
+        role="orchestrator", timeout=0.0, interval=0.01) == 1
+    err = capsys.readouterr().err
+    assert verdict in err
+    assert "asking the agent for a new one" in err
+
+    # --use-existing: el mismo documento, la misma frase, otro desenlace.
+    sent = record_sends(project, monkeypatch)
+    assert project.module.handoff_command.run(
+        role="orchestrator", use_existing=True, timeout=0.0, interval=0.01,
+        swap=True) == 1
+    err = capsys.readouterr().err
+    assert verdict in err
+    assert "ask for a new handoff" in err.lower()
+    assert sent == []
+    assert document.read_text() == before
+    assert "tab.close" not in project.commands()
+
+
+@pytest.mark.parametrize("status", ["consumed", "superseded"])
+def test_an_unprepared_newest_does_not_shadow_an_older_prepared_document(
+        project, monkeypatch, capsys, status):
+    """The README promised this before the policy was unified, and it held."""
+    handoff_registry(project)
+    seed_live(project, [live_tab("tb1", "Orquestador", "t1", pid=500)])
+    pinned_repository(project, monkeypatch)
+    now = time.time()
+    older = reusable_handoff(
+        project, minutes=300, mtime=now - 3600,
+        handoff_id="22222222-2222-4222-8222-222222222222")
+    newer = reusable_handoff(
+        project, status=status, minutes=5, mtime=now,
+        handoff_id="33333333-3333-4333-8333-333333333333")
+    newer_before = newer.read_text()
+    sent = record_sends(project, monkeypatch)
+
+    assert project.module.handoff_command.run(
+        role="orchestrator", timeout=0.2, interval=0.01) == 0
+
+    out = capsys.readouterr().out
+    assert "skipped" in out
+    assert older.name in out
+    assert handoff_asks(sent) == []
+    assert newer.read_text() == newer_before
+
+
+def test_the_usable_lookup_breaks_a_tie_by_name(project, monkeypatch):
     """A tie on the modification time cannot depend on the enumeration order.
 
-    `_prepared` is what plain `handoff run` consults to skip a role that already
-    has a document, so the tie-break decides which document that role has. The
-    two documents share an `st_mtime_ns` and the glob is forced to yield the
-    lower name first: a lookup keyed only on the mtime returns it.
+    `_usable_handoff` is what both callers of this directory consult, so the
+    tie-break decides which document a role has. The two documents share an
+    `st_mtime_ns` and the glob is forced to yield the lower name first: a lookup
+    keyed only on the mtime returns it.
 
-    The repository is pinned to the head both documents declare: `_prepared`
+    The repository is pinned to the head both documents declare: the lookup
     compares it, and a document the repository moved past is not eligible.
     """
     pinned_repository(project, monkeypatch)
@@ -2683,7 +2808,8 @@ def test_the_prepared_lookup_breaks_a_tie_by_name(project, monkeypatch):
     assert low.stat().st_mtime_ns == high.stat().st_mtime_ns
     force_glob_order(monkeypatch, low.parent, [low.name, high.name])
 
-    assert project.module.handoff_command._prepared("orchestrator") == high
+    assert project.module.handoff_command._usable_handoff("orchestrator") \
+        == (high, [])
 
 
 def test_force_and_use_existing_together_are_refused(project, monkeypatch, capsys):

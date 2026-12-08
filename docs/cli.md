@@ -966,9 +966,34 @@ usage: torcha handoff run [-h] [--all] [--swap] [--use-existing] [--timeout TIME
 | `role` | Role in the registry. Optional only because `--all` exists: one role or `--all`, not both, and neither is refused. These three rules are enforced by the command, not by the parser. |
 | `--all` | Every role, in sequence. The run stops at the first failure and says the other roles were not touched. Cannot be combined with a `role`; the command refuses the pair. |
 | `--swap` | Replace the session after validating the handoff: close the tab, relaunch with a new session id and the `recover` bootstrap, and mark the document `consumed`. The run says which mode it rendered — `orchestrator: bootstrap rendered in 'recover' mode for the successor` — and records it on the role's registry entry (`bootstrap_mode`, in the same write that records the new session), so the next `start`/`resume` compares the file against that mode instead of refusing it for a state the swap created; `torcha init` clears the record. Refused when `pi.bootstrap` is `none`, or when the role is no longer in `agents.json`. With `--swap` the agent is always asked again, even when a valid handoff already exists. |
-| `--use-existing` | Reuse the newest handoff already on disk instead of asking the agent for another one. Requires `--swap`: without it the run is refused, because there is no session to replace and nothing is sent or written. Cannot be combined with `--force`; the command refuses the pair. The `git.head` check is not waived — a repository that moved since the document was written is refused, naming both shas — and a role with no valid prepared handoff falls back to asking, saying so. |
+| `--use-existing` | Reuse the newest handoff on disk that is usable instead of asking the agent for another one. Requires `--swap`: without it the run is refused, because there is no session to replace and nothing is sent or written. Cannot be combined with `--force`; the command refuses the pair. A document is usable when it is `prepared`, validates, and its `git.head` is still the repository's — the same question the skip path asks, answered by the same lookup. A newer document whose head moved is passed over, and the run names both it and the document it used; when no document is usable, the refusal names the document and both shas in the same sentence the skip path prints for it, and a role with no prepared document at all falls back to asking, saying so. |
 | `--timeout` | Seconds to wait per agent, as a float (300 by default). It bounds both the wait for the document to be written and the wait for a mid-turn agent to finish before a swap. |
-| `--force` | Ask for the handoff again even when there is already a valid one. Without it, a role that already has a valid prepared handoff is skipped — except with `--swap`, which asks again regardless, so `--force` only changes a run without `--swap`. |
+| `--force` | Ask for the handoff again even when there is already a valid one. Without it, a role that already has a valid prepared handoff is skipped — except with `--swap`, which asks again regardless, so `--force` only changes a run without `--swap`. The skip uses the same lookup as `--use-existing`, so it names a newer document it passed over and why. |
+
+### Which document is usable
+
+`--use-existing` and the "already has a valid handoff" skip ask one question of
+one directory and get one answer: a document is usable when it is `prepared`,
+validates, and its `git.head` is the commit the repository is at now. The newest
+usable document wins. When the lookup passes over a newer document whose head the
+repository moved past, the run names both — the one it used and the one it passed
+over, with the reason — in the line it prints:
+
+```text
+orchestrator: reusing the handoff written 5h ago (20261126T101500Z-4bc574d0.json); it passed over 20261126T161500Z-8eff889a.json — the handoff declares 8eff889a… and the repository is at 3f2a91cc…; the agent was not asked for another one
+```
+
+The skip path says the same thing before it decides: `orchestrator: it already
+had a valid handoff (…); it passed over … — …; skipped`. A document that stopped
+being `prepared`, or that names another agent or project, is not eligible either,
+and an older usable document is chosen instead of it: that is not a refusal and
+is not reported. A `consumed` or `superseded` document never shadows an older
+`prepared` one.
+
+When nothing is usable and a document was refused for its head, both callers give
+that document the same sentence — `<file>: the handoff declares <sha> and the
+repository is at <sha>` — and only the ending differs: the skip path asks the
+agent for a new handoff, `--use-existing` refuses and says to run without it.
 
 ### Where the document goes
 

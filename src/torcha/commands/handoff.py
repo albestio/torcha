@@ -326,31 +326,37 @@ def _prepared_documents(key: str) -> list[Path]:
     return eligible
 
 
-def _prepared(key: str) -> Path | None:
-    """The newest handoff for a role that validates and whose head still holds.
+def _usable_handoff(key: str) -> tuple[Path | None, list[tuple[Path, list[str]]]]:
+    """The newest handoff of a role that is `prepared` and whose head still holds.
 
-    The head is compared with the same function `_existing_handoff` uses: a
-    document that declares a commit the repository has moved past is not valid
-    for skipping a role either, or the two paths that read this directory would
-    disagree about what "valid" means.
+    One policy for both callers that read this directory. A document is usable
+    when it is `prepared`, validates, and the commit it declares is still the
+    repository's; the newest usable one wins, and a newer document is only passed
+    over because of its head. Those come back with the sentence that refuses them,
+    newest first, so a caller can name both what it passed over and what it used.
     """
+    usable: Path | None = None
+    passed_over: list[tuple[Path, list[str]]] = []
     for path in _prepared_documents(key):
-        if not _head_problems(path):
-            return path
-    return None
+        problems = _head_problems(path)
+        if problems:
+            passed_over.append((path, problems))
+        else:
+            usable = path
+            break
+    return usable, passed_over
 
 
-def _existing_handoff(key: str) -> tuple[Path | None, list[str]]:
-    """The handoff to reuse, or the problems that forbid reusing it.
+def _passed_over(skipped: list[tuple[Path, list[str]]]) -> str:
+    """The documents a lookup went past, each named with the one reason it did."""
+    return "".join(f"; it passed over {path.name} — {'; '.join(problems)}"
+                   for path, problems in skipped)
 
-    No path and no problems means there is nothing eligible on disk and the
-    caller falls back to asking the agent. The document is validated again
-    here: a file that stopped being `prepared`, or that names another agent or
-    project, is not eligible, whatever it said when it was written.
-    """
-    for path in _prepared_documents(key):
-        return path, _head_problems(path)
-    return None, []
+
+def _refusals(skipped: list[tuple[Path, list[str]]]) -> str:
+    """One document, one verdict: its name and the sentence that refuses it."""
+    return "; ".join(f"{path.name}: {'; '.join(problems)}"
+                     for path, problems in skipped)
 
 
 def _handoff_notice(handed_off: list[tuple[str, Path]]) -> str:
@@ -449,33 +455,43 @@ def run(role: str | None = None, all_roles: bool = False, swap: bool = False,
     for key, entry in targets:
         path: Path | None = None
         if use_existing:
-            candidate, problems = _existing_handoff(key)
-            if candidate is None:
-                note(f"{key}: no valid prepared handoff on disk; falling back to "
-                     "asking the agent")
-            elif problems:
-                note(f"{key}: cannot reuse the handoff on disk — "
-                     f"{'; '.join(problems)}. Ask for a new handoff: run without "
+            # La pregunta del salto, preguntada aquí: qué documento sirve. La
+            # respuesta es una sola (`_usable_handoff`) y lo que cambia es el
+            # desenlace — aquí se reutiliza el documento, allí se salta el rol.
+            candidate, skipped = _usable_handoff(key)
+            if candidate is None and skipped:
+                note(f"{key}: cannot reuse a handoff on disk — "
+                     f"{_refusals(skipped)}. Ask for a new handoff: run without "
                      "--use-existing.")
                 failed += 1
                 if all_roles:
                     note("Stopping here: the other roles were not touched.")
                     break
                 continue
+            if candidate is None:
+                note(f"{key}: no valid prepared handoff on disk; falling back to "
+                     "asking the agent")
             else:
                 document = load_handoff(candidate)
                 age = handoff_age_text(handoff_age_seconds(candidate, document))
-                log(f"{key}: reusing the handoff written {age} ({candidate.name}); "
-                    "the agent was not asked for another one")
+                log(f"{key}: reusing the handoff written {age} "
+                    f"({candidate.name}){_passed_over(skipped)}; the agent was "
+                    "not asked for another one")
                 path = candidate
         if path is None:
             # Con --swap siempre se vuelve a pedir: se está a punto de perder la
             # sesión, así que el handoff tiene que ser de ahora, no de hace horas.
             if not force and not swap:
-                done = _prepared(key)
+                done, skipped = _usable_handoff(key)
                 if done is not None:
-                    log(f"{key}: it already had a valid handoff ({done.name}); skipped")
+                    log(f"{key}: it already had a valid handoff "
+                        f"({done.name}){_passed_over(skipped)}; skipped")
                     continue
+                if skipped:
+                    # El mismo veredicto que `--use-existing` imprime para el
+                    # mismo documento: lo que cambia es lo que se hace después.
+                    note(f"{key}: no usable handoff on disk — "
+                         f"{_refusals(skipped)}; asking the agent for a new one")
             refusal = None
             if author is None:
                 refusal = NO_AUTHOR
