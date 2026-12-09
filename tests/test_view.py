@@ -205,3 +205,29 @@ def test_the_width_falls_back_to_80_when_no_terminal_answers(monkeypatch):
     monkeypatch.setattr(view.shutil, "get_terminal_size", no_terminal)
 
     assert view.terminal_width() == 80
+
+
+def test_a_roster_taller_than_the_window_is_written_as_lines(capsys):
+    """A frame the window cannot hold is drawn the plain way, never scrolled.
+
+    Redrawing moves the cursor up by the last frame's height, so a roster taller
+    than the terminal pushes the list up the screen instead of filling it in
+    place. The view decides against drawing, and the lines of the plain path come
+    out -- to stdout, where `log` has always written them -- with no escape at all.
+    """
+    roster = [(f"role_{index:02d}", f"Role {index}") for index in range(40)]
+
+    taller = view.TeamView("proj", roster, stream=Terminal(), width=80)
+    shorter = view.TeamView("proj", ROLES, stream=Terminal(), width=80)
+
+    assert shorter.live is True
+    assert taller.live is False
+
+    taller.done("role_00", "already running", outcome="skipped")
+    taller.close("the team: 0 started, 1 already running, 0 with problems")
+
+    written = capsys.readouterr().out
+    assert "\x1b" not in written
+    assert "[torcha] role_00: already running" in written
+    assert "[torcha] the team: 0 started, 1 already running, 0 with problems" \
+        in written

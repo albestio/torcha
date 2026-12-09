@@ -868,7 +868,7 @@ def open_role_tab(name: str, space: str | None, argv: list[str] | None, *,
     *with* the tab already in it, so no empty tab is left behind and none has to
     be closed to make room -- the recorded tab that has to be released first,
     and the ids every caller records afterwards. `start` (both of its paths),
-    `resume`, `handoff --swap` and `init`'s call-up offer ask this; five copies
+    `restore`, `handoff swap` and `init`'s call-up offer ask this; five copies
     of these decisions is how `init` came to close a tab `start` refuses to
     touch.
 

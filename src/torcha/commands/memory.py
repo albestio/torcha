@@ -9,8 +9,8 @@ so whatever a live session knows and has not written is lost with the tab the
 moment that tab is replaced. `torcha memory` is the ask, and the ask is the whole
 command.
 
-The prompt is `MEMORY_ASK`, and it is the one `snapshot --memory` sent before
-0.7.1, kept word for word: the duty (the decisions, the state, the next steps),
+The prompt is `MEMORY_ASK`, and it is the one `snapshot --memory` sent until
+that flag was retired, kept word for word: the duty (the decisions, the state, the next steps),
 the destination (Engram and nothing else), the prohibition (`Change no file`) and
 the reply (the keys written, one per line). A prompt that described *how* to save
 was read by agents as a document they had to write, so this one names no

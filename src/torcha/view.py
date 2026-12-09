@@ -51,7 +51,9 @@ ERASE_LINE = "\x1b[K"
 STYLE = {PENDING: DIM, WAITING: BOLD + ACCENT, DONE: GREEN, FAILED: RED}
 
 FALLBACK_WIDTH = 80
+FALLBACK_HEIGHT = 24
 MIN_WIDTH = 20
+MIN_HEIGHT = 8
 MIN_STATE = 8
 GAP = "  "
 
@@ -68,6 +70,32 @@ def terminal_width() -> int:
     except OSError:
         columns = FALLBACK_WIDTH
     return max(int(columns), MIN_WIDTH)
+
+
+def terminal_height() -> int:
+    """The rows of the terminal, 24 when nothing answers."""
+    try:
+        lines = shutil.get_terminal_size(
+            fallback=(FALLBACK_WIDTH, FALLBACK_HEIGHT)).lines
+    except OSError:
+        lines = FALLBACK_HEIGHT
+    return max(int(lines), MIN_HEIGHT)
+
+
+def fits(rows: int, stream: TextIO | None = None) -> bool:
+    """Whether a frame of `rows` can be redrawn where it was drawn.
+
+    A frame is the header, one row per role and the count. Redrawing moves the
+    cursor up by as many lines as the last frame had, so a frame taller than the
+    window does not fill the list in place: every redraw pushes it up the screen
+    and the terminal scrolls. When the roster does not fit, the caller prints the
+    lines of the plain path instead — a degradation the human never has to ask
+    for, and the same one a pipe gets.
+    """
+    target = sys.stdout if stream is None else stream
+    if not bool(getattr(target, "isatty", lambda: False)()):
+        return False
+    return rows + 2 <= terminal_height()
 
 
 def fit(text: str, width: int) -> str:
@@ -107,9 +135,12 @@ class TeamView:
         self.stream = sys.stdout if stream is None else stream
         # `live` is the caller's answer when it has one: a terminal running with
         # `--verbose` is a terminal that asked for the lines instead of the view.
-        self.live = (bool(getattr(self.stream, "isatty", lambda: False)())
-                     if live is None else bool(live))
+        asks_for_the_view = (bool(getattr(self.stream, "isatty", lambda: False)())
+                             if live is None else bool(live))
         self.rows = [Row(key=key, name=name) for key, name in roles]
+        # Una lista más alta que la ventana no se puede rellenar en el sitio: se
+        # imprime como líneas, que es lo que el humano ve en un pipe.
+        self.live = asks_for_the_view and fits(len(self.rows), self.stream)
         self.width = terminal_width() if width is None else width
         self._summary: str | None = None
         # Las negativas que la fila tuvo que cortar: `start` las escribe enteras

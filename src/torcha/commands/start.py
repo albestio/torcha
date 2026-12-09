@@ -202,8 +202,12 @@ def _start(role: str | None, timeout: float, interval: float,
                      for key, entry in entries.items()
                      if role is None or key == role],
                     subject=subject, live=live)
+    if not view.live:
+        # La lista no cabe en la ventana (o no hay TTY): se imprimen las líneas,
+        # y con ellas vuelve el rastro, porque ya no hay vista que sustituya.
+        set_quiet(False)
 
-    started = skipped = failed = 0
+    started = skipped = not_launched = failed = 0
     for key, entry in entries.items():
         if role is not None and key != role:
             continue
@@ -291,7 +295,7 @@ def _start(role: str | None, timeout: float, interval: float,
         if plan.argv is None:
             view.skip(key, f"skipped · {BOOTSTRAP_DISABLED_REFUSAL}.",
                       line=f"{BOOTSTRAP_DISABLED_REFUSAL}.")
-            skipped += 1
+            not_launched += 1
             continue
         if plan.stale is not None:
             # Antes de cerrar la tab: una tab cerrada no se recupera sola.
@@ -346,8 +350,11 @@ def _start(role: str | None, timeout: float, interval: float,
                   line=f"{launched} ({plan.session_id}), pid={entry['pid']}")
         started += 1
 
-    view.close(f"{subject}: {started} started, {skipped} already running, "
+    summary = (f"{subject}: {started} started, {skipped} already running, "
                f"{failed} with problems")
+    if not_launched:
+        summary += f", {not_launched} skipped"
+    view.close(summary)
     if live:
         # Una fila corta su motivo con `…`, así que la frase que dice cómo volver
         # se escribe aquí, cuando el fotograma ya no se redibuja.

@@ -68,6 +68,16 @@ uses semantic versioning.
 
 ### Fixed
 
+- `torcha start` refuses to draw a frame its window cannot hold: the redraw moves
+  the cursor up by the last frame's height, so a roster taller than the terminal
+  pushed the list up the screen instead of filling it in place. Such a run prints
+  the lines, like a pipe, with no flag to remember, and the decision is made from
+  the terminal's height once the roster is known.
+- The summary of `torcha start` no longer reports a role it never launched as
+  "already running". A role with `pi.bootstrap: none` settled as `skipped` and was
+  counted in the bucket that means "up"; the run now appends `, N skipped`, so a
+  role that is not running is not counted as running.
+
 - The notice a handoff run sent the orchestrator said
   `<role> handed off: read <path> and continue from there` while that agent was
   still alive in its tab, so the premise of the notice was false. `handoff

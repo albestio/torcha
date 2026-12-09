@@ -742,7 +742,7 @@ def init(plain: bool = False, as_json: bool = False,
         # 4. Crear solo las tabs ausentes, arrancando Pi en cada una.
         #
         # Esta secuencia no pasa por `herdr.open_role_tab`, el camino que `start`,
-        # `resume`, `handoff --swap` y la oferta de este comando comparten, y la
+        # `restore`, `handoff swap` y la oferta de este comando comparten, y la
         # diferencia es real, no un descuido: aquí el space y su primera tab
         # nacen en un solo `space.new` con `--focus true` (paso 2), ninguna tab se
         # cierra -- un rol cuya tab ya existe se empareja y se salta --, y el

@@ -26,6 +26,8 @@ from pathlib import Path
 
 import pytest
 
+import torcha.cli as cli_module
+
 from support import (
     FOREIGN_ID,
     HEAD,
@@ -1447,6 +1449,22 @@ def test_the_cli_wires_verbose_to_the_run(project):
     assert "\x1b" not in verbose.stdout          # un pipe no recibe la vista
 
 
+def test_the_parser_hands_the_flag_to_the_command(project, monkeypatch):
+    """The hop the flag makes: `main()` passes `verbose=True` to `start`.
+
+    The piped CLI run cannot prove this hop -- a pipe is not live with or without
+    the flag, so the trace appears either way -- so the command is stubbed and its
+    keyword arguments are read instead.
+    """
+    seen: dict = {}
+    monkeypatch.setattr(cli_module, "start", lambda **kwargs: seen.update(kwargs) or 0)
+    monkeypatch.setattr(sys, "argv", ["torcha", "start", "--verbose"])
+
+    assert cli_module.main() == 0
+
+    assert seen["verbose"] is True
+
+
 def test_a_piped_cli_run_keeps_the_trace_and_gets_no_frame(project):
     """A pipe is not a terminal: the driver reads the lines it always read."""
     start_registry(project)
@@ -1634,7 +1652,13 @@ def test_start_replace_clears_the_entry_when_the_new_tab_cannot_be_opened(
     assert entry["session_id"] is None
 
 
-def test_start_skips_a_role_with_the_bootstrap_disabled(project):
+def test_start_skips_a_role_with_the_bootstrap_disabled(project, capsys):
+    """A role that is not launched is counted as skipped, not as already running.
+
+    The row already said `skipped · bootstrap is disabled`, and the count below
+    it called the same role "already running": the summary reported a role as up
+    when nothing was running it.
+    """
     (project.root / ".torcha" / "agents.json").write_text(
         json.dumps({"pi": {"executable": "pi", "bootstrap": "none"},
                     "tabs": TABS}))
@@ -1646,6 +1670,9 @@ def test_start_skips_a_role_with_the_bootstrap_disabled(project):
     assert "hc_sent" not in project.read_state()
     assert project.options_for("tab.close") == []
     assert project.options_for("tab.new") == []
+    out = capsys.readouterr().out
+    assert ("the team: 0 started, 0 already running, 0 with problems, 1 skipped"
+            in out)
 
 
 def test_start_replace_refuses_a_role_with_the_bootstrap_disabled(

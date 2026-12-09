@@ -660,6 +660,13 @@ The states are `pending`, `waiting for Pi · Ns`, `already running`,
 and its colour, so nothing is lost on a terminal that shows no colour. A line
 wider than the terminal is cut with `…`, and the frame ends with the count.
 
+A frame is the header, one row per role and the count, and redrawing it moves the
+cursor up by the height of the last one. A roster taller than the window therefore
+cannot be filled in place — every redraw would push it up the screen — so a run
+whose frame does not fit prints the lines instead, exactly like a pipe, and says
+nothing extra: the degradation is the same one, decided by the terminal's height
+when the roster is known.
+
 Without a terminal — a pipe, a `tee`, a CI log — the view is not drawn at all,
 and the run prints exactly what it printed before the view existed: one
 `[torcha] <key>: …` line per role it settled, the count, and the engine's trace
@@ -707,7 +714,10 @@ executable alone decides for it and the tab is skipped as already running.
 
 The run's last line is the count, and it names its subject: `the team: 5 started,
 0 already running, 0 with problems` when no role was named, and
-`role '<key>': …` when one was. A run that started at least one role ends by
+`role '<key>': …` when one was. A role that settled without being launched — with
+`pi.bootstrap: none`, where `start` has nothing to launch — is not counted as
+already running: the run appends its own bucket, `, 1 skipped`, so a role that is
+not up is never reported as up. A run that started at least one role ends by
 positioning the window. The tab the
 command runs in is moved to the last position — `This tab parked at position N.`
 — and the focus is put on the first tab of the space with `space.select`
