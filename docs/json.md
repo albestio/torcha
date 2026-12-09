@@ -38,7 +38,7 @@ covers only what a command prints.
 | `torcha handoff validate --json` | always, once the file was read | yes |
 
 `--json` is **not** a global flag. It exists on exactly those seven command
-lines. `torcha --json discover`, `torcha start --json`, `torcha handoff run
+lines. `torcha --json init --discover`, `torcha start --json`, `torcha handoff run
 --json`, `torcha rename --json` and `torcha handoff catch-up --json` are
 argparse usage errors: stderr, exit code 2, nothing executed, no payload.
 

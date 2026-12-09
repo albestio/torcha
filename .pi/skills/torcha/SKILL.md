@@ -23,8 +23,8 @@ is how a role from one project gets attributed to another.
 Everything you need comes from torcha, already scoped to this project:
 
 ```bash
-torcha discover --live --json --project <path>   # everything, machine readable
-torcha discover --live --project <path>          # the same, for a human
+torcha init --discover --live --json --project <path>  # everything, machine readable
+torcha init --discover --live --project <path>         # the same, for a human
 torcha status --json                             # registry vs reality
 torcha check                                     # preconditions
 ```
@@ -52,7 +52,7 @@ Apply these rules in order and stop at the first that answers:
 If two or more tabs run agents and none states the role, do **not** pick one.
 Report the ambiguity and ask the human.
 
-`torcha discover --live` already prints `Main session: <name>` using exactly
+`torcha init --discover --live` already prints `Main session: <name>` using exactly
 these rules. If it says `no identificada`, say so and stop.
 
 ## 3. Naming conventions
@@ -86,7 +86,7 @@ Rules:
 - Never close, move or recreate a tab during an audit.
 - If a tab runs an agent, renaming does not disturb it; if it does not, the tab
   is just a shell.
-- Re-run `torcha discover --live` afterwards and confirm the report shows the
+- Re-run `torcha init --discover --live` afterwards and confirm the report shows the
   new names and the same `Main session`.
 
 ## 5. Write the config

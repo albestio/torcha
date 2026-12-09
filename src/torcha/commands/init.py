@@ -498,6 +498,20 @@ def init(plain: bool = False, as_json: bool = False,
     # below this point — git, `herdr-app`, the interview — may stop it: it is the
     # only way out of that layout.
     if migrate:
+        # The same rule `--live` already follows: a flag this run cannot honour
+        # is refused by name, never ignored. `--migrate` copies and verifies and
+        # nothing else, so a request to interview, adopt, template or discover in
+        # the same run has no meaning and silently dropping it would leave the
+        # human believing it happened.
+        ignored = [name for name, given in (
+            ("--plain", plain), ("--fresh", fresh), ("--discover", discover),
+            ("--live", live), ("--list-templates", list_templates),
+            ("--template", template is not None)) if given]
+        if ignored:
+            raise TorchaError(
+                f"'--migrate' copies and verifies the old layout and does nothing "
+                f"else, so {', '.join(ignored)} cannot be honoured in the same "
+                f"run. Nothing was changed.")
         return migrate_layout(as_json=as_json)
     # With `--json` stdout carries one object and nothing else, so this run's
     # narration goes to stderr through `say`.

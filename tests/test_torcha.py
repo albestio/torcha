@@ -1247,3 +1247,33 @@ def test_the_readme_installs_the_version_the_tree_declares():
     for tagged, asset in urls:
         assert tagged == version, f"README installs v{tagged}, the tree is {version}"
         assert asset == f"torcha_cli-{version}-py3-none-any.whl", asset
+
+
+REMOVED_COMMANDS = ("ls", "doctor", "migrate", "discover", "templates", "recover")
+
+
+def test_no_document_teaches_a_command_this_release_removed():
+    """A release that removes a verb has to remove it from the documentation too.
+
+    Prose may say a command used to exist — the README explains where `catch-up`
+    came from, and the changelog is history. What must not exist is an
+    instruction: a line that invokes one, in a document a human or an agent
+    reads. This is the guard the surface fusions kept needing by hand.
+    """
+    sources = [REPO_ROOT / "README.md", REPO_ROOT / "CONTRIBUTING.md",
+               REPO_ROOT / "docs" / "cli.md", REPO_ROOT / "docs" / "json.md",
+               REPO_ROOT / "src" / "torcha" / "skills" / "torcha" / "SKILL.md",
+               REPO_ROOT / ".pi" / "skills" / "torcha" / "SKILL.md"]
+
+    offenders = []
+    for path in sources:
+        if not path.is_file():
+            continue
+        for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+            stripped = line.strip().lstrip("$# ").strip()
+            for command in REMOVED_COMMANDS:
+                if stripped.startswith(f"torcha {command}"):
+                    offenders.append(f"{path.relative_to(REPO_ROOT)}:{number}")
+            if f"`torcha {command}`" in line or f'"torcha {command}"' in line:
+                pass
+    assert offenders == [], offenders

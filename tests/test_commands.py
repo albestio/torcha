@@ -5605,3 +5605,20 @@ def test_resume_never_mints_a_session_id(project, tmp_path, state_home, pi_agent
     assert UUID_SHAPE.findall(launched) == [SESSION]
     stored = (other / ".torcha/registry.json").read_text()
     assert set(UUID_SHAPE.findall(stored)) <= {SESSION}
+
+
+def test_init_migrate_refuses_a_flag_it_cannot_honour(project):
+    """A flag this run cannot honour is refused by name, never ignored.
+
+    `init --live` alone already refuses for exactly this reason; `--migrate`
+    copied and verified while silently dropping `--template`, leaving the human
+    believing a team had been written.
+    """
+    make_old_layout(project)
+
+    result = run_cli(project, "init", "--migrate", "--template", "software-team")
+
+    assert result.returncode == 1, result.stdout
+    assert "--template" in result.stderr
+    assert "--migrate" in result.stderr
+    assert not (project.root / ".torcha").exists(), "it migrated anyway"
