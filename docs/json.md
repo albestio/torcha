@@ -972,7 +972,7 @@ file also goes to stderr.
       "role": null,
       "session_id": null,
       "outcome": "skipped",
-      "reason": "saved as a plain terminal, nothing to restore",
+      "reason": "stored in the snapshot as a terminal only, nothing to restore",
       "performed": false,
       "tab_id": null,
       "terminal_id": null

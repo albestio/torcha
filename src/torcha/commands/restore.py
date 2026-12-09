@@ -80,7 +80,7 @@ RESTORED = "restored"
 ALREADY = "already running"
 SKIPPED = "skipped"
 
-NOTHING = "saved as a plain terminal, nothing to restore"
+NOTHING = "stored in the snapshot as a terminal only, nothing to restore"
 """The reason an entry with no role, or no session, is not an agent to bring back."""
 
 
@@ -139,7 +139,8 @@ def _snapshot() -> tuple[dict[str, Any], Path]:
         raise TorchaError(
             "There is no snapshot to restore from: "
             f"{project.snapshot_file()}. Run 'torcha snapshot' while the agents "
-            "are pinned.")
+            "are pinned, or 'torcha start' to bring this project's roles back "
+            "without one.")
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as exc:

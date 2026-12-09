@@ -36,15 +36,15 @@ def main() -> int:
     sub = parser.add_subparsers(dest="command")
     for name, help_text in (
         ("init", "Create or recover the space and its tabs."),
-        ("status", "The declared team, the registry and what Herdr reports."),
+        ("status", "Whether the declared team, the registry and Herdr agree."),
         ("doctor", "Check the preconditions torcha needs."),
         ("inspect", "Serve the team, its prompts and its handoffs on loopback."),
-        ("start", "Start the agents that are not running."),
+        ("start", "Bring this project's sessions back from its registry. Needs no snapshot."),
         ("memory", "Ask an agent to write to Engram what its session must not "
                     "lose."),
         ("snapshot", "Snapshot the pinned terminals outside every project."),
-        ("restore", "Bring the pinned agents of the snapshot back, project by "
-                    "project."),
+        ("restore", "Replay the snapshot written earlier, across every project "
+                     "it names."),
     ):
         child = sub.add_parser(name, help=help_text)
         if name == "init":

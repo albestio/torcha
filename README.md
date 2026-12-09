@@ -469,7 +469,8 @@ projects supervised from one Pinned list come back without visiting five
 workspaces.
 
 Nothing is guessed and nothing is taken from a name. An entry with no role or no
-session is skipped as `saved as a plain terminal, nothing to restore`; a project
+session is skipped as `stored in the snapshot as a terminal only, nothing to
+restore`; a project
 whose directory is gone is skipped saying so; a project that still exists but
 whose `agents.json` no longer declares that role is skipped too
 (`project gba-server no longer declares role coach`). A role is never invented

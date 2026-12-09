@@ -620,9 +620,10 @@ inspect at all.
 
 ## `torcha start`
 
-Start the agents of the registered roles that are not running, closing and
-recreating a role's tab when its terminal has no agent, and never typing a
-command string into a shell.
+Bring this project's sessions back from its registry: the roles that are not
+running are started, a role's tab is closed and recreated when its terminal has
+no agent, and a command string is never typed into a shell. **It needs no
+snapshot** — the registry is the input, and it knows only this project.
 
 ```text
 usage: torcha start [-h] [--project PATH] [--replace] [--verbose] [role]
@@ -880,9 +881,12 @@ usage: torcha snapshot [-h] [--project PATH] [--json]
 
 ## `torcha restore`
 
-Bring the pinned agents back, project by project. `torcha snapshot` wrote the
-pinned set outside every project because the pin dies with its terminal;
-`restore` is the reader of that file. It walks the snapshot in the order it was
+Replay the snapshot `torcha snapshot` wrote earlier, project by project: the
+machine-wide file, across every project it names. **A snapshot taken before is
+what this reads** — with none, it has nothing to replay and says so, naming
+`start` as the per-project path that needs no file. `snapshot` writes that set
+outside every project because the pin dies with its terminal; `restore` is its
+reader. It walks the snapshot in the order it was
 written and, for every entry that is a role of a project that still exists,
 ensures the project's space in Herdr, opens the role's tab with its bootstrap,
 and continues the conversation the snapshot recorded — its `session_id`, never a

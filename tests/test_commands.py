@@ -5852,8 +5852,8 @@ def test_an_entry_with_nothing_to_restore_is_skipped_with_its_reason(
     lines = [line for line in without_prefix(result.stdout).splitlines()
              if line.startswith("  t-")]
     assert lines == [
-        "  t-shell  skipped: saved as a plain terminal, nothing to restore",
-        "  t-role  skipped: saved as a plain terminal, nothing to restore"]
+        "  t-shell  skipped: stored in the snapshot as a terminal only, nothing to restore",
+        "  t-role  skipped: stored in the snapshot as a terminal only, nothing to restore"]
     assert project.commands() == []
 
 

@@ -4,36 +4,6 @@ Notable changes to torcha. The format follows Keep a Changelog and the project
 uses semantic versioning.
 
 ## [Unreleased]
-
-### Removed
-
-- `torcha handoff run`, and with it `--swap` as a flag of the group: the intent
-  is a verb now. `handoff prepare` writes the document and replaces nothing
-  (what `run` did without `--swap`, including its skip of a role that already
-  has a valid prepared document unless `--force`); `handoff swap` asks for a new
-  document and replaces the session with it (what `run --swap` did). No alias
-  and no grace period — `handoff run` exits 2 — and there is no short form
-  either: the group keeps its subcommands and a role is named after the one that
-  says what happens to it. `validate` and `catch-up` are untouched. `--force` is
-  a flag of `prepare`, which is the only intent it changes.
-- `--use-existing` as a flag of the group. It is a flag of `swap` now, where it
-  is legal on its own: it used to demand `--swap` beside it, and without one
-  there was no session to replace. On that path no memory is asked, because the
-  tab closes in the same breath and waiting for an answer would be a second
-  waiting rule.
-- `snapshot --memory`. `torcha snapshot` writes `snapshot.json` and nothing more:
-  a command that writes one file outside every project does not type into the
-  terminals it recorded. No alias and no grace period — the flag exits 2 — and
-  asking an agent for its memory is `torcha memory`.
-- Four symbols that no code called, all of them from the first import:
-  `live.CODING_AGENTS`, `live.active_named`, `project.norm_path` and
-  `team.RoleState.NAMES`. `LiveTab.claims_agent` and the project paths resolved
-  where they are used had superseded them; leaving them made "is this used?"
-  a question with a misleading answer.
-- `inspect_page.render_index` no longer takes a `token` it never read: an
-  argument that advertises a protection the index page does not provide is worse
-  than none, because a caller passes it believing something is guarded.
-
 ### Added
 
 - `torcha memory [role]` asks an agent to write to Engram what its session must
@@ -65,6 +35,47 @@ uses semantic versioning.
 - `--verbose` on `start` asks for that detail back: the engine's trace and the
   per-role lines, in a terminal too, and no frame. The trace and the view cannot
   share one terminal, so the flag chooses between them.
+
+### Changed
+
+- Three help lines say the question instead of listing the sources. `start` —
+  "Bring this project's sessions back from its registry. Needs no snapshot";
+  `restore` — "Replay the snapshot written earlier, across every project it
+  names"; `status` — "Whether the declared team, the registry and Herdr agree".
+  The two recovery paths are not duplicates and the one-liners now say which is
+  which, in `--help` and in the reference.
+- A snapshot entry with no role is `stored in the snapshot as a terminal only,
+  nothing to restore` instead of "saved": nothing was preserved as a role, and
+  the old word read as if the work had been. The refusal for a missing snapshot
+  now also names `torcha start`, the path that needs no file.
+### Removed
+
+- `torcha handoff run`, and with it `--swap` as a flag of the group: the intent
+  is a verb now. `handoff prepare` writes the document and replaces nothing
+  (what `run` did without `--swap`, including its skip of a role that already
+  has a valid prepared document unless `--force`); `handoff swap` asks for a new
+  document and replaces the session with it (what `run --swap` did). No alias
+  and no grace period — `handoff run` exits 2 — and there is no short form
+  either: the group keeps its subcommands and a role is named after the one that
+  says what happens to it. `validate` and `catch-up` are untouched. `--force` is
+  a flag of `prepare`, which is the only intent it changes.
+- `--use-existing` as a flag of the group. It is a flag of `swap` now, where it
+  is legal on its own: it used to demand `--swap` beside it, and without one
+  there was no session to replace. On that path no memory is asked, because the
+  tab closes in the same breath and waiting for an answer would be a second
+  waiting rule.
+- `snapshot --memory`. `torcha snapshot` writes `snapshot.json` and nothing more:
+  a command that writes one file outside every project does not type into the
+  terminals it recorded. No alias and no grace period — the flag exits 2 — and
+  asking an agent for its memory is `torcha memory`.
+- Four symbols that no code called, all of them from the first import:
+  `live.CODING_AGENTS`, `live.active_named`, `project.norm_path` and
+  `team.RoleState.NAMES`. `LiveTab.claims_agent` and the project paths resolved
+  where they are used had superseded them; leaving them made "is this used?"
+  a question with a misleading answer.
+- `inspect_page.render_index` no longer takes a `token` it never read: an
+  argument that advertises a protection the index page does not provide is worse
+  than none, because a caller passes it believing something is guarded.
 
 ### Fixed
 
