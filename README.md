@@ -92,7 +92,7 @@ uv tool install torcha-cli
 The same wheel is attached to every release, if you would rather pin a URL:
 
 ```bash
-uv tool install https://github.com/albestio/torcha/releases/download/v0.6.3/torcha_cli-0.6.3-py3-none-any.whl
+uv tool install https://github.com/albestio/torcha/releases/download/v0.7.0/torcha_cli-0.7.0-py3-none-any.whl
 ```
 
 The distribution is `torcha-cli` and the command it installs is `torcha`. Bump the
