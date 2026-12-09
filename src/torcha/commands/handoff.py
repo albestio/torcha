@@ -177,7 +177,10 @@ def _empty_skeleton(path: Path, skeleton: str) -> bool:
     """
     try:
         return path.read_text(encoding="utf-8") == skeleton
-    except OSError:
+    except (OSError, UnicodeDecodeError):
+        # Unreadable is not the skeleton this run wrote: a file cut inside a
+        # multi-byte character is somebody else's bytes, and the decision about
+        # deletion is only ever about the run's own.
         return False
 
 

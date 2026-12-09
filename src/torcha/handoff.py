@@ -382,7 +382,12 @@ def load_handoff(path: Path) -> dict[str, Any]:
         raise TorchaError(f"The handoff does not exist: {path}")
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as exc:
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+        # A file cut inside a multi-byte character is a torn write like any
+        # other: `read_text` raises `UnicodeDecodeError`, which is not an
+        # `OSError`, and in Spanish text the accent is usually the last byte an
+        # agent got to write. Every reader gets the same refusal, so the poll
+        # that meets it retries instead of ending the run with a traceback.
         raise TorchaError(f"Could not read {path}: {exc}") from exc
     if not isinstance(data, dict):
         raise TorchaError(f"The handoff is not a JSON object: {path}")

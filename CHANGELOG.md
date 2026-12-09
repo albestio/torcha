@@ -133,6 +133,28 @@ uses semantic versioning.
   `orchestrator` role: the interview was never opened and the launch offers were
   never printed, because the log was piped. Piping output no longer changes what
   the command decides.
+- `torcha init --migrate` combined with `--discover` or `--list-templates` is
+  refused by name again, and so is `--list-templates --live`. The two read-only
+  runs returned before the check that refuses a flag `--migrate` cannot honour,
+  so the pair printed a catalogue or a proposal, exited 0 and migrated nothing —
+  while `docs/cli.md` promised the refusal. A run that copies and verifies
+  understands none of those flags, and silently dropping one left the human
+  believing the project had migrated.
+- A handoff document cut inside a multi-byte character is retried like any other
+  half-written file instead of ending the run with a traceback: the UTF-8 decode
+  failure is now the same `Could not read` refusal as an unreadable file, so the
+  wait ends in the timeout sentence it already used. In Spanish text the accent
+  is the byte a torn write usually loses.
+- The advice `init` prints for a named tab with no agent running no longer sends
+  a human to `--replace`: a tab holding a plain shell is reopened by a plain
+  `torcha start`, and the flag is named only for the case that needs it, a tab
+  holding a Pi that is not that role. The old sentence prescribed the flag for
+  both, and it was the wrong instruction twice in a row in the field.
+- The exit-code contract in `docs/cli.md` now says what the code does: every
+  `TorchaError` reaches `main()` and prints `[torcha] ERROR:` whichever command
+  raised it, and the four commands that decide refusals of their own add theirs
+  in that form. It also states that `handoff validate --json` prints no such
+  line, because the payload and the exit code carry the verdict there.
 
 ### Removed
 

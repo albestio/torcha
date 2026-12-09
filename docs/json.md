@@ -173,7 +173,7 @@ Each `outside_team` entry has 5 fields:
 | `name` | string | The live tab name, verbatim. |
 | `tab_id` | string\|null | Herdr's id for the tab, as `herdr-app` reported it. |
 | `terminal_id` | string\|null | The id of the tab's first terminal. |
-| `app` | string | The agent Herdr detected in that terminal (for example `pi`). Never null here: a tab with no agent is a different report (the "named tab with no agent" note on stderr, which points at `torcha start <role> --replace`). |
+| `app` | string | The agent Herdr detected in that terminal (for example `pi`). Never null here: a tab with no agent is a different report (the "named tab with no agent" note on stderr, which names `torcha start` for an empty shell and `--replace` for a tab holding a Pi that is not that role). |
 | `suggested_role` | object | The role this tab would become, 2 fields: `key` (string) — the config key the name derives, made unique against the keys already taken, and `name` (string) — the live name verbatim, which is exactly what the skeleton would write, because a config that renamed the tab would make `init` create a second tab instead of adopting this one. |
 
 `suggested_role.name` is always identical to the sibling `name`; it is repeated

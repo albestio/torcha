@@ -2251,6 +2251,63 @@ def _torn_write(project, monkeypatch, complete=True):
     return state
 
 
+def _cut_inside_a_character(data: bytes) -> bytes:
+    """The bytes up to a byte that lands inside a multi-byte character.
+
+    A write that stops there ends in an incomplete UTF-8 sequence, which is
+    exactly what `read_text(encoding="utf-8")` refuses with a
+    `UnicodeDecodeError` -- the error an accented word leaves when the file is
+    cut in the middle of it, and the one a torn write produces in Spanish text.
+    """
+    for index in range(1, len(data)):
+        if data[index] & 0xC0 == 0x80:
+            return data[:index]
+    raise AssertionError("the document has no multi-byte character to cut inside")
+
+
+def _send_a_document_cut_inside_a_character(project, monkeypatch):
+    """An agent whose whole write ends inside an accent, and never completes it."""
+    original_send = project.module.handoff_command.send_text
+
+    def fake_send(terminal, text):
+        match = re.search(r"(/\S+\.json)", text)
+        if not match:
+            return original_send(terminal, text)
+        path = Path(match.group(1))
+        document = json.loads(path.read_text(encoding="utf-8"))
+        document["objective"] = "Relev\u00f3 el trabajo en curso."
+        document["current_state"] = "Medido y comprobado."
+        path.write_bytes(_cut_inside_a_character(
+            json.dumps(document, ensure_ascii=False).encode("utf-8")))
+        return True
+
+    monkeypatch.setattr(project.module.handoff_command, "send_text", fake_send)
+
+
+def test_a_document_cut_inside_a_character_ends_in_the_timeout_sentence(
+        project, monkeypatch, capsys):
+    """A file cut inside an accent is a wait, not a traceback (defect 2).
+
+    `read_text(encoding="utf-8")` raises `UnicodeDecodeError` on bytes that stop
+    inside a multi-byte character, and that is neither an `OSError` nor a
+    `JSONDecodeError`: the loader let it out, `_read_document` absorbs only
+    `TorchaError`, and the run ended with a Python traceback where every other
+    unreadable half-file gets the timeout sentence.
+    """
+    handoff_registry(project)
+    seed_live(project, [live_tab("tb1", "Orquestador", "t1", pid=500)])
+    pinned_repository(project, monkeypatch)
+    _send_a_document_cut_inside_a_character(project, monkeypatch)
+
+    assert project.module.handoff_command.run(role="orchestrator", timeout=0.2,
+                                              interval=0.01) == 1
+
+    err = capsys.readouterr().err
+    assert "the agent did not get to write it in 0.2s" in err
+    assert "UnicodeDecodeError" not in err
+    assert "Traceback" not in err
+
+
 def test_a_half_written_document_is_retried_instead_of_ending_the_run(
         project, monkeypatch, capsys):
     """A poll that meets a torn file waits, it does not abort the handoff (defect 2).
@@ -2747,6 +2804,26 @@ def test_an_invalid_handoff_prints_its_verdict_as_the_error(project):
 
     assert result.returncode == 1
     assert "[torcha] ERROR: Invalid handoff" in result.stderr
+
+
+def test_validate_refuses_a_document_cut_inside_a_character(project):
+    """Every reader gets the same refusal for a file cut mid-character (defect 2).
+
+    A decode failure is "could not read", the sentence `load_handoff` already
+    prints for an unreadable file, and not an exception that reaches the user as
+    a traceback.
+    """
+    document = project.root / "handoff-cut.json"
+    payload = json.dumps(valid_handoff(objective="Relev\u00f3 el trabajo en curso."),
+                         ensure_ascii=False).encode("utf-8")
+    document.write_bytes(_cut_inside_a_character(payload))
+
+    result = run_cli(project, "handoff", "validate", str(document))
+
+    assert result.returncode == 1
+    assert "[torcha] ERROR: Could not read" in result.stderr
+    assert "Traceback" not in result.stderr
+    assert "UnicodeDecodeError" not in result.stderr + result.stdout
 
 
 def test_validate_json_keeps_its_payload_and_its_exit_code(project):
@@ -3917,8 +3994,38 @@ def test_a_named_tab_without_an_agent_is_reported_once_with_a_way_forward(
                 if "no agent running" in line]
     assert len(reported) == 1
     assert "Coach" in reported[0]
-    assert "torcha start <role> --replace" in reported[0]
+    # La frase ya no manda cerrar y reabrir con `--replace` desde el principio:
+    # una tab en un bash vacío la reabre un `torcha start` pelado (defect 3).
+    assert "'torcha start' reopens" in reported[0]
     assert "by hand" in reported[0]
+
+
+def test_the_advice_for_an_empty_shell_does_not_prescribe_replace(project,
+                                                                  capsys):
+    """An empty shell needs no flag, so the advice must not ask for one (defect 3).
+
+    The field case: four tabs named after roles, each one on a plain idle bash,
+    and a plain `torcha start` reopened all four (`4 started, 1 already running,
+    0 with problems`). A sentence that told the human to run
+    `torcha start <role> --replace` for them prescribed a destructive flag for a
+    situation that does not need it. `--replace` stays named for the case that
+    does: a tab holding a Pi that is not that role.
+    """
+    project.state.write_text(json.dumps({
+        "spaces": [career_ops_space_with_a_dead_agent(str(project.root))],
+        "calls": []}))
+
+    assert project.module.init(discover=True, live=True) == 0
+
+    reported = [line for line in capsys.readouterr().err.splitlines()
+                if "no agent running" in line]
+    assert len(reported) == 1
+    advice = reported[0]
+    assert "They stay pending" in advice
+    assert "'torcha start' reopens" in advice         # the plain run is enough
+    assert "--replace' to reopen" not in advice        # no flag for an empty shell
+    assert "'--replace'" in advice                     # still named, for the Pi case
+    assert "not that role" in advice
 
 
 def test_two_tabs_with_the_same_name_do_not_steal_the_registry(project):
@@ -5961,3 +6068,62 @@ def test_init_migrate_refuses_a_flag_it_cannot_honour(project):
     assert "--template" in result.stderr
     assert "--migrate" in result.stderr
     assert not (project.root / ".torcha").exists(), "it migrated anyway"
+
+
+@pytest.mark.parametrize("flag", ["--discover", "--list-templates"])
+def test_init_migrate_refuses_a_read_only_mode_by_name(project, flag):
+    """A read-only mode answered before the refusal, so `--migrate` never ran (defect 1).
+
+    `--discover` and `--list-templates` return before the conflict check, which
+    made the two entries of its `ignored` list unreachable code:
+    `init --migrate --list-templates` printed the catalogue, exited 0, migrated
+    nothing and said nothing. `docs/cli.md` promises the combination is refused
+    by name with exit 1 and nothing migrated.
+    """
+    legacy = make_old_layout(project)
+    before = snapshot_tree(legacy)
+
+    result = run_cli(project, "init", "--migrate", flag)
+
+    assert result.returncode == 1, result.stdout
+    refusal = next(line for line in result.stderr.splitlines()
+                   if "[torcha] ERROR:" in line)
+    assert flag in refusal
+    assert "--migrate" in refusal
+    assert not (project.root / ".torcha").exists(), "it migrated anyway"
+    assert snapshot_tree(legacy) == before
+
+
+def test_init_list_templates_refuses_live_by_name(project):
+    """`--live` modifies the report, and the catalogue is not that report (defect 1).
+
+    `init --live` alone was refused for exactly this reason, while
+    `--list-templates --live` printed the catalogue and discarded the flag in
+    silence, which is the hole one line over from the `--migrate` one.
+    """
+    before = snapshot_tree(project.root)
+
+    result = run_cli(project, "init", "--list-templates", "--live")
+
+    assert result.returncode == 1, result.stdout
+    refusal = next(line for line in result.stderr.splitlines()
+                   if "[torcha] ERROR:" in line)
+    assert "--live" in refusal
+    assert "--list-templates" in refusal
+    assert snapshot_tree(project.root) == before
+
+
+def test_init_discover_still_reads_the_workspace_with_live(project):
+    """S6: the one pair `--live` is read with keeps working, flag and all."""
+    project.state.write_text(json.dumps(
+        {"spaces": [live_space(str(project.root))], "calls": []}))
+    write_agent(project.root / ".pi/agents/senior.md", "job-senior",
+                "Job-search orchestrator.")
+
+    result = run_cli(project, "init", "--discover", "--live")
+
+    assert result.returncode == 0, result.stderr
+    names = [tab["name"] for tab in json.loads(result.stdout)["tabs"]]
+    assert "Orchestrator" in names
+    assert "Space sp01" in result.stderr      # the workspace was read
+    assert "ERROR" not in result.stderr

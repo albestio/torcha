@@ -2277,11 +2277,15 @@ def test_skipping_the_launch_leaves_the_roles_pending_with_the_way_forward(
                 if "no agent running" in line]
     assert len(reported) == 1
     assert "Junior" in reported[0]
-    assert "torcha start <role> --replace" in reported[0]
+    # El aviso ya no receta `--replace`: una tab en un bash vacío la reabre un
+    # `torcha start` pelado, y la bandera solo se nombra para el caso que la
+    # necesita (un Pi en la tab que no es ese rol). El resto de la frase sigue
+    # siendo la vía de arreglo.
+    assert "'torcha start' reopens" in reported[0]
     # The note used to add "or run 'torcha init' again so the interview asks
     # them". That is unsatisfiable in the state that prints it: the reconcile
     # path prints this note only when the team is complete, and a complete team
-    # opens no interview, so the next run asks nothing. --replace is the only
+    # opens no interview, so the next run asks nothing. `torcha start` is the
     # command in the sentence that repairs the role.
     assert "torcha init' again" not in reported[0]
     assert project.options_for("tab.close") == []

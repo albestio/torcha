@@ -475,34 +475,32 @@ def start_interview(candidates,
                      launched=tuple(launched.items()))
 
 
+LIVE_ONLY_WITH_DISCOVER = (
+    "'--live' is only read with '--discover', where it adds the tabs open in "
+    "Herdr to the report."
+)
+
+
 def init(plain: bool = False, as_json: bool = False,
          fresh: bool = False, migrate: bool = False,
          discover: bool = False, live: bool = False,
          template: str | None = None, list_templates: bool = False) -> int:
-    # The read-only runs come before anything else, and that ordering is the
-    # feature: a report that created a repository, a `.gitignore`, a space or a
-    # tab would not be a report, and these are the modes a human runs to decide
-    # what to do next.
-    if discover:
-        return discover_run(live=live, as_json=as_json)
-    if list_templates:
-        return templates_listing(as_json=as_json)
-    # `--live` modifies the report and nothing else. Accepted in silence by a run
-    # that writes, it would be a flag that changes nothing and says nothing.
-    if live:
-        raise TorchaError(
-            "'--live' is only read with '--discover', where it adds the tabs "
-            "open in Herdr to the report. Nothing was changed.")
+    # The conflict check comes before the read-only runs, and not one line after:
+    # a pair this run cannot honour is refused by name whatever else was asked
+    # for. Asked after them, the two entries were unreachable code and
+    # `init --migrate --discover` printed a proposal, migrated nothing and said
+    # nothing.
+    #
     # `--migrate` is the one run allowed on a project whose data still lives in
     # `.agentorch/`, and it only copies, verifies and raises the schema. Nothing
     # below this point — git, `herdr-app`, the interview — may stop it: it is the
     # only way out of that layout.
     if migrate:
-        # The same rule `--live` already follows: a flag this run cannot honour
-        # is refused by name, never ignored. `--migrate` copies and verifies and
-        # nothing else, so a request to interview, adopt, template or discover in
-        # the same run has no meaning and silently dropping it would leave the
-        # human believing it happened.
+        # The same rule `--live` follows: a flag this run cannot honour is
+        # refused by name, never ignored. `--migrate` copies and verifies and
+        # nothing else, so a request to interview, adopt, template, list or
+        # discover in the same run has no meaning and silently dropping it would
+        # leave the human believing it happened.
         ignored = [name for name, given in (
             ("--plain", plain), ("--fresh", fresh), ("--discover", discover),
             ("--live", live), ("--list-templates", list_templates),
@@ -513,6 +511,23 @@ def init(plain: bool = False, as_json: bool = False,
                 f"else, so {', '.join(ignored)} cannot be honoured in the same "
                 f"run. Nothing was changed.")
         return migrate_layout(as_json=as_json)
+    # The read-only runs come before anything that writes, and that ordering is
+    # the feature: a report that created a repository, a `.gitignore`, a space or
+    # a tab would not be a report, and these are the modes a human runs to decide
+    # what to do next.
+    if discover:
+        return discover_run(live=live, as_json=as_json)
+    if list_templates:
+        # `--live` modifies the report and nothing else, and the catalogue is not
+        # that report: accepted in silence here it would be a flag that changes
+        # nothing and says nothing.
+        if live:
+            raise TorchaError(f"{LIVE_ONLY_WITH_DISCOVER} '--list-templates' "
+                              f"lists the templates this torcha ships and reads "
+                              f"nothing else. Nothing was changed.")
+        return templates_listing(as_json=as_json)
+    if live:
+        raise TorchaError(f"{LIVE_ONLY_WITH_DISCOVER} Nothing was changed.")
     # With `--json` stdout carries one object and nothing else, so this run's
     # narration goes to stderr through `say`.
     def say(message: str) -> None:

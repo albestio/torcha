@@ -53,7 +53,7 @@ If two or more tabs run agents and none states the role, do **not** pick one.
 Report the ambiguity and ask the human.
 
 `torcha init --discover --live` already prints `Main session: <name>` using exactly
-these rules. If it says `no identificada`, say so and stop.
+these rules. If it says `not identified`, say so and stop.
 
 ## 3. Naming conventions
 

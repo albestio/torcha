@@ -1286,12 +1286,12 @@ def test_no_document_teaches_a_command_this_release_removed():
 def test_only_the_commands_the_contract_names_print_the_error_prefix():
     """The exit-code promise is a property of the code, so both sides are pinned.
 
-    `docs/cli.md` tells a script which commands it can trust to print
-    `[torcha] ERROR:` on a refusal: `handoff run`, `handoff validate`,
-    `handoff catch-up` and `init`. A command that prints it has to import
-    `error`, and one that starts printing it changes what the sentence promises
-    — the kind of drift no other test would notice, because both halves stay
-    green on their own.
+    `docs/cli.md` says two things a script depends on: every `TorchaError`
+    reaches `main()` and prints `[torcha] ERROR:` whichever command raised it,
+    and the four commands named there add their own refusals in that form. The
+    module set pins the second half to the code; a command that starts saying
+    `ERROR:` on its own, or stops, changes what the sentence promises — the kind
+    of drift no other test would notice, because both halves stay green alone.
     """
     commands = REPO_ROOT / "src" / "torcha" / "commands"
     users = {path.stem for path in commands.glob("*.py")
@@ -1302,5 +1302,8 @@ def test_only_the_commands_the_contract_names_print_the_error_prefix():
 
     contract = " ".join((REPO_ROOT / "docs" / "cli.md")
                         .read_text(encoding="utf-8").split())
+    assert ("Every `TorchaError` raised anywhere is caught once in `main()` and "
+            "printed as `[torcha] ERROR: <reason>`, whichever command raised it") \
+        in contract
     assert ("`handoff run`, `handoff validate`, `handoff catch-up` and `init` "
-            "print it as `[torcha] ERROR: <reason>`") in contract
+            "print their own refusals") in contract

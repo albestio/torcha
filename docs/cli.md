@@ -21,11 +21,14 @@ without a section below is a red test, not a stale document.
   missing required argument or a malformed value. The message goes to stderr and
   nothing is executed.
 - Exit code **1** is a refusal or a failed run, and the reason is on stderr.
-  `handoff run`, `handoff validate`, `handoff catch-up` and `init` print it as
-  `[torcha] ERROR: <reason>` — every refusal of those four, so a script can tell
-  a refusal from a warning. The other commands — `start`, `snapshot`, `restore`,
-  `inspect`, `status` and `doctor` — report the same reasons as `note` lines and
-  keep the verdict in the exit code. Exit code **0** is success.
+  Every `TorchaError` raised anywhere is caught once in `main()` and printed as
+  `[torcha] ERROR: <reason>`, whichever command raised it, so a script can always
+  tell that shape from a `note` line, which is a message for a human. On top of
+  that, `handoff run`, `handoff validate`, `handoff catch-up` and `init` print
+  their own refusals — the ones they decide before doing anything — in the same
+  `ERROR:` form. `start`, `snapshot`, `restore`, `inspect`, `status` and `doctor`
+  report a failure they decided themselves as `note` lines and keep the verdict
+  in the exit code. Exit code **0** is success.
 
 ## Shared options
 
@@ -176,8 +179,9 @@ starts a new conversation in every tab this run launches, the ones it reopens
 included. A tab that fails is reported and does not abort the run, and no such
 failure changes the exit code of a run that otherwise succeeded. Option 2 is
 the default and touches nothing: the roles stay pending and the message that names
-the way forward is printed, `torcha start <role> --replace` and then `torcha init`
-again. A run whose stdin is not a terminal, and one with `--plain`, never
+the way forward is printed — `torcha start` reopens each tab with its role's
+bootstrap, and `--replace` is only for a tab holding a Pi that is not that role. A
+run whose stdin is not a terminal, and one with `--plain`, never
 asks; a closed terminal (Ctrl-D) takes the default, exactly like an empty answer.
 Only stdin decides: stdout may be a pipe (`torcha init | tee setup.log`) and the
 questions are still asked, because a pipe is where the log goes and never who
@@ -242,9 +246,9 @@ summary, with the role `init` would add for it: the key the role name derives an
 the live name verbatim, which is what the skeleton would write. Nothing is added
 to `agents.json`, no tab is created for it and the focus does not move: the file
 is left for you to edit. A named tab with no agent is a different message from the
-same run, the one that points at `torcha start <role> --replace` and then
-`torcha init` again — unless the offer at the start of this run already handled
-it. The setup marker, a tab Herdr still names after its number and the tab running
+same run, the one that says `torcha start` reopens it and that `--replace` is only
+for a tab holding a Pi that is not that role — unless the offer at the start of
+this run already handled it. The setup marker, a tab Herdr still names after its number and the tab running
 the command are never reported, and a workspace whose tabs all belong to the team
 says nothing extra.
 
@@ -410,7 +414,7 @@ usage: torcha init [-h] [--plain] [--fresh] [--migrate] [--discover] [--live] [-
 | --- | --- |
 | `--plain` | Skip the interview and its offers and write the team directly. It refuses, with exit 1 and no change, when a role still has an empty `role` or `instructions` — a team materialised half-written is worse than a refusal. Without it, an interview is opened when there is no `agents.json` or a role is still empty, and only when stdin is a terminal. On a project with no `agents.json` it writes a single `orchestrator` role and no worker tab. |
 | `--fresh` | A new session instead of resuming the recorded one, on every tab this run launches: the tabs it reopens, the tabs it creates, and the first tab of a space it has to create. Without it a role whose `session_id` the registry records is resumed, and a role with none starts a new conversation because there is nothing to resume. Once a run has resumed a session there is nothing left for `torcha start` to replace, because `start` skips a tab that is already running: this flag is the way back. |
-| `--migrate` | Run the migration and nothing else: copy `.agentorch/` to `.torcha/`, verify the copy and raise the schema. It is the only run that changes a project whose data still lives in the old directory, and the refusal every other command makes names this flag. The two read-only modes of `init` (`--discover` and `--list-templates`) are not refused: they touch no `.torcha/`. It cannot be combined with `--plain`, `--fresh`, `--discover`, `--live`, `--template` or `--list-templates`: a run that copies and verifies understands none of them, so passing one is refused by name with exit 1 and nothing is migrated — the same rule `--live` alone already follows. |
+| `--migrate` | Run the migration and nothing else: copy `.agentorch/` to `.torcha/`, verify the copy and raise the schema. It is the only run that changes a project whose data still lives in the old directory, and the refusal every other command makes names this flag. The two read-only modes of `init` (`--discover` and `--list-templates`) are not stopped by that layout gate: they read the package and the project's declarations and touch no `.torcha/`. It cannot be combined with `--plain`, `--fresh`, `--discover`, `--live`, `--template` or `--list-templates`: a run that copies and verifies understands none of them, so passing one is refused by name with exit 1 and nothing is migrated — the same rule `--live` alone already follows. |
 | `--discover` | Report, and change nothing: what the project declares, what the workspace runs with `--live`, and the `agents.json` that would follow. It runs before git, the space and the interview. See `--discover` above. |
 | `--live` | With `--discover`, include the tabs open in Herdr and the role each one appears to have, and build the proposal from them. On its own it is refused: a modifier with no report to modify would be silently ignored. |
 | `--template` | `--template NAME`: write that bundled template's team when there is no `agents.json` yet. An unknown name is refused with the list of names, and an existing `agents.json` is never overwritten. |
@@ -1040,7 +1044,9 @@ usage: torcha handoff validate [-h] [--json] [--check-head] path
 
 A refusal prints the verdict as an `ERROR` line —
 `[torcha] ERROR: Invalid handoff: <n> problem(s) in <path>` — and each problem
-is a `note` line above it.
+is a `note` line above it. With `--json` the line is not printed: stdout carries
+the one payload and the exit code carries the verdict, so a driver reads a
+document and no prose.
 
 | Code | Meaning |
 | --- | --- |
