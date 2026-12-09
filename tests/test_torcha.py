@@ -1260,6 +1260,11 @@ def test_no_document_teaches_a_command_this_release_removed():
     came from, and the changelog is history. What must not exist is an
     instruction: a line that invokes one, in a document a human or an agent
     reads. This is the guard the surface fusions kept needing by hand.
+
+    What this cannot see is a command named in the middle of a sentence. Judging
+    that would mean reading intent out of prose, and a document that explains
+    what used to exist is legitimate; the check is the line that starts with the
+    invocation, which is the shape an instruction actually takes.
     """
     sources = [REPO_ROOT / "README.md", REPO_ROOT / "CONTRIBUTING.md",
                REPO_ROOT / "docs" / "cli.md", REPO_ROOT / "docs" / "json.md",
@@ -1275,8 +1280,6 @@ def test_no_document_teaches_a_command_this_release_removed():
             for command in REMOVED_COMMANDS:
                 if stripped.startswith(f"torcha {command}"):
                     offenders.append(f"{path.relative_to(REPO_ROOT)}:{number}")
-            if f"`torcha {command}`" in line or f'"torcha {command}"' in line:
-                pass
     assert offenders == [], offenders
 
 

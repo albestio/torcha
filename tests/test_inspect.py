@@ -288,7 +288,7 @@ def test_the_index_lists_every_role_with_its_state_and_a_link(project, model_mod
                                                               page_module):
     one_role(project, session_id=SESSION)
 
-    page = page_module.render_index(model_module.build(), token="tok")
+    page = page_module.render_index(model_module.build())
 
     for name in ("Orquestador", "Worker 1", "Worker 2", "Worker 3", "Worker 4"):
         assert name in page
@@ -624,7 +624,7 @@ def test_the_index_escapes_the_status_of_the_newest_handoff(project, model_modul
     write_document(project, valid_handoff(
         status="<img src=x onerror=alert('status-xss')>"))
 
-    page = page_module.render_index(model_module.build(), token="tok")
+    page = page_module.render_index(model_module.build())
 
     assert "<img src=x" not in page
     assert "&lt;img src=x" in page

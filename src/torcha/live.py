@@ -28,13 +28,6 @@ from .herdr import (get_spaces, own_terminal, parse_json_output, run_app,
                     tab_of_terminal, tabs_of, terminal_folders)
 from .output import note
 
-# `app` is what the program reports about itself over OSC 7501.
-CODING_AGENTS = {
-    "pi", "claude", "claude-code", "codex", "gemini", "cursor-agent",
-    "aider", "opencode", "amp", "goose", "cline", "copilot", "devin",
-}
-
-
 @dataclass(frozen=True)
 class LiveTab:
     name: str
@@ -129,15 +122,6 @@ def designate_orchestrator(tabs: list[LiveTab]) -> LiveTab | None:
 
 
 UNDECLARED_ROLE = "Not declared in the repository; describe it."
-
-
-def active_named(tabs: list[LiveTab]) -> list[LiveTab]:
-    """Tabs a human named and where an agent is actually running.
-
-    This is the team in use: the one that will carry handoffs. Declared roles in
-    files are a catalogue; these are the sessions someone opened on purpose.
-    """
-    return [tab for tab in tabs if tab.renamed and tab.claims_agent]
 
 
 # The name `_mark_setup_tab` writes on the tab the interview runs in. It is a

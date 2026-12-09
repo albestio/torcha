@@ -96,8 +96,6 @@ class RoleState:
     NOT_ADOPTED = "not adopted"
     UNKNOWN = "unknown"
 
-    NAMES = (ALIVE, DOWN, MISSING, MOVED, NOT_ADOPTED, UNKNOWN)
-
     # Only these mean the registry no longer describes reality. A role that is
     # down is information, not a divergence: not every agent has to be running.
     DIVERGENT = frozenset({MISSING, MOVED})

@@ -5,6 +5,17 @@ uses semantic versioning.
 
 ## [Unreleased]
 
+### Removed
+
+- Four symbols that no code called, all of them from the first import:
+  `live.CODING_AGENTS`, `live.active_named`, `project.norm_path` and
+  `team.RoleState.NAMES`. `LiveTab.claims_agent` and the project paths resolved
+  where they are used had superseded them; leaving them made "is this used?"
+  a question with a misleading answer.
+- `inspect_page.render_index` no longer takes a `token` it never read: an
+  argument that advertises a protection the index page does not provide is worse
+  than none, because a caller passes it believing something is guarded.
+
 ### Added
 
 - `torcha start` in a terminal draws the team instead of narrating the engine: a

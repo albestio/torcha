@@ -168,7 +168,7 @@ def _header(model: dict[str, Any]) -> str:
             f"{_chips(_model_chips(model))}\n{warnings}</header>")
 
 
-def render_index(model: dict[str, Any], *, token: str = "") -> str:
+def render_index(model: dict[str, Any]) -> str:
     """The team: one row per declared role, and the way into each one."""
     rows = []
     for role in model["roles"]:

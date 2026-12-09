@@ -181,7 +181,7 @@ class Handler(BaseHTTPRequestHandler):
         if model is None:
             return
         if role_key is None:
-            self._send(200, render_index(model, token=self.surface.token))
+            self._send(200, render_index(model))
             return
         role = find_role(model, role_key)
         if role is None:

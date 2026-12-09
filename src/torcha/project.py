@@ -12,7 +12,6 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
-from typing import Any
 
 from .errors import TorchaError
 
@@ -131,16 +130,3 @@ def require_current_layout() -> None:
         raise TorchaError(
             f"This project still keeps its data in {legacy}: run "
             f"'torcha init --migrate' to copy it to {current}.")
-
-
-def norm_path(value: Any) -> str | None:
-    """Normaliza una ruta que llega de Herdr, resolviendo las relativas contra el proyecto."""
-    if not isinstance(value, str) or not value:
-        return None
-    path = Path(value).expanduser()
-    if not path.is_absolute():
-        path = PROJECT_DIR / path
-    try:
-        return str(path.resolve())
-    except OSError:
-        return os.path.abspath(path)
