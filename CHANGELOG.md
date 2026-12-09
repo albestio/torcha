@@ -3,7 +3,7 @@
 Notable changes to torcha. The format follows Keep a Changelog and the project
 uses semantic versioning.
 
-## [Unreleased]
+## [0.8.0] - 2026-12-09
 ### Added
 
 - `torcha memory [role]` asks an agent to write to Engram what its session must
