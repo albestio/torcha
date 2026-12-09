@@ -39,16 +39,17 @@ covers only what a command prints.
 
 `--json` is **not** a global flag. It exists on exactly those seven command
 lines. `torcha --json init --discover`, `torcha start --json`, `torcha memory
---json`, `torcha handoff run --json` and `torcha handoff catch-up --json` are
-argparse usage errors: stderr, exit code 2, nothing executed, no payload.
+--json`, `torcha handoff prepare --json` and `torcha handoff catch-up --json`
+are argparse usage errors: stderr, exit code 2, nothing executed, no payload.
 
 `torcha init --discover` is the one surface that writes JSON **without** a flag:
 with no `--json` its stdout is the `proposed` object alone, pretty-printed, or
 nothing at all when there is nothing to propose (a note on stderr, exit 0).
-Everything else it prints in that mode goes to stderr. `torcha handoff run` has no JSON at all:
-its stdout is human lines (`author: … (from git config user.email)`,
-`<key>: handoff written and validated (<file>)`), and a script that needs the
-document reads the file it names.
+Everything else it prints in that mode goes to stderr. `torcha handoff prepare`
+and `torcha handoff swap` have no JSON at all: their stdout is human lines
+(`author: … (from git config user.email)`, `<key>: handoff written and
+validated (<file>)`), and a script that needs the document reads the file it
+names.
 
 ### stdout, stderr, and the one object
 
@@ -644,7 +645,7 @@ prompt `pi` could not be given.
 | `exists` | boolean | Whether that file was read as text just now. |
 | `read_error` | string\|null | Why an existing file could not be read (`exists` then says `false`); `null` otherwise, including for a file that is simply not there. |
 | `on_disk_mode` | string\|null | Which rendered prompt the file holds, compared character for character: `greet`, `recover`, or `null` when the file does not exist or holds neither. It never says `none`: that mode renders no prompt. |
-| `drift` | string\|null | The sentence `bootstrap_disagreement` gives — the one `torcha start` refuses the launch on, not a second rule about it — comparing the file with the mode that role expects: the mode its registry entry records when `handoff run --swap` rendered the file, otherwise `pi.bootstrap`. The sentences are `the bootstrap file <path> does not exist`, `the bootstrap file <path> cannot be read: <reason>`, `the bootstrap file <path> holds the 'greet' prompt, but agents.json configures the 'recover' mode`, `the bootstrap file <path> holds neither the 'greet' nor the 'recover' prompt, but agents.json configures the 'recover' mode`, and — for a role whose swap-recorded `recover` is the truth — `the bootstrap file <path> holds the 'greet' prompt, but the registry records the 'recover' mode for it`. `null` when the file holds the mode that role expects, including the `recover` a swap rendered on purpose, and `null` whenever `configured_mode` is `none`. |
+| `drift` | string\|null | The sentence `bootstrap_disagreement` gives — the one `torcha start` refuses the launch on, not a second rule about it — comparing the file with the mode that role expects: the mode its registry entry records when `handoff swap` rendered the file, otherwise `pi.bootstrap`. The sentences are `the bootstrap file <path> does not exist`, `the bootstrap file <path> cannot be read: <reason>`, `the bootstrap file <path> holds the 'greet' prompt, but agents.json configures the 'recover' mode`, `the bootstrap file <path> holds neither the 'greet' nor the 'recover' prompt, but agents.json configures the 'recover' mode`, and — for a role whose swap-recorded `recover` is the truth — `the bootstrap file <path> holds the 'greet' prompt, but the registry records the 'recover' mode for it`. `null` when the file holds the mode that role expects, including the `recover` a swap rendered on purpose, and `null` whenever `configured_mode` is `none`. |
 | `modes` | object | 2 fields, `greet` and `recover`, always both, each the full text of that prompt as one string. They are rendered even when `configured_mode` is `none`, so a human can read what a mode would say before choosing it. |
 
 Each `handoffs` has 4 fields.

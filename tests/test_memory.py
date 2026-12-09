@@ -283,8 +283,8 @@ def test_a_swap_asks_for_memory_before_it_asks_for_the_handoff(project, verb,
     """S4 and T4: two sends, in this order, and only then the wait."""
     order = swap_world(project, monkeypatch)
 
-    assert project.module.handoff_command.run(role="orchestrator", timeout=0.2,
-                                              interval=0.01, swap=True) == 0
+    assert project.module.handoff_command.swap(role="orchestrator",
+                                               timeout=0.2, interval=0.01) == 0
 
     memory_ask, releve = order[0], order[1]
     assert memory_ask == verb.MEMORY_ASK.format(project=project.root.name)
@@ -295,13 +295,13 @@ def test_a_swap_asks_for_memory_before_it_asks_for_the_handoff(project, verb,
     assert memory_ask != releve
 
 
-def test_a_run_without_a_swap_asks_nobody_for_its_memory(project, verb,
-                                                         monkeypatch):
-    """S4: nothing is closed without `--swap`, so nothing has to be remembered."""
+def test_a_prepare_asks_nobody_for_its_memory(project, verb, monkeypatch):
+    """S4: `prepare` closes nothing, so nothing has to be remembered."""
     order = swap_world(project, monkeypatch)
 
-    assert project.module.handoff_command.run(role="orchestrator", timeout=0.2,
-                                              interval=0.01) == 0
+    assert project.module.handoff_command.prepare(role="orchestrator",
+                                                  timeout=0.2,
+                                                  interval=0.01) == 0
 
     assert [text for text in order if "Engram is the only place to write" in text] \
         == []
@@ -316,8 +316,8 @@ def test_a_refused_memory_send_is_a_note_and_the_swap_goes_on(project, verb,
     monkeypatch.setattr(project.module.team, "send_text",
                         lambda terminal, text: False)
 
-    assert project.module.handoff_command.run(role="orchestrator", timeout=0.2,
-                                              interval=0.01, swap=True) == 0
+    assert project.module.handoff_command.swap(role="orchestrator",
+                                               timeout=0.2, interval=0.01) == 0
 
     err = capsys.readouterr().err
     assert "memory was not asked" in err

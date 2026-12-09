@@ -1,11 +1,12 @@
 # Copyright (C) 2026 Alberto Linares
 # SPDX-License-Identifier: GPL-3.0-or-later
 
-"""The handoff command: ask for a document, validate it, catch a role up.
+"""The handoff command: prepare a document, swap on it, catch a role up.
 
-The group has one side per direction of the protocol: `run` asks a live agent to
-write the state its successor will read, `validate` checks a document on disk,
-and `catch-up` types one message into a live agent so it reads the newest
+The group has one side per direction of the protocol: `prepare` asks a live agent
+to write the state its successor will read and replaces nothing, `swap` asks for
+that document and then replaces the session with it, `validate` checks a document
+on disk, and `catch-up` types one message into a live agent so it reads the newest
 handoff, measures it against the repository and looks itself up in Engram.
 """
 
@@ -82,7 +83,7 @@ def validate(path: str, as_json: bool = False, check_head: bool = False) -> int:
     return 0
 
 
-# --- run: ask the agent for its handoff ------------------------------------
+# --- prepare and swap: the two intents of one protocol ---------------------
 
 RELEVO = (
     "You are about to be relieved. Fill in the handoff at {path} with what you "
@@ -257,8 +258,8 @@ def _prepare(key: str, entry: dict, config: dict, timeout: float,
 
     # La última oportunidad de la sesión que se va: primero la memoria, después
     # el relevo, y solo entonces la espera. No pueden ir en un mensaje, porque la
-    # memoria prohíbe tocar ficheros y el relevo ordena rellenar uno. Sin
-    # `--swap` no se pide: nada se cierra.
+    # memoria prohíbe tocar ficheros y el relevo ordena rellenar uno. `prepare` no
+    # la pide: nada se cierra, así que no hay última oportunidad de nada.
     if memory:
         _remember(key, entry, config)
 
@@ -450,12 +451,24 @@ def _refusals(skipped: list[tuple[Path, list[str]]]) -> str:
                      for path, problems in skipped)
 
 
-def _handoff_notice(handed_off: list[tuple[str, Path]]) -> str:
-    """What the orchestrator is told: which role handed off and where the file is.
+def _handoff_notice(handed_off: list[tuple[str, Path]], relieve: bool) -> str:
+    """What the orchestrator is told: which role, which document, and what is true.
 
     A rule, not a report: the role, the document and what to do with it. Nothing
     the command has not measured goes in here — no sha, no counts, no paragraph.
+    The premise changes with the intent: a `swap` really did replace the session,
+    so "handed off" is true there; a `prepare` left that session alive in its tab,
+    so telling the orchestrator to continue from the document would be false.
     """
+    if not relieve:
+        if len(handed_off) == 1:
+            key, path = handed_off[0]
+            return (f"{key} prepared a handoff: read {path} for its state — the "
+                    "session still holds the role, and nothing was replaced.")
+        documents = ", ".join(f"{key} ({path})" for key, path in handed_off)
+        return (f"These roles prepared handoffs: {documents}. Read them for their "
+                "state — every session still holds its role, and nothing was "
+                "replaced.")
     if len(handed_off) == 1:
         key, path = handed_off[0]
         return f"{key} handed off: read {path} and continue from there."
@@ -465,7 +478,8 @@ def _handoff_notice(handed_off: list[tuple[str, Path]]) -> str:
 
 
 def _end_in_the_orchestrator(entries: dict, config: dict, registry: dict,
-                             handed_off: list[tuple[str, Path]]) -> None:
+                             handed_off: list[tuple[str, Path]],
+                             relieve: bool) -> None:
     """Tell the orchestrator a handoff happened and leave the focus in its tab.
 
     The notice is gated on a live Pi in that terminal and never goes to the
@@ -486,7 +500,7 @@ def _end_in_the_orchestrator(entries: dict, config: dict, registry: dict,
     if terminal and foregrounds.runs_agent(terminal) \
             and not runs_inside(foregrounds, terminal) \
             and not foregrounds.is_shell(terminal):
-        if not send_text(terminal, _handoff_notice(handed_off)):
+        if not send_text(terminal, _handoff_notice(handed_off, relieve)):
             note("the orchestrator was not told: herdr-core did not accept the "
                  f"send to terminal {terminal}")
 
@@ -503,21 +517,42 @@ def _end_in_the_orchestrator(entries: dict, config: dict, registry: dict,
         note(f"the focus did not move to the orchestrator: {exc}")
 
 
-def run(role: str | None = None, all_roles: bool = False, swap: bool = False,
-        timeout: float = 300.0, interval: float = 1.0,
-        force: bool = False, use_existing: bool = False) -> int:
-    # Reutilizar el documento de disco solo tiene sentido cuando hay una sesión
-    # que relevar: sin `--swap` no se reemplaza nada y el flag no significa nada.
-    if use_existing and not swap:
-        error("--use-existing reuses the handoff already on disk instead of asking "
-              "the agent for another one, and that only happens when the session "
-              "is replaced: without --swap there is no session to replace. "
-              "Nothing was sent or written.")
-        return 1
-    if use_existing and force:
-        error("Use one of --force or --use-existing, not both.")
-        return 1
+def prepare(role: str | None = None, all_roles: bool = False,
+            timeout: float = 300.0, interval: float = 1.0,
+            force: bool = False) -> int:
+    """Ask the targeted agents for their handoffs and replace nothing.
 
+    This is the writing half of the protocol on its own: the document is created,
+    the agent is asked to fill it, the result is validated and the file is left
+    `prepared` for whoever swaps later. No tab is closed or opened, no session id
+    is minted and no memory is asked for — nothing is dying, so there is no last
+    opportunity to write down anything. A role that already has a valid prepared
+    handoff is skipped unless `force` asks for a fresh one.
+    """
+    return _handoff(role=role, all_roles=all_roles, timeout=timeout,
+                    interval=interval, force=force, relieve=False)
+
+
+def swap(role: str | None = None, all_roles: bool = False,
+         timeout: float = 300.0, interval: float = 1.0,
+         use_existing: bool = False) -> int:
+    """Ask the targeted agents for a new handoff, then replace their sessions.
+
+    The common case of the protocol: the memory is asked first, then the document,
+    and a document that validates closes the tab, opens it again with a new session
+    id and the `recover` bootstrap, and is marked `consumed`. `use_existing` swaps
+    with the newest prepared handoff already on disk instead of asking for another
+    one; nothing waits on that path, so the memory is not asked either — the tab
+    closes in the same breath and the answer would die with it.
+    """
+    return _handoff(role=role, all_roles=all_roles, timeout=timeout,
+                    interval=interval, use_existing=use_existing, relieve=True)
+
+
+def _handoff(role: str | None, all_roles: bool, timeout: float, interval: float,
+             relieve: bool, force: bool = False,
+             use_existing: bool = False) -> int:
+    """The one loop both intents run: one document per role, swapped or not."""
     registry = load_registry()
     config = load_config()
     entries = (registry.get("herdr") or {}).get("tabs") or {}
@@ -552,8 +587,8 @@ def run(role: str | None = None, all_roles: bool = False, swap: bool = False,
             candidate, skipped = _usable_handoff(key)
             if candidate is None and skipped:
                 error(f"{key}: cannot reuse a handoff on disk — "
-                      f"{_refusals(skipped)}. Ask for a new handoff: run without "
-                      "--use-existing.")
+                      f"{_refusals(skipped)}. Ask for a new handoff: swap "
+                      "without --use-existing.")
                 failed += 1
                 if all_roles:
                     note("Stopping here: the other roles were not touched.")
@@ -570,9 +605,11 @@ def run(role: str | None = None, all_roles: bool = False, swap: bool = False,
                     "not asked for another one")
                 path = candidate
         if path is None:
-            # Con --swap siempre se vuelve a pedir: se está a punto de perder la
+            # Un relevo siempre vuelve a pedir: se está a punto de perder la
             # sesión, así que el handoff tiene que ser de ahora, no de hace horas.
-            if not force and not swap:
+            # `prepare` sí salta un rol que ya tiene uno válido, porque nada se
+            # pierde al saltarlo.
+            if not force and not relieve:
                 done, skipped = _usable_handoff(key)
                 if done is not None:
                     log(f"{key}: it already had a valid handoff "
@@ -601,7 +638,7 @@ def run(role: str | None = None, all_roles: bool = False, swap: bool = False,
                 log(f"author: {author[0]} (from {author[1]})")
                 stated = True
             path, problems = _prepare(key, entry, config, timeout, interval,
-                                      author[0], memory=swap)
+                                      author[0], memory=relieve)
             if problems:
                 error(f"{key}: invalid handoff — {'; '.join(problems)}")
                 failed += 1
@@ -612,7 +649,7 @@ def run(role: str | None = None, all_roles: bool = False, swap: bool = False,
             log(f"{key}: handoff written and validated ({path.name})")
         if path is not None:
             handed_off.append((key, path))
-        if not swap:
+        if not relieve:
             continue
         errors = _swap(key, entry, config, registry, timeout, interval, path,
                        # Un documento reutilizado también queda gastado: si no,
@@ -628,9 +665,9 @@ def run(role: str | None = None, all_roles: bool = False, swap: bool = False,
             log(f"{key}: session replaced, pid={entry['pid']}")
 
     if handed_off:
-        _end_in_the_orchestrator(entries, config, registry, handed_off)
+        _end_in_the_orchestrator(entries, config, registry, handed_off, relieve)
 
-    if swap or failed:
+    if relieve or failed:
         save_registry(registry)
     return 1 if failed else 0
 

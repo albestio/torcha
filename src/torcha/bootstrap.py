@@ -205,7 +205,7 @@ def pi_argv(config: dict[str, Any], item: dict[str, str],
 
     Every launch also gets the packaged team skill with an absolute `--skill`
     path: catching up and handing over cannot be commands, because `recover`
-    and `handoff run --swap` both refuse the terminal running them, so the
+    and `handoff swap` both refuse the terminal running them, so the
     procedure has to be in the agent's own context from the first turn. The
     token cost in every session is accepted on purpose.
 

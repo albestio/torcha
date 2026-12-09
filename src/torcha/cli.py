@@ -11,7 +11,8 @@ from pathlib import Path
 from . import __version__ as VERSION
 from .commands.doctor import doctor
 from .commands.handoff import catch_up as catch_up_handoff_command
-from .commands.handoff import run as run_handoff_command
+from .commands.handoff import prepare as prepare_handoff_command
+from .commands.handoff import swap as swap_handoff_command
 from .commands.handoff import validate as validate_handoff_command
 from .commands.init import init
 from .commands.inspect import DEFAULT_PORT
@@ -128,25 +129,32 @@ def main() -> int:
     handoff_parser.add_argument("--project", metavar="PATH", default=argparse.SUPPRESS,
                                 help="Project directory (the current one by default).")
     handoff_sub = handoff_parser.add_subparsers(dest="handoff_command")
-    run_parser = handoff_sub.add_parser(
-        "run", help="Ask an agent for its handoff and validate it. A run that "
-                    "wrote a document tells the orchestrator and leaves the "
-                    "focus in its tab.")
-    run_parser.add_argument("role", nargs="?", help="Role in the registry.")
-    run_parser.add_argument("--all", action="store_true",
-                            help="Every role, in sequence.")
-    run_parser.add_argument("--swap", action="store_true",
-                            help="Replace the session after validating the handoff.")
-    run_parser.add_argument("--use-existing", action="store_true",
-                            help="Reuse the newest handoff on disk that is still "
-                                 "usable — prepared, valid, and its git.head is "
-                                 "still the repository's — instead of asking the "
-                                 "agent for another one. Requires --swap.")
-    run_parser.add_argument("--timeout", type=float, default=300.0,
-                            help="Seconds to wait per agent (300 by default).")
-    run_parser.add_argument("--force", action="store_true",
-                            help="Ask for the handoff again even when there "
-                                 "is already a valid one.")
+    prepare_parser = handoff_sub.add_parser(
+        "prepare", help="Ask an agent for its handoff and validate it, without "
+                         "replacing its session. The document is left on disk "
+                         "for a later swap.")
+    prepare_parser.add_argument("role", nargs="?", help="Role in the registry.")
+    prepare_parser.add_argument("--all", action="store_true",
+                                help="Every role, in sequence.")
+    prepare_parser.add_argument("--timeout", type=float, default=300.0,
+                                help="Seconds to wait per agent (300 by "
+                                     "default).")
+    prepare_parser.add_argument("--force", action="store_true",
+                                help="Ask for the handoff again even when there "
+                                     "is already a valid one.")
+    swap_parser = handoff_sub.add_parser(
+        "swap", help="Ask an agent for a new handoff, validate it and replace "
+                      "its session with it.")
+    swap_parser.add_argument("role", nargs="?", help="Role in the registry.")
+    swap_parser.add_argument("--all", action="store_true",
+                             help="Every role, in sequence.")
+    swap_parser.add_argument("--use-existing", action="store_true",
+                             help="Reuse the newest handoff on disk that is still "
+                                  "usable — prepared, valid, and its git.head is "
+                                  "still the repository's — instead of asking "
+                                  "the agent for another one.")
+    swap_parser.add_argument("--timeout", type=float, default=300.0,
+                             help="Seconds to wait per agent (300 by default).")
     validate_parser = handoff_sub.add_parser("validate", help="Validate a handoff.")
     validate_parser.add_argument("path", help="Path to the handoff file.")
     validate_parser.add_argument("--json", action="store_true",
@@ -212,13 +220,17 @@ def main() -> int:
             return start(role=getattr(args, "role", None),
                          replace=getattr(args, "replace", False),
                          verbose=getattr(args, "verbose", False))
-    elif args.command == "handoff" and getattr(args, "handoff_command", None) == "run":
+    elif args.command == "handoff" and getattr(args, "handoff_command", None) == "prepare":
         def call():
-            return run_handoff_command(
+            return prepare_handoff_command(
                 role=args.role, all_roles=getattr(args, "all", False),
-                swap=getattr(args, "swap", False),
                 timeout=getattr(args, "timeout", 300.0),
-                force=getattr(args, "force", False),
+                force=getattr(args, "force", False))
+    elif args.command == "handoff" and getattr(args, "handoff_command", None) == "swap":
+        def call():
+            return swap_handoff_command(
+                role=args.role, all_roles=getattr(args, "all", False),
+                timeout=getattr(args, "timeout", 300.0),
                 use_existing=getattr(args, "use_existing", False))
     elif args.command == "handoff" and getattr(args, "handoff_command", None) == "validate":
         def call():

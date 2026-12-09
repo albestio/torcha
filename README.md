@@ -269,7 +269,7 @@ its role expects as a finding without failing a healthy project, and `torcha ini
 is the way to reconcile it.
 
 The one mode a file may legitimately hold against the configuration is `recover`,
-and only for a successor: `handoff run --swap` renders `recover` for the role it
+and only for a successor: `handoff swap` renders `recover` for the role it
 replaces — the new session is exactly the one that has to read the handoff — and
 records that mode on the role's registry entry (`bootstrap_mode`) in the same
 write that records the new session, saying in its output which mode it rendered.
@@ -303,7 +303,7 @@ running. `torcha start <role>` touches only that role.
 When an agent has died but its tab survives, the tab is replaced with
 `tab.new --argv` and the session recorded in the registry is resumed; nothing is
 ever typed into a shell. `start` has no `--fresh`: a role whose conversation must
-be replaced is relieved with `torcha handoff run <role> --swap`, the only command
+be replaced is relieved with `torcha handoff swap <role>`, the only command
 that mints a session on purpose.
 
 When the tab or its terminal no longer exists, the role is reported as a failure
@@ -333,7 +333,8 @@ running agent: read your newest handoff (the newest file by modification time),
 compare its `git.head` with `git rev-parse HEAD`, treat the working tree as the
 source of truth, look the role up in Engram, and answer with what is done, what
 is pending and what the repository contradicts. It is the read side of the same
-protocol `torcha handoff run` writes and `torcha handoff validate` checks, and it
+protocol `torcha handoff prepare` writes, `torcha handoff swap` replaces the
+session with and `torcha handoff validate` checks, and it
 used to be a command of its own, `torcha recover`. The message names the project
 and the role, and it has a branch for each empty source: with no handoff, or
 with nothing in Engram for that role, the agent is told to say so and continue
@@ -509,16 +510,22 @@ already running, or had nothing to restore.
 
 ## Asking for a handoff
 
-`torcha handoff run <role>` asks a running agent to write its handoff. It
-creates the document with the `git` block measured by torcha, sends `RELEVO`
-— a prompt listing every field and the shape each one has — waits for the agent
-to fill it in, and validates the result: the schema, the ids, the secrets scan,
-and the `git.head` against the repository as it is now. A document that declares
-a head the repository has moved past is refused with both shas named, because a
-successor that compares the handoff with `git rev-parse HEAD` would otherwise
-inherit a state that is no longer true. Without `--swap` the document is left
-`prepared`; a role that already has a valid one is skipped, unless `--force`
-asks for a fresh one anyway.
+`torcha handoff prepare <role>` asks a running agent to write its handoff and
+replaces nothing. It creates the document with the `git` block measured by
+torcha, sends `RELEVO` — a prompt listing every field and the shape each one has
+— waits for the agent to fill it in, and validates the result: the schema, the
+ids, the secrets scan, and the `git.head` against the repository as it is now. A
+document that declares a head the repository has moved past is refused with both
+shas named, because a successor that compares the handoff with `git rev-parse
+HEAD` would otherwise inherit a state that is no longer true. The document is
+left `prepared` for whoever swaps later; a role that already has a valid one is
+skipped, unless `--force` asks for a fresh one anyway.
+
+The orchestrator is told what is true. After a `prepare` it hears that the
+document is on disk and that the session it came from still holds the role —
+`<role> prepared a handoff: read <path> for its state — the session still holds
+the role, and nothing was replaced.` — because that agent is still alive in its
+tab; only a `swap` may say a role handed off.
 
 Every document says who wrote it, and the author is resolved in the order the
 team agreed: `TORCHA_AUTHOR`, then `author` in `.torcha/local.json` (a
@@ -538,16 +545,17 @@ refused instead of becoming a directory called `-`. Documents written before
 this layout stay flat in `.torcha/handoffs/<role>/` and keep being found: the
 readers walk the role directory at any depth, and the `author` field is optional.
 
-`--swap` goes one step further: it closes the tab, relaunches the session with a
-new session id and the `recover` bootstrap, and marks the accepted document
+`torcha handoff swap <role>` is the common case: it asks for a **new** document,
+and once it validates it closes the tab, relaunches the session with a new
+session id and the `recover` bootstrap, and marks the accepted document
 `consumed`, so the successor reads the document it was handed instead of being
-greeted into an empty context. Before it asks for the document it asks the same
-session for its memory — `MEMORY_ASK`, the prompt `torcha memory` sends — because
-a swap is the last opportunity of a session that is about to die. They are two
-messages and in that order: one prompt forbids touching a file and the other
-orders a file to be filled in, so they cannot be one. A memory send herdr-core
-refuses is a note and never an abandoned swap, and nothing waits for it: the one
-`--timeout` still bounds the whole wait for the document.
+greeted into an empty context. Whenever it asks for a new document, it asks the
+same session for its memory first — `MEMORY_ASK`, the prompt `torcha memory`
+sends — because a swap is the last opportunity of a session that is about to die.
+They are two messages and in that order: one prompt forbids touching a file and
+the other orders a file to be filled in, so they cannot be one. A memory send
+herdr-core refuses is a note and never an abandoned swap, and nothing waits for
+it: the one `--timeout` still bounds the whole wait for the document.
 
 History is bounded, and bounded out loud. Writing a handoff prunes the older
 `consumed` documents of the same role and author, keeping the newest five (the
@@ -558,16 +566,19 @@ follow the `<utc-timestamp>-<id8>.json` name, which is how the flat documents of
 the old layout survive.
 
 After a relief the document is already written and validated, so asking for it
-again costs a turn and rewrites what was just agreed. `--use-existing` reuses
-the newest handoff that already validates and whose head still holds instead:
-nothing is sent to the agent, no new document is created and the document is left
-exactly as written. The run states the document's age in words (`reusing the
-handoff written 2h ago`), so reusing something from last week is visible rather
-than silent.
+again costs a turn and rewrites what was just agreed. `swap --use-existing`
+relieves with the newest handoff that already validates and whose head still
+holds instead: nothing is sent to the agent, no new document is created, and the
+document is left exactly as written but for its status, which becomes `consumed`
+so a second reuse does not spend it again. The run states the document's age in
+words (`reusing the handoff written 2h ago`), so reusing something from last week
+is visible rather than silent. No memory is asked on that path: nothing waits
+there, so the ask would die with the tab it was sent to, and waiting for it would
+be a second waiting rule.
 
-Every flag of `torcha handoff run` — including `--all` and `--timeout`, and
-the combinations the command refuses — is in
-[`docs/cli.md`](docs/cli.md#torcha-handoff-run); the paragraphs above are the
+Every flag of `torcha handoff prepare` and `torcha handoff swap` — including
+`--all`, `--timeout` and `--force` — is in
+[`docs/cli.md`](docs/cli.md#torcha-handoff-prepare); the paragraphs above are the
 relief this implements.
 
 Reuse is only as good as the document on disk, and `--use-existing` asks the same

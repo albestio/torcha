@@ -24,11 +24,11 @@ without a section below is a red test, not a stale document.
   Every `TorchaError` raised anywhere is caught once in `main()` and printed as
   `[torcha] ERROR: <reason>`, whichever command raised it, so a script can always
   tell that shape from a `note` line, which is a message for a human. On top of
-  that, `handoff run`, `handoff validate`, `handoff catch-up`, `init` and
-  `memory` print their own refusals — the ones they decide before doing anything
-  — in the same `ERROR:` form. `start`, `snapshot`, `restore`, `inspect`,
-  `status` and `doctor` report a failure they decided themselves as `note` lines
-  and keep the verdict in the exit code. Exit code **0** is success.
+  that, `handoff prepare`, `handoff swap`, `handoff validate`, `handoff catch-up`,
+  `init` and `memory` print their own refusals — the ones they decide before
+  doing anything — in the same `ERROR:` form. `start`, `snapshot`, `restore`,
+  `inspect`, `status` and `doctor` report a failure they decided themselves as
+  `note` lines and keep the verdict in the exit code. Exit code **0** is success.
 
 ## Shared options
 
@@ -46,9 +46,10 @@ The parsers declare it with argparse's `SUPPRESS` default, so a `--project`
 given at one level is not overwritten by a level that omits it.
 
 `torcha handoff` is a group: `--project` belongs to it and must come **before**
-the subcommand (`torcha handoff --project PATH run <role>`). `handoff run`,
-`handoff validate` and `handoff catch-up` define no `--project` of their own, so
-putting it after any of them is a usage error, exit 2.
+the subcommand (`torcha handoff --project PATH prepare <role>`). `handoff
+prepare`, `handoff swap`, `handoff validate` and `handoff catch-up` define no
+`--project` of their own, so putting it after any of them is a usage error,
+exit 2.
 
 ### `--json`
 
@@ -56,7 +57,7 @@ Where it exists it prints one JSON object on stdout, with nothing else on
 stdout; human-facing notes still go to stderr. It exists on `init`, `status`,
 `doctor`, `inspect`, `snapshot`, `restore` and `handoff validate`.
 It is not a global flag — `torcha start --json`, `torcha memory --json` and
-`torcha handoff run --json` are usage errors. `init`, `snapshot` and `restore` are the commands whose normal
+`torcha handoff prepare --json` are usage errors. `init`, `snapshot` and `restore` are the commands whose normal
 output is a narration of what they did rather than a report, so with `--json`
 that narration moves to stderr and the object is left alone on stdout. The exit
 code does not change with `--json`.
@@ -520,7 +521,7 @@ usage: torcha doctor [-h] [--project PATH] [--json]
 
 The `bootstrap` check compares each role's `.torcha/bootstrap/<key>.md` with
 the mode that role expects — the mode its registry entry records when
-`handoff run --swap` rendered the file, otherwise what `pi.bootstrap` renders —
+`handoff swap` rendered the file, otherwise what `pi.bootstrap` renders —
 and names the role and the file when they disagree, with the same sentence that
 makes `torcha start` refuse the launch. It is a `warn`, never a `fail`: the
 report does not change the exit code of a project that is otherwise healthy, and
@@ -670,13 +671,13 @@ the view is drawn when stdout is a terminal, the flag is absent, and that is all
 `start` asks.
 
 A role whose conversation must be replaced is relieved with
-`torcha handoff run <role> --swap`: that is the only command that mints a
+`torcha handoff swap <role>`: that is the only command that mints a
 session on purpose. `start` has no `--fresh` and refuses it as a usage error,
 because a role that is already running cannot honour a new session — the tab
 holds the recorded one and the run leaves it alone.
 
 Both paths that launch compare the prompt on disk with the mode that role
-expects: the mode its registry entry records when `handoff run --swap` rendered
+expects: the mode its registry entry records when `handoff swap` rendered
 the file (`recover`, whatever `agents.json` says), otherwise what `pi.bootstrap`
 renders. A role whose file holds another mode's text, or has no file at all, is
 refused — naming the file and the mode it was written with — and nothing is
@@ -959,19 +960,29 @@ usage: torcha restore [-h] [--project PATH] [--json] [--dry-run]
 
 ## `torcha handoff`
 
-The group for handoff documents: the write side (`run`), the check
-(`validate`) and the read side (`catch-up`). On its own it prints the help of its
-subcommands and does nothing else.
+The group for handoff documents, one verb per intent: `prepare` writes the
+document and replaces nothing, `swap` writes it and replaces the session with it,
+`validate` checks a document on disk and `catch-up` makes a session that is
+already running re-read it. On its own it prints the help of its subcommands and
+does nothing else.
+
+The intent used to be an adjective — `handoff run`, with `--swap` deciding
+towards which side — and it is a verb now. `run` is gone with no alias, and so
+are `--swap` and `--use-existing` as flags of the group: `torcha handoff run` is
+a usage error, exit 2. There is no short form either — `torcha handoff <role>`
+does not exist — because the group has no positional role of its own, so a role
+is always named after the subcommand that says what happens to it
+(`torcha handoff prepare orchestrator`).
 
 ```text
-usage: torcha handoff [-h] [--project PATH] {run,validate,catch-up} ...
+usage: torcha handoff [-h] [--project PATH] {prepare,swap,validate,catch-up} ...
 ```
 
 ### Arguments and options
 
 | Name | What it does |
 | --- | --- |
-| `--project` | `--project PATH`, the project directory to act on; the current one by default. Shared by every command (see above), and here it must come before `run`, `validate` or `catch-up`. |
+| `--project` | `--project PATH`, the project directory to act on; the current one by default. Shared by every command (see above), and here it must come before `prepare`, `swap`, `validate` or `catch-up`. |
 
 ### Exit codes
 
@@ -979,22 +990,30 @@ usage: torcha handoff [-h] [--project PATH] {run,validate,catch-up} ...
 | --- | --- |
 | 0 | The help was printed. |
 | 1 | `--project` points at something that is not an existing directory. |
-| 2 | Usage error, including an unknown subcommand or a `--project` placed after `run`, `validate` or `catch-up`. |
+| 2 | Usage error, including an unknown subcommand or a `--project` placed after `prepare`, `swap`, `validate` or `catch-up`. |
 
-## `torcha handoff run`
+## `torcha handoff prepare`
 
-Ask a running agent to write its handoff, validate the result against the schema
-and the repository, and optionally replace the session with it.
+Ask a running agent to write its handoff and validate the result against the
+schema and the repository. This is the writing half of the protocol on its own:
+the document is created, the agent is asked to fill it, the result is validated
+and the file is left `prepared`. Nothing is replaced — no tab is closed or
+opened, no session id is minted, no bootstrap is rendered — and no memory is
+asked for, because nothing is dying and there is no last opportunity to give.
 
-A run that wrote at least one document ends in the orchestrator. It is told which
-roles handed off and where their documents are — one message per run, so `--all`
-names every role in a single message rather than one per role — and the focus
-moves to its tab. The notice is sent only when a Pi is running in that terminal
-and never into the terminal that ran the command; the focus moves whatever that
-tab holds, because it is for the human. A send or a focus that herdr-core refuses
-is a note on stderr: the handoff already happened, and a message that did not
-land does not change the exit code. A run that wrote no document — every role
-skipped or failed — tells nothing and moves nothing.
+A run that wrote at least one document ends in the orchestrator: it is told the
+document is on disk and where it is, and that the session it came from still
+holds the role. The notice says what is true, because in a `prepare` the agent
+that wrote it is still alive in its tab — `<role> prepared a handoff: read
+<path> for its state — the session still holds the role, and nothing was
+replaced.` — and only a `swap` may say a role handed off. One message per run,
+so `--all` names every role in a single message rather than one per role, and
+the focus moves to the orchestrator's tab. The notice is sent only when a Pi is
+running in that terminal and never into the terminal that ran the command; the
+focus moves whatever that tab holds, because it is for the human. A send or a
+focus that herdr-core refuses is a note on stderr: the handoff already happened,
+and a message that did not land does not change the exit code. A run that wrote
+no document — every role skipped or failed — tells nothing and moves nothing.
 
 Every document says who wrote it. The author is resolved in this order:
 `TORCHA_AUTHOR`, then `"author"` in `.torcha/local.json` (machine-local, never
@@ -1004,7 +1023,7 @@ three yields a name, the run is refused with a message naming all three and
 writes nothing. Reading a document never needs an author.
 
 ```text
-usage: torcha handoff run [-h] [--all] [--swap] [--use-existing] [--timeout TIMEOUT] [--force] [role]
+usage: torcha handoff prepare [-h] [--all] [--timeout TIMEOUT] [--force] [role]
 ```
 
 ### Arguments and options
@@ -1013,35 +1032,27 @@ usage: torcha handoff run [-h] [--all] [--swap] [--use-existing] [--timeout TIME
 | --- | --- |
 | `role` | Role in the registry. Optional only because `--all` exists: one role or `--all`, not both, and neither is refused. These three rules are enforced by the command, not by the parser. |
 | `--all` | Every role, in sequence. The run stops at the first failure and says the other roles were not touched. Cannot be combined with a `role`; the command refuses the pair. |
-| `--swap` | Replace the session after validating the handoff: close the tab, relaunch with a new session id and the `recover` bootstrap, and mark the document `consumed`. The run says which mode it rendered — `orchestrator: bootstrap rendered in 'recover' mode for the successor` — and records it on the role's registry entry (`bootstrap_mode`, in the same write that records the new session), so the next `start`/`restore` compares the file against that mode instead of refusing it for a state the swap created; `torcha init` clears the record. Refused when `pi.bootstrap` is `none`, or when the role is no longer in `agents.json`. With `--swap` the agent is always asked again, even when a valid handoff already exists. Before the handoff is requested, the same session is asked for its memory — the `MEMORY_ASK` prompt `torcha memory` sends — because a swap is the last opportunity of a session that is about to die. It is a second send, not a longer first one: one prompt forbids touching a file and the other orders a file to be filled in. A memory send herdr-core refuses is a note — `orchestrator: memory was not asked — herdr-core did not accept the send to terminal t1` — and never an abandoned swap, and nothing waits for it: the one `--timeout` still bounds the whole wait for the document. Without `--swap` nothing is asked for memory, because nothing is closed. |
-| `--use-existing` | Reuse the newest handoff on disk that is usable instead of asking the agent for another one. Requires `--swap`: without it the run is refused, because there is no session to replace and nothing is sent or written. Cannot be combined with `--force`; the command refuses the pair. A document is usable when it is `prepared`, validates, and its `git.head` is still the repository's — the same question the skip path asks, answered by the same lookup. A newer document whose head moved is passed over, and the run names both it and the document it used; when no document is usable, the refusal names the document and both shas in the same sentence the skip path prints for it, and a role with no prepared document at all falls back to asking, saying so. |
-| `--timeout` | Seconds to wait per agent, as a float (300 by default). It bounds both the wait for the document to be written and the wait for a mid-turn agent to finish before a swap. The wait retries a document it cannot read yet — an agent writes the file as it goes, and a poll can meet half of it — and running out of time is one sentence: `the agent did not get to write it in <n>s`, with `(it was working)` when that is what the workspace said. |
-| `--force` | Ask for the handoff again even when there is already a valid one. Without it, a role that already has a valid prepared handoff is skipped — except with `--swap`, which asks again regardless, so `--force` only changes a run without `--swap`. The skip uses the same lookup as `--use-existing`, so it names a newer document it passed over and why. |
+| `--timeout` | Seconds to wait per agent, as a float (300 by default). It bounds the wait for the document to be written. The wait retries a document it cannot read yet — an agent writes the file as it goes, and a poll can meet half of it — and running out of time is one sentence: `the agent did not get to write it in <n>s`, with `(it was working)` when that is what the workspace said. |
+| `--force` | Ask for the handoff again even when there is already a valid one. Without it, a role that already has a valid prepared handoff is skipped. The skip uses the same lookup `swap --use-existing` uses, so it names a newer document it passed over and why. |
 
 ### Which document is usable
 
-`--use-existing` and the "already has a valid handoff" skip ask one question of
-one directory and get one answer: a document is usable when it is `prepared`,
-validates, and its `git.head` is the commit the repository is at now. The newest
-usable document wins. When the lookup passes over a newer document whose head the
-repository moved past, the run names both — the one it used and the one it passed
-over, with the reason — in the line it prints:
+"Already has a valid handoff" asks one question of one directory: a document is
+usable when it is `prepared`, validates, and its `git.head` is the commit the
+repository is at now. The newest usable document wins, and when the lookup
+passes over a newer document whose head the repository moved past, the run names
+both — the one it kept and the one it passed over, with the reason — before it
+decides: `orchestrator: it already had a valid handoff (…); it passed over … —
+…; skipped`. A document that stopped being `prepared`, or that names another
+agent or project, is not eligible either, and an older usable document is chosen
+instead of it: that is not a refusal and is not reported. A `consumed` or
+`superseded` document never shadows an older `prepared` one. When no document is
+usable and one was refused for its head, the run gives it that sentence
+(`<file>: the handoff declares <sha> and the repository is at <sha>`) and then
+asks the agent for a new one.
 
-```text
-orchestrator: reusing the handoff written 5h ago (20261126T101500Z-4bc574d0.json); it passed over 20261126T161500Z-8eff889a.json — the handoff declares 8eff889a… and the repository is at 3f2a91cc…; the agent was not asked for another one
-```
-
-The skip path says the same thing before it decides: `orchestrator: it already
-had a valid handoff (…); it passed over … — …; skipped`. A document that stopped
-being `prepared`, or that names another agent or project, is not eligible either,
-and an older usable document is chosen instead of it: that is not a refusal and
-is not reported. A `consumed` or `superseded` document never shadows an older
-`prepared` one.
-
-When nothing is usable and a document was refused for its head, both callers give
-that document the same sentence — `<file>: the handoff declares <sha> and the
-repository is at <sha>` — and only the ending differs: the skip path asks the
-agent for a new handoff, `--use-existing` refuses and says to run without it.
+The same policy answers `swap --use-existing`; the section there says what
+changes when the answer is a relief instead of a skip.
 
 ### Where the document goes
 
@@ -1053,7 +1064,7 @@ not a letter or a digit collapsed into a single hyphen and the edges trimmed:
 is refused rather than becoming a directory called `-`. The timestamp is the
 write in UTC (`20261126T101500Z`) and the last part is the first eight hex
 characters of the document's `handoff_id`, so a listing of the directory reads
-as a history.
+as a history. `swap` writes its documents in the same place, with the same rule.
 
 Documents written before this layout — flat in `.torcha/handoffs/<role>/`, with
 no `author` — keep working. The readers walk the role directory at any depth and
@@ -1061,13 +1072,13 @@ choose by modification time as before, and the `author` field is optional: a
 document without one validates.
 
 A run that runs out of time removes the document it wrote when the agent never
-touched it — the file still holds, byte for byte, the empty skeleton `run` wrote —
-and says so in the same sentence (`…, so the empty document was removed`). The
-decision is removal rather than a `superseded` marker because the document holds
-nothing: an empty `prepared` file left on disk is what `status` reports as the
-role's newest handoff for ever, and a marker would only make it read as the
-newest superseded one. A file the agent did write is never deleted, not even when
-what it wrote does not validate.
+touched it — the file still holds, byte for byte, the empty skeleton the command
+wrote — and says so in the same sentence (`…, so the empty document was
+removed`). The decision is removal rather than a `superseded` marker because the
+document holds nothing: an empty `prepared` file left on disk is what `status`
+reports as the role's newest handoff for ever, and a marker would only make it
+read as the newest superseded one. A file the agent did write is never deleted,
+not even when what it wrote does not validate.
 
 ### Retention
 
@@ -1093,8 +1104,83 @@ the roles that were not touched.
 | Code | Meaning |
 | --- | --- |
 | 0 | Every targeted role ended with a written and validated document, or was skipped for already having one. |
-| 1 | A flag combination the command refuses (`--use-existing` without `--swap`, `--use-existing` with `--force`, `--all` with a role, neither of them), a role that is not in the registry, an author that cannot be resolved or whose slug is empty, a document that did not validate or whose `git.head` no longer matches the repository, or a swap that failed. |
-| 2 | Usage error. |
+| 1 | A pair the command refuses (`--all` with a role, neither of them), a role that is not in the registry, an author that cannot be resolved or whose slug is empty, or a document that did not validate or whose `git.head` no longer matches the repository. |
+| 2 | Usage error, including a flag of the other intent (`prepare --use-existing`) and `--force` with `--use-existing`. |
+
+## `torcha handoff swap`
+
+Ask a running agent for a **new** handoff and replace its session with it. This
+is the common case of the protocol: the document validates, the tab is closed,
+the tab is opened again with a new session id and the `recover` bootstrap, and
+the document is marked `consumed`, so the successor reads the document it was
+handed instead of being greeted into an empty context.
+
+Two sends, in this order, whenever the run asks for a **new** document. Before
+the handoff is requested, the same session is asked for its memory — the
+`MEMORY_ASK` prompt `torcha memory` sends — because a swap is the last
+opportunity of a session that is about to die. They cannot be one message: one
+prompt forbids touching a file and the other orders a file to be filled in. A
+memory send herdr-core refuses is a note — `orchestrator: memory was not asked —
+herdr-core did not accept the send to terminal t1` — and never an abandoned
+swap, and nothing waits for it: the one `--timeout` still bounds the whole wait
+for the document. The one path that asks for no memory is the reuse of a
+document on disk (`--use-existing`), where no new document is requested; the row
+below says why.
+
+The run says which mode it rendered — `orchestrator: bootstrap rendered in
+'recover' mode for the successor` — and records it on the role's registry entry
+(`bootstrap_mode`, in the same write that records the new session), so the next
+`start`/`restore` compares the file against that mode instead of refusing it for
+a state the swap created; `torcha init` clears the record. The swap is refused
+when `pi.bootstrap` is `none`, or when the role is no longer in `agents.json`.
+The agent is always asked again, even when a valid handoff already exists; the
+skip rule belongs to `prepare`.
+
+A swap that wrote at least one document ends in the orchestrator, which is told
+which roles handed off and where their documents are — `<role> handed off: read
+<path> and continue from there.` — one message per run, as `prepare` does,
+because by then the tab really was replaced. The focus moves to its tab. The
+notice is sent only when a Pi is running in that terminal and never into the
+terminal that ran the command.
+
+```text
+usage: torcha handoff swap [-h] [--all] [--use-existing] [--timeout TIMEOUT] [role]
+```
+
+### Arguments and options
+
+| Name | What it does |
+| --- | --- |
+| `role` | Role in the registry. Optional only because `--all` exists: one role or `--all`, not both, and neither is refused. These three rules are enforced by the command, not by the parser. |
+| `--all` | Every role, in sequence. The run stops at the first failure and says the other roles were not touched. Cannot be combined with a `role`; the command refuses the pair. |
+| `--use-existing` | Relieve with the newest handoff on disk that is usable instead of asking the agent for another one: nothing is sent to the agent, no new document is created and the one used is left exactly as written. A document is usable when it is `prepared`, validates, and its `git.head` is still the repository's — the question `prepare` describes. A newer document whose head moved is passed over, and the run names both it and the document it used; when one was usable but no longer is, the refusal names the document and both shas in the same sentence `prepare` prints for it, and a role with no prepared document at all falls back to asking, saying so. The path that reuses a document is the one path of the command that **asks for no memory**, and it is not an omission: no new document is requested, so the ask would reach a tab that is closed in the same breath and the answer would die with it, while waiting for it would be a second waiting rule — an ask nobody can answer is worse than none, because the human would believe something was recorded. |
+| `--timeout` | Seconds to wait per agent, as a float (300 by default). It bounds the wait for a new document to be written and the wait for a mid-turn agent to finish before the tab is closed. |
+
+### Relieving with the document on disk
+
+`prepare` and `swap --use-existing` ask one question of one directory and get one
+answer, so a document that is reused is named with its age and with whatever was
+passed over in its favour:
+
+```text
+orchestrator: reusing the handoff written 5h ago (20261126T101500Z-4bc574d0.json); it passed over 20261126T161500Z-8eff889a.json — the handoff declares 8eff889a… and the repository is at 3f2a91cc…; the agent was not asked for another one
+```
+
+The reused document is marked `consumed` too: a second `--use-existing` must not
+relieve with it again. Nothing else about it changes, and the session it opens
+reads it, because the swap rendered `recover`.
+
+### Exit codes
+
+Every refusal of this command prints `[torcha] ERROR: <reason>` on stderr, and
+the `note` lines around it are the evidence: the reason a document was refused,
+the roles that were not touched.
+
+| Code | Meaning |
+| --- | --- |
+| 0 | Every targeted role was relieved with a document, either one just written or one reused from disk. |
+| 1 | A pair the command refuses (`--all` with a role, neither of them), a role that is not in the registry, an author that cannot be resolved or whose slug is empty, a document that did not validate or whose `git.head` no longer matches the repository, no usable document on disk with `--use-existing`, or a swap that failed. |
+| 2 | Usage error, including a flag of the other intent (`swap --force`). |
 
 ## `torcha handoff validate`
 
@@ -1131,10 +1217,10 @@ document and no prose.
 
 Send one catch-up message to a role's running agent and return, without touching
 the tab, the session id, the registry or any handoff. It is the read side of the
-handoff protocol: `run` asks a session to write the state its successor inherits,
-`validate` checks a document on disk, and `catch-up` types one message into the
-agent that is already running so it reads its newest handoff, measures it against
-the repository and looks itself up in Engram.
+handoff protocol: `prepare` and `swap` ask a session for the state its successor
+inherits, `validate` checks a document on disk, and `catch-up` types one message
+into the agent that is already running so it reads its newest handoff, measures
+it against the repository and looks itself up in Engram.
 
 The message names the project, the role and its human name, and it has a branch
 for each empty source: with no handoff, or with nothing in Engram for that role,

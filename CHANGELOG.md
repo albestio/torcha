@@ -7,6 +7,20 @@ uses semantic versioning.
 
 ### Removed
 
+- `torcha handoff run`, and with it `--swap` as a flag of the group: the intent
+  is a verb now. `handoff prepare` writes the document and replaces nothing
+  (what `run` did without `--swap`, including its skip of a role that already
+  has a valid prepared document unless `--force`); `handoff swap` asks for a new
+  document and replaces the session with it (what `run --swap` did). No alias
+  and no grace period — `handoff run` exits 2 — and there is no short form
+  either: the group keeps its subcommands and a role is named after the one that
+  says what happens to it. `validate` and `catch-up` are untouched. `--force` is
+  a flag of `prepare`, which is the only intent it changes.
+- `--use-existing` as a flag of the group. It is a flag of `swap` now, where it
+  is legal on its own: it used to demand `--swap` beside it, and without one
+  there was no session to replace. On that path no memory is asked, because the
+  tab closes in the same breath and waiting for an answer would be a second
+  waiting rule.
 - `snapshot --memory`. `torcha snapshot` writes `snapshot.json` and nothing more:
   a command that writes one file outside every project does not type into the
   terminals it recorded. No alias and no grace period — the flag exits 2 — and
@@ -31,11 +45,15 @@ uses semantic versioning.
   `handoff catch-up` already applies — a recorded terminal, the project's own
   configured agent in the foreground, the tab id the registry records, and not
   the terminal running the command — because they are now one primitive
-  (`team.send_to_role`) shared by both verbs. `handoff run --swap` asks for that
-  memory before it asks for the handoff, since a swap is the last opportunity of
-  the session that is about to die; a refused memory send is a note and never an
-  abandoned swap, and no second wait was invented for the memory turn. The prompt
-  is the `MEMORY_ASK` that `snapshot --memory` sent, word for word.
+  (`team.send_to_role`) shared by both verbs. `handoff swap` asks for that memory
+  before it asks for the handoff, since a swap is the last opportunity of the
+  session that is about to die — on every path that asks for a new document. The
+  one exception is `swap --use-existing`, which asks for none: no new document is
+  requested, the tab closes in the same breath, and waiting for an answer would
+  be a second waiting rule, so an ask nobody could answer would only make the
+  human believe something was recorded. A refused memory send is a note and never
+  an abandoned swap, and no second wait was invented for the memory turn. The
+  prompt is the `MEMORY_ASK` that `snapshot --memory` sent, word for word.
 - `torcha start` in a terminal draws the team instead of narrating the engine: a
   `torcha start · <project>` header, one row per role it visits — status glyph,
   key, name and what the role is doing now (`pending`, `waiting for Pi · 4s`,
@@ -50,6 +68,12 @@ uses semantic versioning.
 
 ### Fixed
 
+- The notice a handoff run sent the orchestrator said
+  `<role> handed off: read <path> and continue from there` while that agent was
+  still alive in its tab, so the premise of the notice was false. `handoff
+  prepare` now says what is true — the document is on disk and the session still
+  holds the role — and only `handoff swap`, which really does replace the tab,
+  says a role handed off.
 - `torcha start` with no role says so: its `--help` line read "Start only this
   role", while a bare run visits every role the registry knows. The summary line
   names its subject too — `the team: 5 started, 0 already running, 0 with

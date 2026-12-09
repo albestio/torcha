@@ -67,9 +67,10 @@ When a session really is being relieved, torcha asks you for that memory first �
 for the handoff. Answer it: the memory is what your successor reads in Engram,
 and it is the only thing about your session that outlives the tab.
 
-The document itself is created by torcha, not by you: `torcha handoff run <role>`
-measures the repository and writes the shape, and it refuses the terminal that
-runs it, because a swap closes that tab.
+The document itself is created by torcha, not by you: `torcha handoff prepare
+<role>` measures the repository and writes the shape, and `torcha handoff swap
+<role>` adds the relief — both refuse the terminal that runs them, because a swap
+closes that tab.
 
 When you are asked for a handoff, torcha has already created the document and
 measured its `git` block. Fill it in place, in the documented shape:
@@ -101,8 +102,9 @@ commit, and re-run it after any commit: a handoff whose head moved is rejected
 at the swap anyway, and it is better to know now.
 
 When it validates, **ask the human or the orchestrator to run the swap** —
-`torcha handoff run <role> --swap` from a tab that is not yours. Until that
-command runs there, you are still the session holding the role.
+`torcha handoff swap <role>` from a tab that is not yours. Until that command runs
+there, you are still the session holding the role. `torcha handoff prepare
+<role>` only writes the document; it does not relieve you.
 
 ## Commands you may consult
 
@@ -111,8 +113,9 @@ command runs there, you are still the session holding the role.
 | `torcha status` | the declared team, the registry and the workspace, with the state of each role, the newest handoff, its drift against the repository and the tokens of the last turn — plus any role declared and never adopted, and any registered role the configuration dropped |
 | `torcha handoff validate <path>` | whether a handoff document is acceptable |
 
-Every other command — `init`, `start`, `memory`, `handoff run`, `handoff
-catch-up` — belongs to the human or to the orchestrator, not to you.
+Every other command — `init`, `start`, `memory`, `handoff prepare`, `handoff
+swap`, `handoff catch-up` — belongs to the human or to the orchestrator, not to
+you.
 
 ## Never
 
@@ -123,6 +126,6 @@ catch-up` — belongs to the human or to the orchestrator, not to you.
 - Silence something you do not understand — a second data directory, a moved
   path — by adding it to a `.gitignore` or ignoring it. Say what you saw.
 - Write the registry, the bootstrap files or `git` in a handoff.
-- Run `handoff catch-up` or `handoff run --swap` against yourself.
+- Run `handoff catch-up` or `handoff swap` against yourself.
 - Report a handoff as swapped, or a role as relieved, before someone outside
   your tab ran the command.

@@ -114,8 +114,9 @@ def test_the_orchestrator_notice_reads_its_terminal_once(project, monkeypatch,
     team_registry(project)
     notice_sends(project, monkeypatch)
 
-    assert project.module.handoff_command.run(role="worker_1", timeout=0.2,
-                                              interval=0.01) == 0
+    assert project.module.handoff_command.prepare(role="worker_1",
+                                                  timeout=0.2,
+                                                  interval=0.01) == 0
     capsys.readouterr()
 
     # The worker's terminal is read twice -- its foreground, which answers both

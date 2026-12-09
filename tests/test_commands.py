@@ -1086,7 +1086,7 @@ def test_fresh_is_no_longer_an_option_on_start(project):
 
     A flag a command cannot honour should not exist on it: a role that is
     already running holds the recorded conversation in its tab, and `start`
-    leaves it alone. Minting a session on purpose is `handoff run --swap`'s job
+    leaves it alone. Minting a session on purpose is `handoff swap`'s job
     and `init`'s, so the parser refuses the spelling here before `--project` is
     applied: nothing is read, closed, created or recorded.
     """
@@ -2369,7 +2369,110 @@ def test_init_template_refuses_to_overwrite_a_team(project):
     assert snapshot_tree(project.root) == before
 
 
-# --- handoff run ------------------------------------------------------------
+# --- handoff: two intents, and no adjective ---------------------------------
+
+
+def test_the_handoff_group_offers_prepare_swap_validate_and_catch_up(project):
+    """S4: the intent is a verb, so the group is four subcommands and `run` is out.
+
+    The parsers are read from `torcha.cli`, not from help text, so this pins the
+    names and the order `torcha handoff -h` reports them in.
+    """
+    paths = [path for path, _parser in parsers_from_the_cli()
+             if path.startswith("torcha handoff")]
+
+    assert paths == ["torcha handoff", "torcha handoff prepare",
+                     "torcha handoff swap", "torcha handoff validate",
+                     "torcha handoff catch-up"]
+
+
+def test_handoff_run_is_a_usage_error_and_no_alias_survives(project):
+    """S4: a retired verb is argparse's own error, before anything is read.
+
+    Exit 2 is the proof that there is no alias and no grace period: no herdr-app,
+    no `hc`, no document and nothing on stdout.
+    """
+    handoff_registry(project)
+    seed_live(project, [live_tab("tb1", "Orquestador", "t1", pid=500)])
+
+    result = run_cli(project, "handoff", "run", "orchestrator")
+
+    assert result.returncode == 2, (result.stdout, result.stderr)
+    assert result.stdout == ""
+    assert "run" in result.stderr
+    assert project.commands() == []
+    assert handoff_documents_on_disk(project) == []
+
+
+def test_prepare_writes_the_document_and_replaces_nothing(project, monkeypatch):
+    """S2: the document is on disk, and the session that wrote it is still there.
+
+    Nothing is swapped -- same tab, same pid, no session minted, no bootstrap
+    rendered -- and the document is left `prepared`, which is what `swap` reads.
+    """
+    handoff_registry(project)
+    seed_live(project, [live_tab("tb1", "Orquestador", "t1", pid=500)])
+    fill_on_send(project, monkeypatch)
+
+    assert project.module.handoff_command.prepare(role="orchestrator",
+                                                  timeout=0.2,
+                                                  interval=0.01) == 0
+
+    document = handoff_documents_on_disk(project)[0]
+    assert json.loads(document.read_text())["status"] == "prepared"
+    entry = project.registry()["herdr"]["tabs"]["orchestrator"]
+    assert (entry["tab_id"], entry["pid"]) == ("tb1", 500)
+    assert entry["session_id"] == "11111111-1111-4111-8111-111111111111"
+    assert "tab.close" not in project.commands()
+    assert "tab.new" not in project.commands()
+    assert not (project.root / ".torcha" / "bootstrap").exists()
+
+
+def test_the_prepare_notice_says_the_session_still_holds_the_role(
+        project, monkeypatch):
+    """L5: the notice of a run without a swap had a false premise.
+
+    It said `<role> handed off: read <path> and continue from there` while that
+    agent was still alive in its tab. `prepare` says what is true: the document
+    is on disk and the session still holds the role.
+    """
+    team_registry(project)
+    pinned_repository(project, monkeypatch)
+    notices = notice_sends(project, monkeypatch)
+
+    assert project.module.handoff_command.prepare(role="worker_1",
+                                                  timeout=0.2,
+                                                  interval=0.01) == 0
+
+    document = handoff_documents_on_disk(project, role="worker_1")[0]
+    assert notices == [("t1", (
+        f"worker_1 prepared a handoff: read {document} for its state — the "
+        "session still holds the role, and nothing was replaced."))]
+    assert "handed off" not in notices[0][1]
+
+
+def test_the_flags_of_the_other_intent_are_usage_errors(project, monkeypatch):
+    """S3/S4: `--use-existing` is swap's and `--force` is prepare's.
+
+    `run` used to refuse the pair with a sentence because both flags lived on
+    it. Each flag now lives where it is needed, so asking one intent for the
+    other's flag is argparse's own error: nothing is read, sent or written.
+    """
+    handoff_registry(project)
+    seed_live(project, [live_tab("tb1", "Orquestador", "t1", pid=500)])
+    document = reusable_handoff(project)
+
+    for args in (("swap", "--force", "orchestrator"),
+                 ("prepare", "--use-existing", "orchestrator")):
+        result = run_cli(project, "handoff", *args)
+
+        assert result.returncode == 2, (args, result.stdout, result.stderr)
+        assert result.stdout == ""
+        assert args[1] in result.stderr
+
+    assert project.commands() == []
+    assert project.registry()["herdr"]["tabs"]["orchestrator"]["pid"] == 500
+    assert handoff_documents_on_disk(project) == [document]
 
 
 def test_the_relevo_message_states_the_shape_of_structured_fields(project):
@@ -2394,13 +2497,14 @@ def test_the_relevo_message_says_where_the_todo_list_goes(project):
     assert "dies with it" in text
 
 
-def test_handoff_run_writes_and_validates_a_handoff(project, monkeypatch):
+def test_handoff_prepare_writes_and_validates_a_handoff(project, monkeypatch):
     handoff_registry(project)
     seed_live(project, [live_tab("tb1", "Orquestador", "t1", pid=500)])
     fill_on_send(project, monkeypatch)
 
-    assert project.module.handoff_command.run(role="orchestrator", timeout=0.2,
-                                              interval=0.01) == 0
+    assert project.module.handoff_command.prepare(role="orchestrator",
+                                                  timeout=0.2,
+                                                  interval=0.01) == 0
 
     files = list((project.root / ".torcha" / "handoffs" / "orchestrator").rglob("*.json"))
     assert len(files) == 1
@@ -2417,8 +2521,8 @@ def test_a_handoff_whose_head_moved_is_refused(project, monkeypatch, capsys):
     fill_on_send(project, monkeypatch)
     pinned_repository(project, monkeypatch, head=MOVED)
 
-    assert project.module.handoff_command.run(role="orchestrator", timeout=0.2,
-                                              interval=0.01, swap=True) == 1
+    assert project.module.handoff_command.swap(role="orchestrator",
+                                               timeout=0.2, interval=0.01) == 1
 
     err = capsys.readouterr().err
     assert f"the handoff declares {HEAD} and the repository is at {MOVED}" in err
@@ -2436,8 +2540,8 @@ def test_a_handoff_with_the_head_the_repository_reports_is_accepted(project, mon
     fill_on_send(project, monkeypatch)
     pinned_repository(project, monkeypatch)
 
-    assert project.module.handoff_command.run(role="orchestrator", timeout=0.2,
-                                              interval=0.01, swap=True) == 0
+    assert project.module.handoff_command.swap(role="orchestrator",
+                                               timeout=0.2, interval=0.01) == 0
     assert project.registry()["herdr"]["tabs"]["orchestrator"]["pid"] == 1002
 
 
@@ -2448,21 +2552,23 @@ def test_an_unconfirmed_head_is_reported_not_invented(project, monkeypatch, caps
     fill_on_send(project, monkeypatch)
     pinned_repository(project, monkeypatch, head=None)
 
-    assert project.module.handoff_command.run(role="orchestrator", timeout=0.2,
-                                              interval=0.01) == 0
+    assert project.module.handoff_command.prepare(role="orchestrator",
+                                                  timeout=0.2,
+                                                  interval=0.01) == 0
 
     err = capsys.readouterr().err
     assert "could not read the current commit" in err
     assert "declares" not in err
 
 
-def test_handoff_run_fails_when_the_agent_writes_nothing(project, monkeypatch):
+def test_handoff_prepare_fails_when_the_agent_writes_nothing(project, monkeypatch):
     handoff_registry(project)
     seed_live(project, [live_tab("tb1", "Orquestador", "t1", pid=500)])
     fill_on_send(project, monkeypatch, fill=False)
 
-    assert project.module.handoff_command.run(role="orchestrator", timeout=0.2,
-                                              interval=0.01) == 1
+    assert project.module.handoff_command.prepare(role="orchestrator",
+                                                  timeout=0.2,
+                                                  interval=0.01) == 1
 
 
 def _torn_write(project, monkeypatch, complete=True):
@@ -2554,8 +2660,9 @@ def test_a_document_cut_inside_a_character_ends_in_the_timeout_sentence(
     pinned_repository(project, monkeypatch)
     _send_a_document_cut_inside_a_character(project, monkeypatch)
 
-    assert project.module.handoff_command.run(role="orchestrator", timeout=0.2,
-                                              interval=0.01) == 1
+    assert project.module.handoff_command.prepare(role="orchestrator",
+                                                  timeout=0.2,
+                                                  interval=0.01) == 1
 
     err = capsys.readouterr().err
     assert "the agent did not get to write it in 0.2s" in err
@@ -2576,8 +2683,9 @@ def test_a_half_written_document_is_retried_instead_of_ending_the_run(
     pinned_repository(project, monkeypatch)
     torn = _torn_write(project, monkeypatch)
 
-    assert project.module.handoff_command.run(role="orchestrator", timeout=0.5,
-                                              interval=0.01) == 0
+    assert project.module.handoff_command.prepare(role="orchestrator",
+                                                  timeout=0.5,
+                                                  interval=0.01) == 0
 
     out = capsys.readouterr().out
     assert "handoff written and validated" in out
@@ -2596,8 +2704,9 @@ def test_a_document_never_finished_ends_in_the_timeout_sentence(project,
     pinned_repository(project, monkeypatch)
     _torn_write(project, monkeypatch, complete=False)
 
-    assert project.module.handoff_command.run(role="orchestrator", timeout=0.2,
-                                              interval=0.01) == 1
+    assert project.module.handoff_command.prepare(role="orchestrator",
+                                                  timeout=0.2,
+                                                  interval=0.01) == 1
 
     err = capsys.readouterr().err
     assert "the agent did not get to write it in 0.2s" in err
@@ -2623,8 +2732,9 @@ def test_a_timed_out_run_leaves_no_empty_document_as_the_newest(project,
                              mtime=time.time() - 3600)
     fill_on_send(project, monkeypatch, fill=False)
 
-    assert project.module.handoff_command.run(role="orchestrator", force=True,
-                                              timeout=0.2, interval=0.01) == 1
+    assert project.module.handoff_command.prepare(role="orchestrator",
+                                                  force=True, timeout=0.2,
+                                                  interval=0.01) == 1
 
     err = capsys.readouterr().err
     assert "did not get to write it" in err
@@ -2636,39 +2746,53 @@ def test_a_timed_out_run_leaves_no_empty_document_as_the_newest(project,
     assert status_roles(capsys)[0]["handoff"]["path"] == str(older)
 
 
-def test_handoff_run_refuses_its_own_terminal(project, monkeypatch):
+def test_handoff_prepare_refuses_its_own_terminal(project, monkeypatch):
     handoff_registry(project)
     seed_live(project, [live_tab("tb1", "Orquestador", "t1", pid=500)])
     fill_on_send(project, monkeypatch)
     monkeypatch.setattr(project.module.handoff_command, "runs_inside",
                         lambda *_: True)
 
-    assert project.module.handoff_command.run(role="orchestrator", timeout=0.2,
-                                              interval=0.01) == 1
+    assert project.module.handoff_command.prepare(role="orchestrator",
+                                                  timeout=0.2,
+                                                  interval=0.01) == 1
 
 
-def test_handoff_run_swaps_only_when_asked(project, monkeypatch):
+def test_prepare_leaves_every_session_in_its_tab(project, monkeypatch):
+    """S2: the writing half alone. No tab is closed, opened or re-sessioned."""
     handoff_registry(project)
     seed_live(project, [live_tab("tb1", "Orquestador", "t1", pid=500)])
     fill_on_send(project, monkeypatch)
 
-    assert project.module.handoff_command.run(role="orchestrator", timeout=0.2,
-                                              interval=0.01) == 0
-    assert project.commands().count("space.new") == 0
-    assert project.registry()["herdr"]["tabs"]["orchestrator"]["pid"] == 500
+    assert project.module.handoff_command.prepare(role="orchestrator",
+                                                  timeout=0.2,
+                                                  interval=0.01) == 0
 
-    # --swap vuelve a pedir aunque ya hubiera un handoff válido.
-    assert project.module.handoff_command.run(role="orchestrator", timeout=0.2,
-                                              interval=0.01, swap=True) == 0
+    assert project.commands().count("space.new") == 0
+    assert "tab.close" not in project.commands()
+    entry = project.registry()["herdr"]["tabs"]["orchestrator"]
+    assert entry["pid"] == 500
+    assert json.loads(handoff_documents_on_disk(project)[0].read_text())["status"] \
+        == "prepared"
+
+
+def test_swap_asks_again_and_replaces_the_session(project, monkeypatch):
+    """S1: a swap asks for a new document even when a valid one is on disk."""
+    handoff_registry(project)
+    seed_live(project, [live_tab("tb1", "Orquestador", "t1", pid=500)])
+    fill_on_send(project, monkeypatch)
+    reusable_handoff(project)          # ya había uno válido, y no se reutiliza
+
+    assert project.module.handoff_command.swap(role="orchestrator",
+                                               timeout=0.2, interval=0.01) == 0
     entry = project.registry()["herdr"]["tabs"]["orchestrator"]
     assert entry["pid"] == 1002     # el pid de la tab que crea el fake, no el viejo
     assert entry["session_id"] != "11111111-1111-4111-8111-111111111111"
-    # y el handoff consumido queda marcado: no se reutiliza en el próximo run.
-    # Se busca el que quedó consumido en vez de leer el primero del glob: con dos
-    # documentos el orden del sistema de ficheros no significa nada.
-    files = list((project.root / ".torcha" / "handoffs" / "orchestrator").rglob("*.json"))
-    statuses = [json.loads(path.read_text())["status"] for path in files]
+    # El documento nuevo queda marcado: no se reutiliza en el próximo swap.
+    statuses = [json.loads(path.read_text())["status"]
+                for path in handoff_documents_on_disk(project)]
     assert statuses.count("consumed") == 1
+    assert statuses.count("prepared") == 1
     # El relevo no teclea nada en un shell: cierra la tab y abre otra con --argv.
     assert [opts["id"] for opts in project.options_for("tab.close")] == ["tb1"]
     created = project.options_for("tab.new")
@@ -2688,8 +2812,8 @@ def test_a_swap_launches_the_successor_in_recover_mode(project, monkeypatch):
     configured = json.loads((project.root / ".torcha/agents.json").read_text())
     assert configured["pi"]["bootstrap"] == "greet"
 
-    assert project.module.handoff_command.run(role="orchestrator", timeout=0.2,
-                                              interval=0.01, swap=True) == 0
+    assert project.module.handoff_command.swap(role="orchestrator",
+                                               timeout=0.2, interval=0.01) == 0
 
     text = project.bootstrap("orchestrator")
     assert "Recovery protocol" in text
@@ -2711,8 +2835,8 @@ def test_a_swap_records_the_mode_it_rendered_on_the_entry(project, monkeypatch,
     seed_live(project, [live_tab("tb1", "Orquestador", "t1", pid=500)])
     fill_on_send(project, monkeypatch)
 
-    assert project.module.handoff_command.run(role="orchestrator", timeout=0.2,
-                                              interval=0.01, swap=True) == 0
+    assert project.module.handoff_command.swap(role="orchestrator",
+                                               timeout=0.2, interval=0.01) == 0
 
     entry = project.registry()["herdr"]["tabs"]["orchestrator"]
     assert entry["bootstrap_mode"] == "recover"
@@ -2733,8 +2857,8 @@ def test_the_start_after_a_swap_is_not_refused_for_the_state_the_swap_created(
     handoff_registry(project)
     seed_live(project, [live_tab("tb1", "Orquestador", "t1", pid=500)])
     fill_on_send(project, monkeypatch)
-    assert project.module.handoff_command.run(role="orchestrator", timeout=0.2,
-                                              interval=0.01, swap=True) == 0
+    assert project.module.handoff_command.swap(role="orchestrator",
+                                               timeout=0.2, interval=0.01) == 0
     entry = project.registry()["herdr"]["tabs"]["orchestrator"]
     assert "Recovery protocol" in project.bootstrap("orchestrator")
     configured = json.loads((project.root / ".torcha/agents.json").read_text())
@@ -2825,8 +2949,8 @@ def test_swap_never_closes_a_working_agent(project, monkeypatch, capsys):
     project.state.write_text(json.dumps(state))
     fill_on_send(project, monkeypatch)
 
-    assert project.module.handoff_command.run(role="orchestrator", timeout=0.2,
-                                              interval=0.01, swap=True) == 1
+    assert project.module.handoff_command.swap(role="orchestrator",
+                                               timeout=0.2, interval=0.01) == 1
     assert "the agent is still working" in capsys.readouterr().err
 
 
@@ -2842,8 +2966,8 @@ def test_a_swap_with_the_bootstrap_disabled_refuses_and_touches_nothing(
     pinned_repository(project, monkeypatch)
     registry_before = project.registry()
 
-    assert project.module.handoff_command.run(role="orchestrator", timeout=0.2,
-                                              interval=0.01, swap=True) == 1
+    assert project.module.handoff_command.swap(role="orchestrator",
+                                               timeout=0.2, interval=0.01) == 1
 
     # La frase vive en una sola casa, y aquí se dice con las mismas palabras.
     assert ("orchestrator: valid handoff, but the swap failed — bootstrap is "
@@ -2887,8 +3011,8 @@ def test_a_swap_waits_for_the_new_tab_to_report_its_app(project, monkeypatch):
     monkeypatch.setattr(project.module.time, "sleep", lambda _seconds: None)
     fill_on_send(project, monkeypatch)
 
-    assert project.module.handoff_command.run(role="orchestrator", timeout=0.2,
-                                              interval=0.01, swap=True) == 0
+    assert project.module.handoff_command.swap(role="orchestrator",
+                                               timeout=0.2, interval=0.01) == 0
 
     live = created_tab(project, "Orquestador")
     entry = project.registry()["herdr"]["tabs"]["orchestrator"]
@@ -2910,8 +3034,8 @@ def test_a_swap_takes_its_ids_from_the_listing_and_not_from_the_echo(
     project.state.write_text(json.dumps(state))
     fill_on_send(project, monkeypatch)
 
-    assert project.module.handoff_command.run(role="orchestrator", timeout=0.2,
-                                              interval=0.01, swap=True) == 0
+    assert project.module.handoff_command.swap(role="orchestrator",
+                                               timeout=0.2, interval=0.01) == 0
 
     live = created_tab(project, "Orquestador")
     entry = project.registry()["herdr"]["tabs"]["orchestrator"]
@@ -2930,8 +3054,8 @@ def test_a_swap_that_cannot_open_the_tab_clears_the_entry_and_names_the_reason(
     project.state.write_text(json.dumps(state))
     fill_on_send(project, monkeypatch)
 
-    assert project.module.handoff_command.run(role="orchestrator", timeout=0.2,
-                                              interval=0.01, swap=True) == 1
+    assert project.module.handoff_command.swap(role="orchestrator",
+                                               timeout=0.2, interval=0.01) == 1
 
     err = capsys.readouterr().err
     assert "the tab was closed and the new one could not be created" in err
@@ -2961,8 +3085,8 @@ def test_a_swap_that_cannot_close_the_tab_touches_nothing(project, monkeypatch,
 
     monkeypatch.setattr(module, "run_app", explode)
 
-    assert project.module.handoff_command.run(role="orchestrator", timeout=0.2,
-                                              interval=0.01, swap=True) == 1
+    assert project.module.handoff_command.swap(role="orchestrator",
+                                               timeout=0.2, interval=0.01) == 1
 
     assert "could not close tab tb1: boom" in capsys.readouterr().err
     assert project.options_for("tab.new") == []
@@ -2978,12 +3102,14 @@ def test_a_role_with_a_valid_handoff_is_skipped(project, monkeypatch, capsys):
     seed_live(project, [live_tab("tb1", "Orquestador", "t1", pid=500)])
     fill_on_send(project, monkeypatch)
 
-    assert project.module.handoff_command.run(role="orchestrator", timeout=0.2,
-                                              interval=0.01) == 0
+    assert project.module.handoff_command.prepare(role="orchestrator",
+                                                  timeout=0.2,
+                                                  interval=0.01) == 0
     capsys.readouterr()
 
-    assert project.module.handoff_command.run(role="orchestrator", timeout=0.2,
-                                              interval=0.01) == 0
+    assert project.module.handoff_command.prepare(role="orchestrator",
+                                                  timeout=0.2,
+                                                  interval=0.01) == 0
     assert "skipped" in capsys.readouterr().out
 
 
@@ -2997,9 +3123,10 @@ def test_a_handoff_the_repository_moved_past_does_not_skip_the_role(
     before = document.read_text()
     sent = record_sends(project, monkeypatch)
 
-    # Sin --force ni --swap, un documento que valida hace que la role se salte.
-    assert project.module.handoff_command.run(
-        role="orchestrator", timeout=0.0, interval=0.01) == 1
+    # Sin --force, un documento que valida hace que el rol se salte.
+    assert project.module.handoff_command.prepare(role="orchestrator",
+                                                  timeout=0.0,
+                                                  interval=0.01) == 1
 
     assert "skipped" not in capsys.readouterr().out
     assert sent and ".torcha/handoffs/orchestrator" in sent[0]   # se pide otro
@@ -3014,26 +3141,28 @@ def test_a_busy_agent_is_reported_as_busy_not_as_wrong(project, monkeypatch, cap
     project.state.write_text(json.dumps(state))
     fill_on_send(project, monkeypatch, fill=False)
 
-    assert project.module.handoff_command.run(role="orchestrator", timeout=0.2,
-                                              interval=0.01) == 1
+    assert project.module.handoff_command.prepare(role="orchestrator",
+                                                  timeout=0.2,
+                                                  interval=0.01) == 1
     err = capsys.readouterr().err
     assert "is working" in err
     assert "did not get to write it" in err
     assert "objective" not in err          # no se le acusa de escribirlo mal
 
 
-def test_handoff_run_needs_a_target(project):
+def test_both_intents_need_a_target(project):
     handoff_registry(project)
-    assert project.module.handoff_command.run() == 1
+    assert project.module.handoff_command.prepare() == 1
+    assert project.module.handoff_command.swap() == 1
 
 
 # --- a refusal is an error line, not a warning -------------------------------
 
 
 @pytest.mark.parametrize("args", [
-    ("handoff", "run"),
-    ("handoff", "run", "--use-existing", "orchestrator"),
-    ("handoff", "run", "--all", "orchestrator"),
+    ("handoff", "prepare"),
+    ("handoff", "swap"),
+    ("handoff", "prepare", "--all", "orchestrator"),
     ("handoff", "catch-up", "ghost"),
 ])
 def test_handoff_refusals_print_the_error_prefix_of_the_contract(project, args):
@@ -3136,7 +3265,7 @@ def test_an_empty_catalogue_is_an_error_because_the_run_fails(project, monkeypat
     assert err.strip() == "[torcha] ERROR: No templates are available."
 
 
-def test_handoff_run_all_stops_at_the_first_failure(project, monkeypatch, capsys):
+def test_handoff_prepare_all_stops_at_the_first_failure(project, monkeypatch, capsys):
     write_registry(project, tabs={
         "orchestrator": {"name": "Orquestador", "tab_id": "tb1", "terminal_id": "t1",
                          "pane_id": "p1", "app": "pi", "pid": 500, "session_id": None},
@@ -3147,31 +3276,41 @@ def test_handoff_run_all_stops_at_the_first_failure(project, monkeypatch, capsys
                         live_tab("tb2", "Worker 1", "t2", app=None)])
     fill_on_send(project, monkeypatch)
 
-    assert project.module.handoff_command.run(all_roles=True, timeout=0.2,
-                                              interval=0.01) == 1
+    assert project.module.handoff_command.prepare(all_roles=True,
+                                                  timeout=0.2,
+                                                  interval=0.01) == 1
     err = capsys.readouterr().err
     assert "Stopping here" in err
 
 
-# --- handoff run --use-existing --swap ---------------------------------------
+# --- swap --use-existing: relieve with the document on disk ------------------
 
 
 def test_use_existing_swaps_with_the_document_on_disk_without_asking(
         project, monkeypatch, capsys):
-    """Reutilizar ahorra el turno: ni RELEVO ni documento reescrito."""
+    """S3 and L6: reusing spares the turn, and asks no memory for a tab that dies.
+
+    On this path nothing waits, so the memory ask would be a message the tab
+    closes before answering — worse than not asking, because the human would
+    believe something was recorded. The handoff order is not sent either.
+    """
     handoff_registry(project)
     seed_live(project, [live_tab("tb1", "Orquestador", "t1", pid=500)])
     pinned_repository(project, monkeypatch)
     document = reusable_handoff(project, minutes=120)
     before = document.read_text()
     sent = record_sends(project, monkeypatch)
+    memory = []
+    monkeypatch.setattr(project.module.team, "send_text",
+                        lambda terminal, text: memory.append(text) or True)
 
-    assert project.module.handoff_command.run(
-        role="orchestrator", use_existing=True, timeout=0.2, interval=0.01,
-        swap=True) == 0
+    assert project.module.handoff_command.swap(role="orchestrator",
+                                               use_existing=True, timeout=0.2,
+                                               interval=0.01) == 0
 
     out = capsys.readouterr().out
     assert handoff_asks(sent) == []                     # no se pide otro handoff
+    assert memory == []                    # ni se pide memoria: nadie la leería
     # El único envío es el aviso al orquestador, que es el rol que relevó aquí.
     assert len(sent) == 1 and sent[0].startswith("orchestrator handed off: ")
     assert "reusing the handoff written 2h ago" in out  # y se dice su edad
@@ -3206,9 +3345,9 @@ def test_reuse_still_refuses_a_handoff_the_repository_moved_past(
     before = document.read_text()
     sent = record_sends(project, monkeypatch)
 
-    assert project.module.handoff_command.run(
-        role="orchestrator", use_existing=True, timeout=0.2, interval=0.01,
-        swap=True) == 1
+    assert project.module.handoff_command.swap(role="orchestrator",
+                                               use_existing=True, timeout=0.2,
+                                               interval=0.01) == 1
 
     err = capsys.readouterr().err
     assert f"the handoff declares {HEAD} and the repository is at {MOVED}" in err
@@ -3219,39 +3358,28 @@ def test_reuse_still_refuses_a_handoff_the_repository_moved_past(
     assert project.registry()["herdr"]["tabs"]["orchestrator"]["pid"] == 500
 
 
-def test_use_existing_without_a_swap_is_refused(project, monkeypatch, capsys):
-    """Sin --swap no hay sesión que relevar: se dice y no se hace nada."""
-    handoff_registry(project)
-    seed_live(project, [live_tab("tb1", "Orquestador", "t1", pid=500)])
-    reusable_handoff(project)
-    sent = record_sends(project, monkeypatch)
-
-    assert project.module.handoff_command.run(
-        role="orchestrator", use_existing=True, timeout=0.2, interval=0.01) == 1
-
-    err = capsys.readouterr().err
-    assert "--swap" in err
-    assert "there is no session to replace" in err
-    assert "Nothing was sent or written" in err
-    assert sent == []
-    assert project.commands() == []
-    assert project.registry()["herdr"]["tabs"]["orchestrator"]["pid"] == 500
-    files = list((project.root / ".torcha" / "handoffs" / "orchestrator").rglob("*.json"))
-    assert len(files) == 1                              # no se escribió otro documento
-
-
 def test_use_existing_falls_back_to_asking_and_says_so(project, monkeypatch, capsys):
+    """L6: no document on disk means a document is asked for, memory included.
+
+    The reuse path asks for no memory because it asks for no document; the
+    fallback does request one, so it is a swap like any other and the dying
+    session gets its last chance to write its memory.
+    """
     handoff_registry(project)
     seed_live(project, [live_tab("tb1", "Orquestador", "t1", pid=500)])
     pinned_repository(project, monkeypatch)
     fill_on_send(project, monkeypatch)
+    memory = []
+    monkeypatch.setattr(project.module.team, "send_text",
+                        lambda terminal, text: memory.append(text) or True)
 
-    assert project.module.handoff_command.run(
-        role="orchestrator", use_existing=True, timeout=0.2, interval=0.01,
-        swap=True) == 0
+    assert project.module.handoff_command.swap(role="orchestrator",
+                                               use_existing=True, timeout=0.2,
+                                               interval=0.01) == 0
 
     err = capsys.readouterr().err
     assert "falling back to asking the agent" in err
+    assert any("Engram is the only place to write" in text for text in memory)
     files = list((project.root / ".torcha" / "handoffs" / "orchestrator").rglob("*.json"))
     assert len(files) == 1
     assert json.loads(files[0].read_text())["status"] == "consumed"
@@ -3274,9 +3402,9 @@ def test_a_document_that_no_longer_qualifies_is_not_reused(
     before = ineligible.read_text()
     sent = record_sends(project, monkeypatch)
 
-    assert project.module.handoff_command.run(
-        role="orchestrator", use_existing=True, timeout=0.0, interval=0.01,
-        swap=True) == 1
+    assert project.module.handoff_command.swap(role="orchestrator",
+                                               use_existing=True, timeout=0.0,
+                                               interval=0.01) == 1
 
     err = capsys.readouterr().err
     assert "falling back to asking the agent" in err
@@ -3300,9 +3428,9 @@ def test_reuse_skips_an_ineligible_newer_document_for_a_valid_older_one(
     newer_before = newer.read_text()
     sent = record_sends(project, monkeypatch)
 
-    assert project.module.handoff_command.run(
-        role="orchestrator", use_existing=True, timeout=0.2, interval=0.01,
-        swap=True) == 0
+    assert project.module.handoff_command.swap(role="orchestrator",
+                                               use_existing=True, timeout=0.2,
+                                               interval=0.01) == 0
 
     assert handoff_asks(sent) == []
     assert len(sent) == 1 and sent[0].startswith("orchestrator handed off: ")
@@ -3330,9 +3458,9 @@ def test_use_existing_consumes_the_newest_eligible_document(
     older_before = older.read_text()
     sent = record_sends(project, monkeypatch)
 
-    assert project.module.handoff_command.run(
-        role="orchestrator", use_existing=True, timeout=0.2, interval=0.01,
-        swap=True) == 0
+    assert project.module.handoff_command.swap(role="orchestrator",
+                                               use_existing=True, timeout=0.2,
+                                               interval=0.01) == 0
 
     out = capsys.readouterr().out
     assert handoff_asks(sent) == []
@@ -3367,9 +3495,9 @@ def test_use_existing_takes_the_older_document_when_the_newer_head_is_stale(
     newer_before = newer.read_text()
     sent = record_sends(project, monkeypatch)
 
-    assert project.module.handoff_command.run(
-        role="orchestrator", use_existing=True, timeout=0.2, interval=0.01,
-        swap=True) == 0
+    assert project.module.handoff_command.swap(role="orchestrator",
+                                               use_existing=True, timeout=0.2,
+                                               interval=0.01) == 0
 
     out = capsys.readouterr().out
     assert handoff_asks(sent) == []                 # no se pide otro handoff
@@ -3398,8 +3526,9 @@ def test_the_skip_path_takes_the_older_document_and_names_what_it_passed(
     newer_before = newer.read_text()
     sent = record_sends(project, monkeypatch)
 
-    assert project.module.handoff_command.run(
-        role="orchestrator", timeout=0.2, interval=0.01) == 0
+    assert project.module.handoff_command.prepare(role="orchestrator",
+                                                  timeout=0.2,
+                                                  interval=0.01) == 0
 
     out = capsys.readouterr().out
     assert "skipped" in out
@@ -3422,20 +3551,21 @@ def test_both_callers_print_the_same_verdict_for_a_document_they_refuse(
     verdict = (f"{document.name}: the handoff declares {HEAD} "
                f"and the repository is at {MOVED}")
 
-    # Sin --swap: el documento no sirve para saltar el rol, y se dice por qué
+    # En prepare: el documento no sirve para saltar el rol, y se dice por qué
     # antes de pedir otro.
     record_sends(project, monkeypatch)
-    assert project.module.handoff_command.run(
-        role="orchestrator", timeout=0.0, interval=0.01) == 1
+    assert project.module.handoff_command.prepare(role="orchestrator",
+                                                  timeout=0.0,
+                                                  interval=0.01) == 1
     err = capsys.readouterr().err
     assert verdict in err
     assert "asking the agent for a new one" in err
 
     # --use-existing: el mismo documento, la misma frase, otro desenlace.
     sent = record_sends(project, monkeypatch)
-    assert project.module.handoff_command.run(
-        role="orchestrator", use_existing=True, timeout=0.0, interval=0.01,
-        swap=True) == 1
+    assert project.module.handoff_command.swap(role="orchestrator",
+                                               use_existing=True, timeout=0.0,
+                                               interval=0.01) == 1
     err = capsys.readouterr().err
     assert verdict in err
     assert "ask for a new handoff" in err.lower()
@@ -3461,8 +3591,9 @@ def test_an_unprepared_newest_does_not_shadow_an_older_prepared_document(
     newer_before = newer.read_text()
     sent = record_sends(project, monkeypatch)
 
-    assert project.module.handoff_command.run(
-        role="orchestrator", timeout=0.2, interval=0.01) == 0
+    assert project.module.handoff_command.prepare(role="orchestrator",
+                                                  timeout=0.2,
+                                                  interval=0.01) == 0
 
     out = capsys.readouterr().out
     assert "skipped" in out
@@ -3497,23 +3628,6 @@ def test_the_usable_lookup_breaks_a_tie_by_name(project, monkeypatch):
         == (high, [])
 
 
-def test_force_and_use_existing_together_are_refused(project, monkeypatch, capsys):
-    """Se contradicen: se dice en vez de elegir uno por su cuenta."""
-    handoff_registry(project)
-    seed_live(project, [live_tab("tb1", "Orquestador", "t1", pid=500)])
-    reusable_handoff(project)
-    sent = record_sends(project, monkeypatch)
-
-    assert project.module.handoff_command.run(
-        role="orchestrator", use_existing=True, force=True, swap=True,
-        timeout=0.2, interval=0.01) == 1
-
-    err = capsys.readouterr().err
-    assert "--force" in err and "--use-existing" in err
-    assert sent == []
-    assert "tab.close" not in project.commands()
-
-
 def test_force_still_asks_again_when_a_valid_handoff_exists(
         project, monkeypatch, capsys):
     """Lo que `--force` ya hacía sigue igual, con el flag nuevo en la mano."""
@@ -3523,26 +3637,32 @@ def test_force_still_asks_again_when_a_valid_handoff_exists(
     reusable_handoff(project)
     fill_on_send(project, monkeypatch)
 
-    assert project.module.handoff_command.run(
-        role="orchestrator", force=True, timeout=0.2, interval=0.01) == 0
+    assert project.module.handoff_command.prepare(role="orchestrator",
+                                                  force=True, timeout=0.2,
+                                                  interval=0.01) == 0
 
     assert "handoff written and validated" in capsys.readouterr().out
     files = list((project.root / ".torcha" / "handoffs" / "orchestrator").rglob("*.json"))
     assert len(files) == 2
 
 
-def test_handoff_run_help_states_the_requirement_of_use_existing(project):
+def test_the_swap_help_states_what_use_existing_reuses(project):
+    """S3: the flag is swap's own, so its help describes the reuse, not a pair.
+
+    `run` documented `--use-existing` as requiring `--swap` beside it. On `swap`
+    there is no companion flag to require: the help says what it reuses.
+    """
     env = dict(os.environ)
     env["PYTHONPATH"] = os.pathsep.join(
         [str(SRC_DIR), env.get("PYTHONPATH", "")]).rstrip(os.pathsep)
     helped = subprocess.run([sys.executable, "-m", "torcha", "handoff",
-                             "run", "--help"],
+                             "swap", "--help"],
                             cwd=project.root, env=env,
                             capture_output=True, text=True)
     text = " ".join(helped.stdout.split())   # el ancho de línea no importa
     assert helped.returncode == 0
     assert "--use-existing" in text
-    assert "Requires --swap" in text
+    assert "Requires --swap" not in text
     assert "git.head" in text
 
 
@@ -3557,8 +3677,9 @@ def test_the_author_is_resolved_env_then_local_then_git_and_the_run_names_the_so
     local_author_file(project, "local@example.com")
     monkeypatch.setenv("TORCHA_AUTHOR", "Ana Núñez")
 
-    assert project.module.handoff_command.run(role="orchestrator", timeout=0.2,
-                                              interval=0.01) == 0
+    assert project.module.handoff_command.prepare(role="orchestrator",
+                                                  timeout=0.2,
+                                                  interval=0.01) == 0
     out = capsys.readouterr().out
     assert "author: Ana Núñez (from TORCHA_AUTHOR)" in out
     written = handoff_documents_on_disk(project)
@@ -3567,8 +3688,9 @@ def test_the_author_is_resolved_env_then_local_then_git_and_the_run_names_the_so
 
     # The local file wins over git, and the run says which source it used.
     monkeypatch.delenv("TORCHA_AUTHOR")
-    assert project.module.handoff_command.run(role="orchestrator", force=True,
-                                              timeout=0.2, interval=0.01) == 0
+    assert project.module.handoff_command.prepare(role="orchestrator",
+                                                  force=True, timeout=0.2,
+                                                  interval=0.01) == 0
     out = capsys.readouterr().out
     assert "author: local@example.com (from .torcha/local.json)" in out
     assert sorted(path.parent.name
@@ -3577,8 +3699,9 @@ def test_the_author_is_resolved_env_then_local_then_git_and_the_run_names_the_so
 
     # git is the last resort.
     (project.root / ".torcha" / "local.json").unlink()
-    assert project.module.handoff_command.run(role="orchestrator", force=True,
-                                              timeout=0.2, interval=0.01) == 0
+    assert project.module.handoff_command.prepare(role="orchestrator",
+                                                  force=True, timeout=0.2,
+                                                  interval=0.01) == 0
     out = capsys.readouterr().out
     assert "author: git@example.com (from git config user.email)" in out
     assert sorted(path.parent.name
@@ -3592,8 +3715,9 @@ def test_the_author_is_resolved_env_then_local_then_git_and_the_run_names_the_so
     before = {path: path.read_bytes()
               for path in handoff_documents_on_disk(project)}
 
-    assert project.module.handoff_command.run(role="orchestrator", force=True,
-                                              timeout=0.2, interval=0.01) == 1
+    assert project.module.handoff_command.prepare(role="orchestrator",
+                                                  force=True, timeout=0.2,
+                                                  interval=0.01) == 1
 
     err = capsys.readouterr().err
     for source in ("TORCHA_AUTHOR", ".torcha/local.json",
@@ -3616,8 +3740,9 @@ def test_an_author_with_no_letter_or_digit_is_refused(project, monkeypatch, caps
     sent = record_sends(project, monkeypatch)
     role_dir = project.root / ".torcha" / "handoffs" / "orchestrator"
 
-    assert project.module.handoff_command.run(role="orchestrator", timeout=0.2,
-                                              interval=0.01) == 1
+    assert project.module.handoff_command.prepare(role="orchestrator",
+                                                  timeout=0.2,
+                                                  interval=0.01) == 1
 
     err = capsys.readouterr().err
     assert "no letter or digit" in err
@@ -3627,7 +3752,7 @@ def test_an_author_with_no_letter_or_digit_is_refused(project, monkeypatch, caps
     assert handoff_documents_on_disk(project) == []
 
 
-# --- handoff run ends in the orchestrator -----------------------------------
+# --- handoff swap ends in the orchestrator ----------------------------------
 
 
 def test_a_finished_handoff_tells_the_orchestrator_which_role_and_document(
@@ -3641,8 +3766,7 @@ def test_a_finished_handoff_tells_the_orchestrator_which_role_and_document(
     document = reusable_handoff(project, role="worker_1",
                                 head=repo_head_now(project))
 
-    result = run_cli(project, "handoff", "run", "worker_1", "--use-existing",
-                     "--swap")
+    result = run_cli(project, "handoff", "swap", "worker_1", "--use-existing")
 
     assert result.returncode == 0, result.stderr
     assert sent(project) == [["t1", f"worker_1 handed off: read {document} and "
@@ -3658,8 +3782,9 @@ def test_all_roles_hands_the_orchestrator_one_notice_naming_each_role(
     pinned_repository(project, monkeypatch)
     notices = notice_sends(project, monkeypatch)
 
-    assert project.module.handoff_command.run(all_roles=True, timeout=0.2,
-                                              interval=0.01) == 0
+    assert project.module.handoff_command.prepare(all_roles=True,
+                                                  timeout=0.2,
+                                                  interval=0.01) == 0
 
     assert len(notices) == 1
     terminal, text = notices[0]
@@ -3679,8 +3804,9 @@ def test_the_orchestrator_is_not_told_when_no_agent_is_there_to_read_it(
     pinned_repository(project, monkeypatch)
     notices = notice_sends(project, monkeypatch)
 
-    assert project.module.handoff_command.run(role="worker_1", timeout=0.2,
-                                              interval=0.01) == 0
+    assert project.module.handoff_command.prepare(role="worker_1",
+                                                  timeout=0.2,
+                                                  interval=0.01) == 0
 
     assert notices == []
     assert len(handoff_documents_on_disk(project, role="worker_1")) == 1
@@ -3694,8 +3820,9 @@ def test_the_orchestrator_is_never_told_from_its_own_terminal(project, monkeypat
     monkeypatch.setattr(project.module.handoff_command, "runs_inside",
                         lambda foregrounds, terminal: terminal == "t1")
 
-    assert project.module.handoff_command.run(role="worker_1", timeout=0.2,
-                                              interval=0.01) == 0
+    assert project.module.handoff_command.prepare(role="worker_1",
+                                                  timeout=0.2,
+                                                  interval=0.01) == 0
 
     assert notices == []
 
@@ -3707,13 +3834,15 @@ def test_a_run_that_hands_nothing_off_tells_the_orchestrator_nothing(
     pinned_repository(project, monkeypatch)
     notices = notice_sends(project, monkeypatch)
 
-    assert project.module.handoff_command.run(role="worker_1", timeout=0.2,
-                                              interval=0.01) == 0
+    assert project.module.handoff_command.prepare(role="worker_1",
+                                                  timeout=0.2,
+                                                  interval=0.01) == 0
     assert len(notices) == 1                      # el primero sí relevó
     notices.clear()
 
-    assert project.module.handoff_command.run(role="worker_1", timeout=0.2,
-                                              interval=0.01) == 0
+    assert project.module.handoff_command.prepare(role="worker_1",
+                                                  timeout=0.2,
+                                                  interval=0.01) == 0
     assert notices == []
 
 
@@ -3724,8 +3853,9 @@ def test_a_notice_herdr_refuses_is_a_note_not_a_failure(project, monkeypatch,
     pinned_repository(project, monkeypatch)
     notices = notice_sends(project, monkeypatch, accepted=False)
 
-    assert project.module.handoff_command.run(role="worker_1", timeout=0.2,
-                                              interval=0.01) == 0
+    assert project.module.handoff_command.prepare(role="worker_1",
+                                                  timeout=0.2,
+                                                  interval=0.01) == 0
 
     assert len(notices) == 1
     err = capsys.readouterr().err
@@ -3741,8 +3871,9 @@ def test_a_finished_handoff_leaves_the_focus_in_the_orchestrator(project,
     pinned_repository(project, monkeypatch)
     notice_sends(project, monkeypatch)
 
-    assert project.module.handoff_command.run(role="worker_1", timeout=0.2,
-                                              interval=0.01) == 0
+    assert project.module.handoff_command.prepare(role="worker_1",
+                                                  timeout=0.2,
+                                                  interval=0.01) == 0
 
     assert project.options_for("space.select") == [{"id": "sp01"}]
     assert project.options_for("tab.select") == [{"id": "tb1"}]
@@ -3755,8 +3886,8 @@ def test_with_all_the_focus_moves_once_after_the_last_role(project, monkeypatch)
     pinned_repository(project, monkeypatch)
     notices = notice_sends(project, monkeypatch)
 
-    assert project.module.handoff_command.run(all_roles=True, swap=True,
-                                              timeout=0.2, interval=0.01) == 0
+    assert project.module.handoff_command.swap(all_roles=True,
+                                               timeout=0.2, interval=0.01) == 0
 
     assert select_calls(project) == ["space.select", "tab.select"]
     orchestrator = project.registry()["herdr"]["tabs"]["orchestrator"]
@@ -3778,13 +3909,15 @@ def test_a_run_that_hands_nothing_off_moves_no_focus(project, monkeypatch):
     pinned_repository(project, monkeypatch)
     notice_sends(project, monkeypatch)
 
-    assert project.module.handoff_command.run(role="worker_1", timeout=0.2,
-                                              interval=0.01) == 0
+    assert project.module.handoff_command.prepare(role="worker_1",
+                                                  timeout=0.2,
+                                                  interval=0.01) == 0
     before = len(project.options_for("space.select"))
     assert before == 1
 
-    assert project.module.handoff_command.run(role="worker_1", timeout=0.2,
-                                              interval=0.01) == 0
+    assert project.module.handoff_command.prepare(role="worker_1",
+                                                  timeout=0.2,
+                                                  interval=0.01) == 0
     assert len(project.options_for("space.select")) == before
     assert len(project.options_for("tab.select")) == before
 
@@ -3797,8 +3930,9 @@ def test_the_focus_moves_even_when_the_orchestrator_has_no_agent_to_tell(
     pinned_repository(project, monkeypatch)
     notices = notice_sends(project, monkeypatch)
 
-    assert project.module.handoff_command.run(role="worker_1", timeout=0.2,
-                                              interval=0.01) == 0
+    assert project.module.handoff_command.prepare(role="worker_1",
+                                                  timeout=0.2,
+                                                  interval=0.01) == 0
 
     assert notices == []
     assert project.options_for("tab.select") == [{"id": "tb1"}]
@@ -3814,8 +3948,9 @@ def test_a_focus_herdr_refuses_is_a_note_not_a_failure(project, monkeypatch,
     state["select_fails"] = True
     project.state.write_text(json.dumps(state))
 
-    assert project.module.handoff_command.run(role="worker_1", timeout=0.2,
-                                              interval=0.01) == 0
+    assert project.module.handoff_command.prepare(role="worker_1",
+                                                  timeout=0.2,
+                                                  interval=0.01) == 0
 
     err = capsys.readouterr().err
     assert "the focus did not move to the orchestrator" in err
@@ -3848,8 +3983,9 @@ def test_writing_a_handoff_prunes_the_older_consumed_documents_of_the_pair(
                               handoff_id="cccccccc-1111-4111-8111-111111111111")
 
     before = set(handoff_documents_on_disk(project))
-    assert project.module.handoff_command.run(role="orchestrator", force=True,
-                                              timeout=0.2, interval=0.01) == 0
+    assert project.module.handoff_command.prepare(role="orchestrator",
+                                                  force=True, timeout=0.2,
+                                                  interval=0.01) == 0
     after = set(handoff_documents_on_disk(project))
     out = capsys.readouterr().out
 
@@ -3880,8 +4016,9 @@ def test_the_retention_limit_is_max_handoffs_and_it_is_validated(
     consumed = consumed_series(project, 4, now=now)
 
     before = set(handoff_documents_on_disk(project))
-    assert project.module.handoff_command.run(role="orchestrator", force=True,
-                                              timeout=0.2, interval=0.01) == 0
+    assert project.module.handoff_command.prepare(role="orchestrator",
+                                                  force=True, timeout=0.2,
+                                                  interval=0.01) == 0
     after = set(handoff_documents_on_disk(project))
     out = capsys.readouterr().out
 
@@ -4081,8 +4218,8 @@ def test_doctor_does_not_warn_about_the_mode_a_swap_rendered(project, monkeypatc
     handoff_registry(project)
     seed_live(project, [live_tab("tb1", "Orquestador", "t1", pid=500)])
     fill_on_send(project, monkeypatch)
-    assert project.module.handoff_command.run(role="orchestrator", timeout=0.2,
-                                              interval=0.01, swap=True) == 0
+    assert project.module.handoff_command.swap(role="orchestrator",
+                                               timeout=0.2, interval=0.01) == 0
     capsys.readouterr()          # la salida del relevo no es el objeto de check
 
     assert project.module.doctor(as_json=True) == 0
@@ -5053,7 +5190,7 @@ def test_init_migrate_with_json_leaves_stdout_for_the_machine(project):
     ("init", "--live"),
     ("status",), ("doctor",),
     ("start",), ("handoff", "catch-up", "orchestrator"),
-    ("handoff", "validate", "handoff.md"), ("handoff", "run"),
+    ("handoff", "validate", "handoff.md"), ("handoff", "prepare"),
 ])
 def test_every_writing_or_reading_command_refuses_an_unmigrated_project(project,
                                                                         args):
@@ -5146,6 +5283,7 @@ def test_the_notice_is_never_typed_into_a_shell(project, monkeypatch):
         {"pi": {"executable": "bash", "bootstrap": "greet"}},
         {"herdr": {"space_id": "sp01"}},
         [("worker_1", Path("/tmp/handoff.json"))],
+        relieve=False,
     )
 
     assert sent == []
@@ -5194,14 +5332,15 @@ def test_handoff_alone_prints_its_own_help_not_the_root_help(project):
     """`torcha handoff` on its own used to print the root parser's help.
 
     The documentation has always said it prints the help of its subcommands, and
-    a human typing the group name is asking what the group offers: the write
-    side, the check, and the catch-up that used to be `torcha recover`.
+    a human typing the group name is asking what the group offers: the two
+    intents of the protocol, the check, and the catch-up that used to be
+    `torcha recover`.
     """
     result = run_cli(project, "handoff")
 
     assert result.returncode == 0
     assert "usage: torcha handoff" in result.stdout
-    assert "{run,validate,catch-up}" in result.stdout
+    assert "{prepare,swap,validate,catch-up}" in result.stdout
 
 
 def test_no_command_reaches_a_sibling_through_the_package_root():

@@ -491,11 +491,13 @@ def test_two_authors_get_their_own_directory_and_the_author_is_in_the_document(
     role_dir = project.root / ".torcha" / "handoffs" / "orchestrator"
 
     monkeypatch.setenv("TORCHA_AUTHOR", "Ana Núñez")
-    assert project.module.handoff_command.run(role="orchestrator", timeout=0.2,
-                                              interval=0.01) == 0
+    assert project.module.handoff_command.prepare(role="orchestrator",
+                                                  timeout=0.2,
+                                                  interval=0.01) == 0
     monkeypatch.setenv("TORCHA_AUTHOR", "Luis Gómez")
-    assert project.module.handoff_command.run(role="orchestrator", force=True,
-                                              timeout=0.2, interval=0.01) == 0
+    assert project.module.handoff_command.prepare(role="orchestrator",
+                                                  force=True, timeout=0.2,
+                                                  interval=0.01) == 0
 
     documents = handoff_documents_on_disk(project)
     assert sorted(path.parent.name for path in documents) \
@@ -555,8 +557,9 @@ def test_readers_find_a_flat_legacy_document_and_a_nested_new_one(
 
     # --use-existing reuses the nested one through the same recursive lookup.
     sent = record_sends(project, monkeypatch)
-    assert handoff_command.run(role="orchestrator", use_existing=True,
-                               timeout=0.2, interval=0.01, swap=True) == 0
+    assert handoff_command.swap(role="orchestrator",
+                                use_existing=True, timeout=0.2,
+                                interval=0.01) == 0
 
     out = capsys.readouterr().out
     assert handoff_asks(sent) == []
@@ -1308,5 +1311,6 @@ def test_only_the_commands_the_contract_names_print_the_error_prefix():
     assert ("Every `TorchaError` raised anywhere is caught once in `main()` and "
             "printed as `[torcha] ERROR: <reason>`, whichever command raised it") \
         in contract
-    assert ("`handoff run`, `handoff validate`, `handoff catch-up`, `init` and "
+    assert ("`handoff prepare`, `handoff swap`, `handoff validate`, "
+            "`handoff catch-up`, `init` and "
             "`memory` print their own refusals") in contract

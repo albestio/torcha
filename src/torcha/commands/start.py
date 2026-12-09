@@ -11,7 +11,7 @@ renew, never for an accident.
 So the session is never a choice here: every tab this run launches continues the
 id the registry recorded, and a role with no recorded id starts a conversation
 because there is nothing to resume. Replacing a conversation is
-`torcha handoff run <role> --swap`, the only command that mints a session on
+`torcha handoff swap <role>`, the only command that mints a session on
 purpose.
 """
 
