@@ -62,6 +62,11 @@ continue tomorrow" mean Engram, not a handoff: a conversation that resumes needs
 memory, a session that gets replaced needs a handoff, and those are different
 things. If you are unsure which one was asked for, ask.
 
+When a session really is being relieved, torcha asks you for that memory first —
+`MEMORY_ASK`, the prompt `torcha memory <role>` sends on its own — and only then
+for the handoff. Answer it: the memory is what your successor reads in Engram,
+and it is the only thing about your session that outlives the tab.
+
 The document itself is created by torcha, not by you: `torcha handoff run <role>`
 measures the repository and writes the shape, and it refuses the terminal that
 runs it, because a swap closes that tab.
@@ -106,8 +111,8 @@ command runs there, you are still the session holding the role.
 | `torcha status` | the declared team, the registry and the workspace, with the state of each role, the newest handoff, its drift against the repository and the tokens of the last turn — plus any role declared and never adopted, and any registered role the configuration dropped |
 | `torcha handoff validate <path>` | whether a handoff document is acceptable |
 
-Every other command — `init`, `start`, `handoff run`, `handoff catch-up` —
-belongs to the human or to the orchestrator, not to you.
+Every other command — `init`, `start`, `memory`, `handoff run`, `handoff
+catch-up` — belongs to the human or to the orchestrator, not to you.
 
 ## Never
 

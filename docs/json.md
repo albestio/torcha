@@ -38,8 +38,8 @@ covers only what a command prints.
 | `torcha handoff validate --json` | always, once the file was read | yes |
 
 `--json` is **not** a global flag. It exists on exactly those seven command
-lines. `torcha --json init --discover`, `torcha start --json`, `torcha handoff run
---json` and `torcha handoff catch-up --json` are
+lines. `torcha --json init --discover`, `torcha start --json`, `torcha memory
+--json`, `torcha handoff run --json` and `torcha handoff catch-up --json` are
 argparse usage errors: stderr, exit code 2, nothing executed, no payload.
 
 `torcha init --discover` is the one surface that writes JSON **without** a flag:
@@ -873,16 +873,12 @@ session 1111…` and `terminal only: not a torcha project` — goes to stderr un
 `--json`, as does the final `N pinned terminal(s) written to <path>` line, so
 stdout holds the object and nothing else.
 
-**The asks are not in the object.** After the file is written, `snapshot --memory`
-asks the pinned agents of torcha projects to write their session memory to
-Engram, and narrates each outcome — `asked worker_1 of other`, `not asked: the agent is
-working`, `not asked: no agent in the foreground`, `ask failed: herdr-core did
-not accept the send` — on stderr, never in the payload. The file is written
-before the first ask, so there is no field that could report one, and no field
-claims an agent wrote anything: what an agent writes to Engram cannot be
-verified from outside. Without `--memory` the run writes exactly the same object
-and asks nobody. A refused send does not remove the snapshot, and it is the only `snapshot`
-failure that leaves a file behind: the exit code is 1 and the object is printed.
+**Asking for memory is not in the object, and not in this command.**
+`torcha snapshot` writes the file and types into no terminal: asking an agent for
+the memory its session must not lose is `torcha memory`, a separate verb with no
+payload. The file is the whole output, so there is no field that could report an
+ask and no field claiming an agent wrote anything — what an agent writes to
+Engram cannot be verified from outside.
 
 ```json
 {

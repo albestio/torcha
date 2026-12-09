@@ -24,11 +24,11 @@ without a section below is a red test, not a stale document.
   Every `TorchaError` raised anywhere is caught once in `main()` and printed as
   `[torcha] ERROR: <reason>`, whichever command raised it, so a script can always
   tell that shape from a `note` line, which is a message for a human. On top of
-  that, `handoff run`, `handoff validate`, `handoff catch-up` and `init` print
-  their own refusals — the ones they decide before doing anything — in the same
-  `ERROR:` form. `start`, `snapshot`, `restore`, `inspect`, `status` and `doctor`
-  report a failure they decided themselves as `note` lines and keep the verdict
-  in the exit code. Exit code **0** is success.
+  that, `handoff run`, `handoff validate`, `handoff catch-up`, `init` and
+  `memory` print their own refusals — the ones they decide before doing anything
+  — in the same `ERROR:` form. `start`, `snapshot`, `restore`, `inspect`,
+  `status` and `doctor` report a failure they decided themselves as `note` lines
+  and keep the verdict in the exit code. Exit code **0** is success.
 
 ## Shared options
 
@@ -55,8 +55,8 @@ putting it after any of them is a usage error, exit 2.
 Where it exists it prints one JSON object on stdout, with nothing else on
 stdout; human-facing notes still go to stderr. It exists on `init`, `status`,
 `doctor`, `inspect`, `snapshot`, `restore` and `handoff validate`.
-It is not a global flag — `torcha start --json` and `torcha handoff run --json`
-are usage errors. `init`, `snapshot` and `restore` are the commands whose normal
+It is not a global flag — `torcha start --json`, `torcha memory --json` and
+`torcha handoff run --json` are usage errors. `init`, `snapshot` and `restore` are the commands whose normal
 output is a narration of what they did rather than a report, so with `--json`
 that narration moves to stderr and the object is left alone on stdout. The exit
 code does not change with `--json`.
@@ -68,7 +68,7 @@ dispatches to one subcommand; with no subcommand at all it prints the same help
 `--help` prints; it never runs a command of its own.
 
 ```text
-usage: torcha [-h] [--version] [--project PATH] {init,status,doctor,inspect,start,snapshot,restore,handoff} ...
+usage: torcha [-h] [--version] [--project PATH] {init,status,doctor,inspect,start,memory,snapshot,restore,handoff} ...
 ```
 
 ### Arguments and options
@@ -736,6 +736,68 @@ exit code: the roles are already started by then.
 | 1 | At least one role failed: a tab or terminal missing without `--replace`, a tab whose foreground runs a different Pi session than the recorded one (reported and left alone, never closed without `--replace`), a terminal that is not a shell, a bootstrap file that does not hold the mode recorded for the role (or, with no record, the configured one), a tab that could not be created, an agent that did not appear in time, a role that is not in the registry, a registry that holds no role at all (nothing was adopted: the run says to run `torcha init`, rather than counting zero of nothing), a space the registry names but Herdr no longer has, or a live workspace that could not be read at all. |
 | 2 | Usage error. |
 
+## `torcha memory`
+
+Ask an agent to write to Engram what its session must not lose. Memory belongs to
+the session holding it: a successor starts from the conversation it was given,
+not from the one its predecessor had, so whatever a live session knows and has
+not written is lost with its tab the moment that tab is replaced. The command
+sends that ask and nothing else.
+
+The message names the project and asks for the decisions taken, the state the
+session is in and the next steps it would take; it says that Engram is the only
+place to write, that **no file is to be changed** — no code, no document,
+nothing on disk — and that the reply is the keys written, one per line. It is one
+turn of work and not a document: a prompt that described *how* to save was read
+by agents as a document they had to write, so this one names no protocol, no
+command and nothing about this run.
+
+Without a role, every role of the registry is asked, in the order the registry
+stores them, and a role that cannot be asked does not stop the rest: the run
+names each failure with its reason and exits 1. With a role, that role alone. A
+registry that records no role at all is a refusal rather than a count of zero,
+because a count of zero reads as success and nothing has been adopted yet.
+
+Every send passes the four guards `torcha handoff catch-up` already applies —
+they are one primitive, `team.send_to_role`, and both verbs go through it. The
+entry must record a terminal; the program in the terminal's foreground must be
+the executable its own project configures, so a shell is not an agent and a
+foreground that cannot be read is a missing verdict rather than a permission; the
+terminal must live in the tab id the registry records for the role, because the
+id is the identity and the tab's name is only a label — a renamed tab is reported
+and the message still goes to the agent the id points at; and the terminal must
+not be the one running the command. An agent that is mid-turn is asked anyway,
+and the run says the message queues behind the current turn instead of reporting
+an answer nobody gave.
+
+Every line reports **asked**, never **saved**: what an agent writes to Engram
+cannot be verified from outside, so no line claims it. The command launches
+nothing, closes nothing, creates no tab, writes no file and does not touch the
+registry.
+
+```text
+usage: torcha memory [-h] [--project PATH] [role]
+```
+
+### Arguments and options
+
+| Name | What it does |
+| --- | --- |
+| `role` | Ask only this role. Without it, every role the registry knows is asked, in registry order, and the run keeps going when one of them fails. A role that is not in the registry is a refusal, exit 1. |
+| `--project` | `--project PATH`, the project directory to act on; the current one by default. Shared by every command (see above). `memory` reads that project's registry and `agents.json`, and writes to neither. |
+
+### Exit codes
+
+Every refusal of this command prints `[torcha] ERROR: <reason>` on stderr, one
+line per role that was not asked; the last line says how many were asked and how
+many were not.
+
+| Code | Meaning |
+| --- | --- |
+| 0 | Every targeted role was asked. |
+| 1 | At least one role was not asked, and each one is named with its reason: the role is not in the registry, the registry holds no role at all, the entry has no terminal, no agent is running in that terminal (or its foreground could not be read), the terminal is not in the tab the registry records for the role, the terminal is the one running this command, or herdr-core refused the send. The other roles were still asked. |
+| 2 | Usage error. |
+
 ## `torcha snapshot`
 
 Copy the pinned terminals out before the pin dies with them. The pin is a label
@@ -776,43 +838,18 @@ different facts, and only the project's own registry can turn one into the
 other. A registry that cannot be read does not abort the run; the terminal is
 stored without a role and the reason is on its line.
 
-The snapshot is written first, and only then, **and only with `--memory`**, are
-the pinned agents of torcha projects asked to write their session memory to
-Engram: a slow or unreachable agent must not cost the record. Without `--memory`
-the run writes the snapshot, types into no terminal, and says so once:
-`no agent was asked to write its memory: pass --memory to ask them.` Typing into a
-live terminal is never the default. The ask is one short prompt per agent, sent
-one at a time in the order the snapshot stores them, through the same channel
-`torcha handoff run` uses to talk to a live tab. It names the project, says what
-this session must not lose (its decisions, its state, its next steps), says that
-**no file is to be changed**, and asks for the keys written as the reply.
-
-Who is asked is decided by two rules, and both are about not breaking live
-work:
-
-- The terminal's foreground has to be the agent its own project configures
-  (`pi.executable`), the rule `status` and `handoff` already apply. A shell
-  is not an agent and is never typed into: `not asked: no agent in the
-  foreground`. A foreground that cannot be read at all is
-  `not asked: the foreground process could not be read` — a missing verdict is
-  not permission.
-- An agent whose OSC state is `working` is in the middle of a turn, where a
-  prompt lands inside somebody's edit: `not asked: the agent is working`.
-
-A terminal that is nobody's role is not asked, and says why. Every line reports
-**asked**, never **saved**: `asked worker_1 of other`. What an agent writes to
-Engram cannot be verified from outside, so no line claims it. If herdr-core
-refuses one send, that terminal's line says so and the rest are still asked; the
-run then exits 1.
-
-The command launches nothing, closes nothing and changes no file inside any
-project: it records, and it asks.
+The file is written and the command is over: `torcha snapshot` types into no
+terminal. Asking a live agent for the memory its session must not lose is
+`torcha memory`, a verb of its own, and the run says where it is —
+`no agent was asked: asking an agent for its memory is 'torcha memory'.` A
+command that writes one file outside every project does not reach into the
+terminals it recorded.
 
 An answer with no pinned terminals is a failure, not an empty snapshot: a file
 that says "nothing was pinned" would later bring nothing back and hide why.
 
 ```text
-usage: torcha snapshot [-h] [--project PATH] [--json] [--memory]
+usage: torcha snapshot [-h] [--project PATH] [--json]
 ```
 
 ### Arguments and options
@@ -820,16 +857,15 @@ usage: torcha snapshot [-h] [--project PATH] [--json] [--memory]
 | Name | What it does |
 | --- | --- |
 | `--project` | `--project PATH`, the project directory to act on; the current one by default. Shared by every command (see above). `snapshot` reads the pinned set from herdr-core and writes one file for the machine, so the project only has to exist; it is not part of the snapshot. |
-| `--json` | Print the snapshot that was written — `written_at`, `machine` and `entries` — as one object on stdout, and move the per-terminal lines to stderr. The object is exactly the file, so nothing has to be read twice. The ask outcomes are narrated on stderr and never go into the object: the file is written before the first ask. |
-| `--memory` | Ask the pinned agents of torcha projects to write their session memory to Engram, one at a time, with every guard above. Without it no terminal is typed into: the run writes the snapshot, says `no agent was asked to write its memory: pass --memory to ask them.` once, and exits 0. The snapshot is identical either way. |
+| `--json` | Print the snapshot that was written — `written_at`, `machine` and `entries` — as one object on stdout, and move the per-terminal lines to stderr. The object is exactly the file, so nothing has to be read twice. |
 
 ### Exit codes
 
 | Code | Meaning |
 | --- | --- |
-| 0 | The snapshot was written, the file names where, and every ask was accepted (or nobody was asked). |
-| 1 | herdr-core was not asked or did not answer: `hc` is not on PATH, `hc ls --label herdr.pinned=1 --json` returned a failure or something that is not a list of terminals, no terminal carries the pin, or the snapshot could not be written. Nothing is written on any of those. Also 1 when the snapshot was written but herdr-core refused at least one send: the other agents were still asked, and each failed terminal says so on its line. |
-| 2 | Usage error. |
+| 0 | The snapshot was written and the output names where. |
+| 1 | herdr-core was not asked or did not answer: `hc` is not on PATH, `hc ls --label herdr.pinned=1 --json` returned a failure or something that is not a list of terminals, no terminal carries the pin, or the snapshot could not be written. Nothing is written on any of those. |
+| 2 | Usage error, including the retired `--memory`, which is `torcha memory` now. |
 
 ## `torcha restore`
 
@@ -977,7 +1013,7 @@ usage: torcha handoff run [-h] [--all] [--swap] [--use-existing] [--timeout TIME
 | --- | --- |
 | `role` | Role in the registry. Optional only because `--all` exists: one role or `--all`, not both, and neither is refused. These three rules are enforced by the command, not by the parser. |
 | `--all` | Every role, in sequence. The run stops at the first failure and says the other roles were not touched. Cannot be combined with a `role`; the command refuses the pair. |
-| `--swap` | Replace the session after validating the handoff: close the tab, relaunch with a new session id and the `recover` bootstrap, and mark the document `consumed`. The run says which mode it rendered — `orchestrator: bootstrap rendered in 'recover' mode for the successor` — and records it on the role's registry entry (`bootstrap_mode`, in the same write that records the new session), so the next `start`/`restore` compares the file against that mode instead of refusing it for a state the swap created; `torcha init` clears the record. Refused when `pi.bootstrap` is `none`, or when the role is no longer in `agents.json`. With `--swap` the agent is always asked again, even when a valid handoff already exists. |
+| `--swap` | Replace the session after validating the handoff: close the tab, relaunch with a new session id and the `recover` bootstrap, and mark the document `consumed`. The run says which mode it rendered — `orchestrator: bootstrap rendered in 'recover' mode for the successor` — and records it on the role's registry entry (`bootstrap_mode`, in the same write that records the new session), so the next `start`/`restore` compares the file against that mode instead of refusing it for a state the swap created; `torcha init` clears the record. Refused when `pi.bootstrap` is `none`, or when the role is no longer in `agents.json`. With `--swap` the agent is always asked again, even when a valid handoff already exists. Before the handoff is requested, the same session is asked for its memory — the `MEMORY_ASK` prompt `torcha memory` sends — because a swap is the last opportunity of a session that is about to die. It is a second send, not a longer first one: one prompt forbids touching a file and the other orders a file to be filled in. A memory send herdr-core refuses is a note — `orchestrator: memory was not asked — herdr-core did not accept the send to terminal t1` — and never an abandoned swap, and nothing waits for it: the one `--timeout` still bounds the whole wait for the document. Without `--swap` nothing is asked for memory, because nothing is closed. |
 | `--use-existing` | Reuse the newest handoff on disk that is usable instead of asking the agent for another one. Requires `--swap`: without it the run is refused, because there is no session to replace and nothing is sent or written. Cannot be combined with `--force`; the command refuses the pair. A document is usable when it is `prepared`, validates, and its `git.head` is still the repository's — the same question the skip path asks, answered by the same lookup. A newer document whose head moved is passed over, and the run names both it and the document it used; when no document is usable, the refusal names the document and both shas in the same sentence the skip path prints for it, and a role with no prepared document at all falls back to asking, saying so. |
 | `--timeout` | Seconds to wait per agent, as a float (300 by default). It bounds both the wait for the document to be written and the wait for a mid-turn agent to finish before a swap. The wait retries a document it cannot read yet — an agent writes the file as it goes, and a poll can meet half of it — and running out of time is one sentence: `the agent did not get to write it in <n>s`, with `(it was working)` when that is what the workspace said. |
 | `--force` | Ask for the handoff again even when there is already a valid one. Without it, a role that already has a valid prepared handoff is skipped — except with `--swap`, which asks again regardless, so `--force` only changes a run without `--swap`. The skip uses the same lookup as `--use-existing`, so it names a newer document it passed over and why. |
@@ -1109,11 +1145,14 @@ handoff is opened.
 
 Nothing is sent unless the target is that role's own tab. The terminal is looked
 up in the live workspace and must belong to the tab id the registry records for
-it, and to the same name when both sides report one — otherwise the run is
-refused, says which tab it found and asks for `torcha start <role>`, because
-delivering one role's handoff path to another agent is worse than not sending. A
-role with no agent and an entry with no terminal are refused the same way, and
-the terminal running the command is refused like the swap's guard.
+it — the id is the identity and the name is only a label, so a renamed tab is
+reported and the message still goes to the agent the id points at — otherwise
+the run is refused, says which tab it found and asks for `torcha start <role>`,
+because delivering one role's handoff path to another agent is worse than not
+sending. A role with no agent and an entry with no terminal are refused the same
+way, and the terminal running the command is refused like the swap's guard. The
+four guards are `team.send_to_role`'s, the primitive `torcha memory` sends
+through, so a refusal reads the same in both verbs.
 
 An agent that is mid-turn is not reported as answered: the message is sent, it
 queues behind the current turn, and the run says so.

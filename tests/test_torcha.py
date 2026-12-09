@@ -1291,7 +1291,7 @@ def test_only_the_commands_the_contract_names_print_the_error_prefix():
 
     `docs/cli.md` says two things a script depends on: every `TorchaError`
     reaches `main()` and prints `[torcha] ERROR:` whichever command raised it,
-    and the four commands named there add their own refusals in that form. The
+    and the commands named there add their own refusals in that form. The
     module set pins the second half to the code; a command that starts saying
     `ERROR:` on its own, or stops, changes what the sentence promises — the kind
     of drift no other test would notice, because both halves stay green alone.
@@ -1301,12 +1301,12 @@ def test_only_the_commands_the_contract_names_print_the_error_prefix():
              if re.search(r"^from \.\.output import .*\berror\b",
                           path.read_text(encoding="utf-8"), re.M)}
 
-    assert users == {"handoff", "init"}, sorted(users)
+    assert users == {"handoff", "init", "memory"}, sorted(users)
 
     contract = " ".join((REPO_ROOT / "docs" / "cli.md")
                         .read_text(encoding="utf-8").split())
     assert ("Every `TorchaError` raised anywhere is caught once in `main()` and "
             "printed as `[torcha] ERROR: <reason>`, whichever command raised it") \
         in contract
-    assert ("`handoff run`, `handoff validate`, `handoff catch-up` and `init` "
-            "print their own refusals") in contract
+    assert ("`handoff run`, `handoff validate`, `handoff catch-up`, `init` and "
+            "`memory` print their own refusals") in contract

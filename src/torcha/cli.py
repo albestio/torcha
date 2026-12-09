@@ -16,6 +16,7 @@ from .commands.handoff import validate as validate_handoff_command
 from .commands.init import init
 from .commands.inspect import DEFAULT_PORT
 from .commands.inspect import inspect as inspect_command
+from .commands.memory import memory
 from .commands.restore import restore
 from .commands.snapshot import snapshot
 from .commands.start import start
@@ -38,6 +39,8 @@ def main() -> int:
         ("doctor", "Check the preconditions torcha needs."),
         ("inspect", "Serve the team, its prompts and its handoffs on loopback."),
         ("start", "Start the agents that are not running."),
+        ("memory", "Ask an agent to write to Engram what its session must not "
+                    "lose."),
         ("snapshot", "Snapshot the pinned terminals outside every project."),
         ("restore", "Bring the pinned agents of the snapshot back, project by "
                     "project."),
@@ -76,14 +79,14 @@ def main() -> int:
                                     "the team and the role each one would add.")
         child.add_argument("--project", metavar="PATH", default=argparse.SUPPRESS,
                            help="Project directory (the current one by default).")
+        if name == "memory":
+            child.add_argument("role", nargs="?",
+                               help="Ask only this role. Without one, every role "
+                                    "the registry knows is asked, in order.")
         if name == "snapshot":
             child.add_argument("--json", action="store_true",
                                help="JSON output for scripts: the snapshot that "
                                     "was written.")
-            child.add_argument("--memory", action="store_true",
-                               help="Ask the pinned agents of torcha projects to "
-                                    "write their memory to Engram. Without it, "
-                                    "no terminal is typed into.")
         if name == "restore":
             child.add_argument("--json", action="store_true",
                                help="JSON output for scripts: one outcome per "
@@ -196,8 +199,10 @@ def main() -> int:
                                    as_json=getattr(args, "json", False))
     elif args.command == "snapshot":
         def call():
-            return snapshot(as_json=getattr(args, "json", False),
-                            memory=getattr(args, "memory", False))
+            return snapshot(as_json=getattr(args, "json", False))
+    elif args.command == "memory":
+        def call():
+            return memory(role=getattr(args, "role", None))
     elif args.command == "restore":
         def call():
             return restore(as_json=getattr(args, "json", False),

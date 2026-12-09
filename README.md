@@ -37,10 +37,11 @@ while `torcha init --list-templates` names the ones that ship.
 ## Status
 
 Early prototype: `init`, `status`, `doctor`,
-`inspect`, `start`, `snapshot`, `restore` and
-`handoff` exist, in the order `torcha --help` lists them. There is no memory of
-its own: durable knowledge belongs to Engram, `doctor` reports whether Pi is
-wired to it and `init` offers to do it. Do not expect stability.
+`inspect`, `start`, `memory`, `snapshot`, `restore` and
+`handoff` exist, in the order `torcha --help` lists them. It keeps no memory of
+its own: durable knowledge belongs to Engram, `torcha memory` asks an agent to
+write it, `doctor` reports whether Pi is wired to it and `init` offers to do it.
+Do not expect stability.
 
 [`docs/cli.md`](docs/cli.md) is the reference: every command, its exact usage,
 what each flag and positional does and the exit codes it can return. This README
@@ -390,6 +391,35 @@ never listens on anything but `127.0.0.1`, refuses a request addressed to anothe
 host, and reads only the project it was launched in. `torcha inspect --json`
 prints the same model to a script and exits without binding a port.
 
+## Asking an agent for its memory
+
+A session that is replaced takes its conversation with it, and Engram is the only
+place that survives it. `torcha memory <role>` asks one running agent to write
+down what its session must not lose: the decisions it made, the state it is in
+and the next steps it would take. It sends one short prompt and nothing else —
+Engram is the only place to write, **no file is to be changed**, and the reply is
+the keys written, one per line — and then it stops.
+
+Without a role it asks every role of the registry, in the order the registry
+stores them, and a role that cannot be asked does not stop the rest: the run
+names each failure with its reason, says how many were asked and how many were
+not, and exits 1.
+
+Every send passes the four guards `torcha handoff catch-up` already applies,
+because they are one primitive: a terminal recorded for the role, the project's
+own configured agent in its foreground (a shell is not an agent, and a foreground
+that cannot be read is a missing verdict rather than a permission), the tab id
+the registry records for the role — the id is the identity and the tab's name is
+only a label, so a renamed tab is reported and the message still goes to the
+agent the id points at — and a terminal that is not the one running the command.
+An agent that is mid-turn is asked anyway: the prompt queues behind its turn and
+the run says so instead of reporting an answer nobody gave.
+
+Every line reports **asked**, never **saved**. What an agent writes to Engram
+cannot be verified from outside, and this command does not pretend otherwise: it
+launches nothing, closes nothing, creates no tab, writes no file and does not
+touch the registry.
+
 ## Saving the pinned set
 
 In Herdr you pin the agents you supervise, across every project, and that pin is
@@ -417,18 +447,11 @@ pinned shell look the same from the outside and are not the same fact. The
 command launches nothing and changes no file inside any project; `--json` prints
 the exact snapshot that was written.
 
-The snapshot is written first, and then, only with `--memory`, the pinned agents
-of torcha projects are asked — one at a time, through the channel
-`torcha handoff run` already uses — to write their session memory to Engram.
-The prompt names the project, says what the session must not lose, and says
-that no file is to be changed; each line reports `asked worker_1 of other`,
-never `saved`, because what an agent writes cannot be seen from outside. A
-terminal whose foreground is a shell instead of that project's configured agent
-is never typed into (`not asked: no agent in the foreground`), and neither is an
-agent that is `working`: a prompt into a running turn lands in the middle of
-somebody's edit. Without `--memory` the command writes the snapshot, types into no
-terminal at all and says so once: writing into a live terminal is never the
-default.
+The snapshot is written, says where, and the command is over: it types into no
+terminal. Asking a live agent for the memory its session must not lose is
+`torcha memory`, a verb of its own — a command that writes one file outside every
+project does not reach into the terminals it recorded. The run says where it is:
+`no agent was asked: asking an agent for its memory is 'torcha memory'.`
 
 An answer with no pinned terminals is a failure and no file is written: a
 snapshot of nothing is not a smaller snapshot, it is one that would bring
@@ -518,7 +541,13 @@ readers walk the role directory at any depth, and the `author` field is optional
 `--swap` goes one step further: it closes the tab, relaunches the session with a
 new session id and the `recover` bootstrap, and marks the accepted document
 `consumed`, so the successor reads the document it was handed instead of being
-greeted into an empty context.
+greeted into an empty context. Before it asks for the document it asks the same
+session for its memory — `MEMORY_ASK`, the prompt `torcha memory` sends — because
+a swap is the last opportunity of a session that is about to die. They are two
+messages and in that order: one prompt forbids touching a file and the other
+orders a file to be filled in, so they cannot be one. A memory send herdr-core
+refuses is a note and never an abandoned swap, and nothing waits for it: the one
+`--timeout` still bounds the whole wait for the document.
 
 History is bounded, and bounded out loud. Writing a handoff prunes the older
 `consumed` documents of the same role and author, keeping the newest five (the

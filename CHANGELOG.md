@@ -7,6 +7,10 @@ uses semantic versioning.
 
 ### Removed
 
+- `snapshot --memory`. `torcha snapshot` writes `snapshot.json` and nothing more:
+  a command that writes one file outside every project does not type into the
+  terminals it recorded. No alias and no grace period — the flag exits 2 — and
+  asking an agent for its memory is `torcha memory`.
 - Four symbols that no code called, all of them from the first import:
   `live.CODING_AGENTS`, `live.active_named`, `project.norm_path` and
   `team.RoleState.NAMES`. `LiveTab.claims_agent` and the project paths resolved
@@ -18,6 +22,20 @@ uses semantic versioning.
 
 ### Added
 
+- `torcha memory [role]` asks an agent to write to Engram what its session must
+  not lose: one prompt naming the duty, the destination, the prohibition (no file
+  is to be changed) and the reply (the keys written, one per line). Without a
+  role it asks every role of the registry, in registry order, and a role that
+  cannot be asked does not stop the rest: the run names it, says how many were
+  asked and how many were not, and exits 1. Every send passes the four guards
+  `handoff catch-up` already applies — a recorded terminal, the project's own
+  configured agent in the foreground, the tab id the registry records, and not
+  the terminal running the command — because they are now one primitive
+  (`team.send_to_role`) shared by both verbs. `handoff run --swap` asks for that
+  memory before it asks for the handoff, since a swap is the last opportunity of
+  the session that is about to die; a refused memory send is a note and never an
+  abandoned swap, and no second wait was invented for the memory turn. The prompt
+  is the `MEMORY_ASK` that `snapshot --memory` sent, word for word.
 - `torcha start` in a terminal draws the team instead of narrating the engine: a
   `torcha start · <project>` header, one row per role it visits — status glyph,
   key, name and what the role is doing now (`pending`, `waiting for Pi · 4s`,

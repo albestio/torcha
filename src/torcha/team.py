@@ -25,9 +25,12 @@ which keeps deciding the tab and the prompt and nothing else.
 
 It decides, and does nothing else: no process is started here (`run_app` and
 `run_hc` stay in `herdr.py`, so the fetch belongs to the command that owns the
-run), nothing is printed, asked or exited, and no argument is parsed. The
-dependency direction is `commands → team → herdr`, and nothing under
-`torcha.commands` is imported.
+run), nothing is printed, asked or exited, and no argument is parsed. The one
+exception is `send_to_role`, which types one text into a role's terminal: the
+guards in front of that send read a live terminal, and composing them per command
+is how two verbs came to disagree about who may be typed into. The dependency
+direction is `commands → team → herdr`, and nothing under `torcha.commands` is
+imported.
 
 The verdict asks the terminal's foreground, and only that. `app` from
 `herdr-app ls` is a claim the workspace makes about a tab -- on 2026-12-02
@@ -76,9 +79,9 @@ from typing import Any
 
 from .bootstrap import bootstrap_disagreement, bootstrap_mode, pi_argv
 from .config import configured_executable
-from .herdr import (argv_is_shell, argv_runs, foreground_process, osc_state,
-                    pid_is_ancestor, space_id, tab_id, tab_name, tabs_of,
-                    terminal_info)
+from .herdr import (agent_state, argv_is_shell, argv_runs, foreground_process,
+                    osc_state, pid_is_ancestor, send_text, space_id, tab_id,
+                    tab_name, tab_of_terminal, tabs_of, terminal_info)
 
 
 class RoleState:
@@ -220,6 +223,95 @@ def runs_inside(foregrounds: Foregrounds, terminal_id: str | None) -> bool:
     the caller holds no memo and must buy the pid.
     """
     return pid_is_ancestor(foregrounds.pid(terminal_id))
+
+
+@dataclass(frozen=True)
+class Delivery:
+    """What one attempt to type into a role's terminal came to.
+
+    `sent` is the only verdict a caller exits on. The other three are what the
+    human is told: `problem` is why nothing was typed at all, `drift` is the tab
+    that was renamed under the registry's label, and `queued` is an agent whose
+    turn is still running, so the text waits behind it instead of landing in it.
+    """
+
+    sent: bool
+    problem: str | None = None
+    drift: str | None = None
+    queued: bool = False
+
+
+QUEUED = ("the agent is working; the message queues behind its current turn, "
+          "so it has not been answered yet.")
+"""The sentence a mid-turn agent gets, said the same way by every sender."""
+
+
+def tab_identity(role: str, entry: dict[str, Any],
+                 terminal: str) -> tuple[str | None, str | None]:
+    """Whether the terminal is in the tab the registry records, and any drift.
+
+    A terminal running the configured executable proves nothing about who is in
+    it: terminal ids are reused, so the entry can end on another role's tab and
+    the text meant for this role would reach a stranger. The tab id is the
+    identity and it is fatal when it disagrees. The name is the human's label:
+    renaming a tab in Herdr does not change who is inside it, so that is reported
+    and the message still goes to the agent the id points at.
+    """
+    tab = tab_of_terminal(terminal)
+    if tab is None:
+        return (f"its terminal {terminal} is in no tab of this workspace; "
+                f"nothing was sent — run 'torcha start {role}'"), None
+    live_id, live_name = tab_id(tab), tab_name(tab)
+    recorded_id, recorded_name = entry.get("tab_id"), entry.get("name")
+    if recorded_id and live_id and live_id != recorded_id:
+        where = f" ({live_name})" if live_name else ""
+        return (f"terminal {terminal} now lives in tab {live_id}{where}, not the "
+                f"tab the registry records for it ({recorded_id}); nothing was "
+                f"sent — run 'torcha start {role}'"), None
+    if recorded_name and live_name and live_name != recorded_name:
+        return None, (f"the tab holding terminal {terminal} is named {live_name!r} "
+                      f"but the registry records {recorded_name!r}; sending anyway, "
+                      f"run 'torcha start {role}' to refresh the name")
+    return None, None
+
+
+def send_to_role(role: str, entry: dict[str, Any], config: dict[str, Any],
+                 text: str) -> Delivery:
+    """Type one text into the terminal a role's registry entry records.
+
+    Every verb that talks to a live agent sends through here, so the guards are
+    asked once and answered the same way by `torcha memory`, by
+    `torcha handoff catch-up` and by the swap's memory ask. Three refusals, each
+    one a reason not to type into that terminal at all: no terminal recorded, a
+    foreground that is not the configured executable (a shell is not an agent,
+    and a foreground that cannot be read is a missing verdict rather than a
+    permission), a terminal that no longer lives in the tab the registry records
+    for the role, and the terminal running this command itself.
+
+    `working` is not a refusal. The text is sent, it queues behind the current
+    turn, and the caller says so instead of reporting an answer nobody gave.
+    """
+    terminal = entry.get("terminal_id")
+    if not terminal:
+        return Delivery(False, f"the registry has no terminal; run 'torcha start {role}'")
+    foregrounds = Foregrounds(config["pi"]["executable"])
+    if not foregrounds.runs_agent(terminal):
+        return Delivery(False, f"no agent is running in terminal {terminal}; "
+                                f"start it with 'torcha start {role}'")
+    problem, drift = tab_identity(role, entry, terminal)
+    if problem:
+        return Delivery(False, problem)
+    if runs_inside(foregrounds, terminal):
+        return Delivery(False, "that terminal is the one running this command",
+                        drift=drift)
+    # El estado se lee aparte, y no del memo de arriba: un turno que se cierra no
+    # se decide con una respuesta tomada antes de que acabara el anterior.
+    queued = agent_state(terminal) == "working"
+    if not send_text(terminal, text):
+        return Delivery(False,
+                        f"herdr-core did not accept the send to terminal {terminal}",
+                        drift=drift, queued=queued)
+    return Delivery(True, drift=drift, queued=queued)
 
 
 class Snapshot:

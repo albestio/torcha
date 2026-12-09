@@ -2894,7 +2894,10 @@ def test_a_swap_waits_for_the_new_tab_to_report_its_app(project, monkeypatch):
     entry = project.registry()["herdr"]["tabs"]["orchestrator"]
     assert entry["tab_id"] == live["id"]
     assert entry["terminal_id"] == live["terminals"][0]["terminal"]
-    assert project.calls().count(["ls"]) == 2
+    # Tres: el primer `ls` que ve la tab, el que repite hasta que Herdr informa la
+    # aplicación, y el de la identidad de la tab que el envío de la memoria
+    # comprueba antes de teclear (S5).
+    assert project.calls().count(["ls"]) == 3
 
 
 def test_a_swap_takes_its_ids_from_the_listing_and_not_from_the_echo(
@@ -4646,9 +4649,10 @@ def test_handoff_catch_up_refuses_a_role_with_no_running_agent(project, capsys):
 
 def test_handoff_catch_up_refuses_the_terminal_running_the_command(project, monkeypatch,
                                                          capsys):
+    """The guard is the send primitive's, so it is patched where it now lives."""
     catch_up_registry(project)
     seed_live(project, [live_tab("tb1", "Orquestador", "t1", pid=500)])
-    monkeypatch.setattr(project.module.handoff_command, "runs_inside",
+    monkeypatch.setattr(project.module.team, "runs_inside",
                         lambda *_: True)
 
     assert project.module.catch_up("orchestrator") == 1
@@ -5530,131 +5534,50 @@ def test_an_answer_that_is_not_json_is_a_reported_failure(project, state_home):
     assert not (state_home / "torcha" / "snapshot.json").exists()
 
 
-# --- snapshot asks the pinned agents to write their memory, only with `--memory` --
+# --- snapshot writes the file and types into nobody's terminal (S3) ---------
 
 
-def pinned_role(project, tmp_path, *, role="worker_1", terminal="t-role",
-                tab="tb9", live="tb1", **terminal_argv):
-    """One project with one role, and that role's terminal pinned in Herdr.
-
-    The terminal's own facts (`fg`, `app`, `state`…) are what the ask guards
-    read, so a test states them here instead of building a world by hand.
-    """
-    other = other_project(tmp_path / "other", {role: {
-        "name": "Worker 1", "tab_id": tab, "terminal_id": terminal,
-        "pane_id": "p9", "session_id": SESSION}})
-    seed_live(project, [live_tab("tb1", "Worker 1", terminal, cwd=str(other),
-                                 pinned=True, **terminal_argv)])
-    return other
-
-
-def memory_asks(project):
-    """The texts the fake herdr-core accepted for a terminal, in send order."""
-    return sent(project)
-
-
-def test_a_pinned_agent_is_asked_once_for_its_memory(project, tmp_path, capsys,
-                                                     state_home):
-    """S4: `--memory`, one ask through the channel `handoff run` uses, naming the
-    project."""
-    three_pinned(project, tmp_path)
-
-    assert project.module.snapshot(memory=True) == 0
-    out = capsys.readouterr().out
-
-    asks = memory_asks(project)
-    assert [address for address, _ in asks] == ["t-role"]
-    assert "asked worker_1 of other" in out
-    # Not "saved": what an agent writes cannot be verified from outside.
-    assert "saved their memory" not in out
-
-
-def test_the_ask_states_the_duty_and_the_no_file_rule(project, tmp_path, capsys,
-                                                      state_home):
-    """S4: the project is named, Engram is the destination, no file may change."""
-    three_pinned(project, tmp_path)
-
-    assert project.module.snapshot(memory=True) == 0
-    capsys.readouterr()
-
-    _address, text = memory_asks(project)[0]
-    assert "other" in text                       # the project, by name
-    assert "Engram" in text
-    assert "what this session must not lose" in text
-    assert "decisions" in text and "next steps" in text
-    assert "Change no file" in text
-    assert "keys you wrote" in text
-    # A duty, not a protocol: short enough that nothing else can be read in it.
-    assert len(text.splitlines()) <= 10
-
-
-def test_a_pinned_shell_is_not_asked_and_the_line_says_why(project, tmp_path,
-                                                           capsys, state_home):
-    """S5: a shell in the foreground is not an agent, and is never typed into."""
-    pinned_role(project, tmp_path, app=None, fg=["/usr/bin/bash"])
-
-    assert project.module.snapshot(memory=True) == 0
-    out = capsys.readouterr().out
-
-    assert memory_asks(project) == []
-    assert "t-role" in out                # the terminal is still snapshotted
-    assert "not asked: no agent in the foreground" in out
-
-
-def test_a_working_agent_is_not_asked_and_the_line_says_why(project, tmp_path,
-                                                            capsys, state_home):
-    """S4: a prompt sent into a running turn lands in the middle of somebody's edit."""
-    pinned_role(project, tmp_path, state="working")
-
-    assert project.module.snapshot(memory=True) == 0
-    out = capsys.readouterr().out
-
-    assert memory_asks(project) == []
-    assert "not asked: the agent is working" in out
-
-
-def test_ask_writes_the_snapshot_then_asks_the_agents(project, tmp_path,
-                                                      state_home):
-    """`--memory`: the snapshot as always, and only then the one agent it may type into."""
-    three_pinned(project, tmp_path)
-
-    result = run_cli(project, "snapshot", "--memory")
-
-    assert result.returncode == 0
-    assert [address for address, _ in memory_asks(project)] == ["t-role"]
-    assert "asked worker_1 of other" in result.stdout
-    assert "no agent was asked to write its memory" not in result.stdout
-    entries = snapshot_on_disk(state_home)["entries"]
-    assert [entry["address"] for entry in entries] == [
-        "t-role", "t-notes", "t-unrecorded"]
-
-
-def test_snapshot_without_ask_writes_the_snapshot_and_types_into_no_terminal(
-        project, tmp_path, state_home):
-    """The default: the record only. Writing into a live terminal is never implicit."""
+def test_snapshot_writes_the_file_and_types_into_no_terminal(project, tmp_path,
+                                                             state_home):
+    """S3: the record only. Asking a live agent is `torcha memory`, not this."""
     three_pinned(project, tmp_path)
 
     result = run_cli(project, "snapshot")
 
     assert result.returncode == 0
-    assert memory_asks(project) == []
+    assert sent(project) == []
     # Not one `hc send`, not even a guarded one: nobody was asked at all.
     assert [call for call in project.read_state()["hc_calls"]
             if call[:1] == ["send"]] == []
-    assert "asked worker_1 of other" not in result.stdout
     assert "3 pinned terminal(s) written to" in result.stdout
-    assert result.stdout.count("no agent was asked to write its memory") == 1
     entries = snapshot_on_disk(state_home)["entries"]
     assert [entry["address"] for entry in entries] == [
         "t-role", "t-notes", "t-unrecorded"]
 
 
-def test_ask_is_no_longer_an_option(project, tmp_path, state_home):
-    """The flag is named for what it does: it asks the agents to write memory.
+def test_memory_is_no_longer_an_option(project, tmp_path, state_home):
+    """S3: no alias and no grace period — the parser refuses it, exit 2.
 
-    `--ask` said who was addressed but not what for, and the human asked for
-    `--memory` instead. The old spelling exits 2 rather than being silently
-    ignored, the same way `--no-memory` did before it.
+    The flag asked the pinned agents of torcha projects for their memory, which
+    is a verb now: `torcha memory`. Nothing is read, written or sent under the
+    old spelling, and the parser refuses the word before `--project` is applied.
+    """
+    three_pinned(project, tmp_path)
+
+    result = run_cli(project, "snapshot", "--memory")
+
+    assert result.returncode == 2
+    assert "--memory" in result.stderr
+    assert not (state_home / "torcha" / "snapshot.json").exists()
+    assert sent(project) == []
+
+
+def test_ask_is_no_longer_an_option(project, tmp_path, state_home):
+    """The first spelling of the flag, retired long before the flag itself.
+
+    `--ask` said who was addressed but not what for, and `--memory` replaced it;
+    `--memory` is a verb of its own now, so none of the three is a flag of
+    `snapshot` any more. It exits 2 rather than being silently ignored.
     """
     three_pinned(project, tmp_path)
 
@@ -5666,7 +5589,8 @@ def test_ask_is_no_longer_an_option(project, tmp_path, state_home):
 
 
 def test_no_memory_is_no_longer_an_option(project, tmp_path, state_home):
-    """The flag that used to make asking opt-out is gone; `--memory` replaced it."""
+    """The flag that used to make asking opt-out: `--ask` replaced it, then
+    `--memory`, and asking is `torcha memory` now."""
     three_pinned(project, tmp_path)
 
     result = run_cli(project, "snapshot", "--no-memory")
@@ -5674,55 +5598,6 @@ def test_no_memory_is_no_longer_an_option(project, tmp_path, state_home):
     assert result.returncode == 2
     assert "--no-memory" in result.stderr
     assert not (state_home / "torcha" / "snapshot.json").exists()
-
-
-def test_a_failed_send_is_reported_and_the_rest_are_still_asked(project, tmp_path,
-                                                                state_home):
-    """One unreachable agent does not stop the others, and the run exits 1."""
-    other = other_project(tmp_path / "other", {
-        "worker_1": {"name": "Worker 1", "tab_id": "tb8", "terminal_id": "t-one",
-                     "pane_id": "p8", "session_id": SESSION},
-        "worker_2": {"name": "Worker 2", "tab_id": "tb9", "terminal_id": "t-two",
-                     "pane_id": "p9", "session_id": SESSION}})
-    seed_live(project, [
-        live_tab("tb1", "Worker 1", "t-one", cwd=str(other), pinned=True),
-        live_tab("tb2", "Worker 2", "t-two", cwd=str(other), pinned=True)])
-    project.state.write_text(json.dumps({
-        **project.read_state(), "hc_send_fails_for": ["t-one"]}))
-
-    result = run_cli(project, "snapshot", "--memory")
-
-    assert result.returncode == 1
-    assert [address for address, _ in memory_asks(project)] == ["t-two"]
-    assert "herdr-core did not accept the send" in result.stdout
-    assert "asked worker_2 of other" in result.stdout
-
-
-def test_the_snapshot_is_written_even_when_every_ask_fails(project, tmp_path,
-                                                           state_home):
-    """The snapshot comes first, so a core that refuses every send costs no record."""
-    three_pinned(project, tmp_path)
-    project.state.write_text(json.dumps({
-        **project.read_state(), "hc_send_fails": True}))
-
-    result = run_cli(project, "snapshot", "--memory")
-
-    assert result.returncode == 1
-    entries = snapshot_on_disk(state_home)["entries"]
-    assert [entry["address"] for entry in entries] == [
-        "t-role", "t-notes", "t-unrecorded"]
-
-
-def test_an_agent_that_cannot_be_read_is_not_asked(project, tmp_path, capsys,
-                                                   state_home):
-    """No foreground is a missing verdict, not the permission to type anyway."""
-    pinned_role(project, tmp_path, fg=[])
-
-    assert project.module.snapshot(memory=True) == 0
-    out = capsys.readouterr().out
-
-    assert memory_asks(project) == []
-    assert "not asked: the foreground process could not be read" in out
 
 
 # --- restore ----------------------------------------------------------------
