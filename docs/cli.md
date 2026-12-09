@@ -624,7 +624,7 @@ recreating a role's tab when its terminal has no agent, and never typing a
 command string into a shell.
 
 ```text
-usage: torcha start [-h] [--project PATH] [--replace] [role]
+usage: torcha start [-h] [--project PATH] [--replace] [--verbose] [role]
 ```
 
 ### Arguments and options
@@ -634,6 +634,40 @@ usage: torcha start [-h] [--project PATH] [--replace] [role]
 | `--project` | `--project PATH`, the project directory to act on; the current one by default. Shared by every command (see above). |
 | `role` | Start only this role. Optional: without it every registered role is visited. A role that is not in the registry is a failure, exit 1. |
 | `--replace` | Replace a role's tab and open it again on the session the registry recorded. Two situations reach it: a tab or terminal that no longer exists, and a tab whose foreground runs a Pi that is not the role's recorded session. Without it both are reported as failures naming the flag, and nothing is closed or created. |
+| `--verbose` | Print the engine's trace and the lines instead of drawing the view: one `[torcha] Running: herdr-app …` line per Herdr call on stderr, and one `[torcha] Waiting for Pi to start: N/M` per poll of a wait on stdout. The trace and the live view cannot share one terminal — a trace line landing in the middle of a redraw desynchronises the frame — so the flag trades the drawing for the detail it hides. `start` is the only command that takes it, because it is the only command that draws; every other command prints its trace as it always did. |
+
+### What a terminal gets, and what a pipe gets
+
+In a terminal the command draws the team instead of narrating the engine. One
+row per role that this run visits — the status glyph, the role's key, its name
+and what it is doing now — under a `torcha start · <project>` header, redrawn
+where the last frame was so the list fills in as the run moves:
+
+```text
+torcha start · torcha
+◐ orchestrator  Orquestador  waiting for Pi · 3s
+✓ worker_1      Worker 1     reopened · resumed 11111111
+✓ worker_2      Worker 2     already running
+✗ worker_3      Worker 3     failed: the tab or the terminal no longer exist…
+the team: 1 started, 1 already running, 1 with problems
+```
+
+The states are `pending`, `waiting for Pi · Ns`, `already running`,
+`reopened · resumed <session>`, `reopened · new session` and
+`failed: <reason>`. The glyphs are one family — `○` pending, `◐` waiting,
+`✓` done, `✗` failed — and every state carries its word as well as its glyph
+and its colour, so nothing is lost on a terminal that shows no colour. A line
+wider than the terminal is cut with `…`, and the frame ends with the count.
+
+Without a terminal — a pipe, a `tee`, a CI log — the view is not drawn at all,
+and the run prints exactly what it printed before the view existed: one
+`[torcha] <key>: …` line per role it settled, the count, and the engine's trace
+on stderr. No header, no glyph, no cursor escape.
+
+`--verbose` asks for that same shape in a terminal: the trace and the lines, and
+no frame. Nothing has to be remembered or turned off for the other direction —
+the view is drawn when stdout is a terminal, the flag is absent, and that is all
+`start` asks.
 
 A role whose conversation must be replaced is relieved with
 `torcha handoff run <role> --swap`: that is the only command that mints a
@@ -670,7 +704,10 @@ executable alone decides for it and the tab is skipped as already running.
 
 ### After the run
 
-A run that started at least one role ends by positioning the window. The tab the
+The run's last line is the count, and it names its subject: `the team: 5 started,
+0 already running, 0 with problems` when no role was named, and
+`role '<key>': …` when one was. A run that started at least one role ends by
+positioning the window. The tab the
 command runs in is moved to the last position — `This tab parked at position N.`
 — and the focus is put on the first tab of the space with `space.select`
 followed by `tab.select`: whatever sits at position one, which is often a role
@@ -696,7 +733,7 @@ exit code: the roles are already started by then.
 | Code | Meaning |
 | --- | --- |
 | 0 | No role reported a problem. A role already running the session the registry recorded is counted as skipped, and skipping is not a failure. |
-| 1 | At least one role failed: a tab or terminal missing without `--replace`, a tab whose foreground runs a different Pi session than the recorded one (reported and left alone, never closed without `--replace`), a terminal that is not a shell, a bootstrap file that does not hold the mode recorded for the role (or, with no record, the configured one), a tab that could not be created, an agent that did not appear in time, a role that is not in the registry, a space the registry names but Herdr no longer has, or a live workspace that could not be read at all. |
+| 1 | At least one role failed: a tab or terminal missing without `--replace`, a tab whose foreground runs a different Pi session than the recorded one (reported and left alone, never closed without `--replace`), a terminal that is not a shell, a bootstrap file that does not hold the mode recorded for the role (or, with no record, the configured one), a tab that could not be created, an agent that did not appear in time, a role that is not in the registry, a registry that holds no role at all (nothing was adopted: the run says to run `torcha init`, rather than counting zero of nothing), a space the registry names but Herdr no longer has, or a live workspace that could not be read at all. |
 | 2 | Usage error. |
 
 ## `torcha snapshot`

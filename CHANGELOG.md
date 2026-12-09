@@ -3,6 +3,39 @@
 Notable changes to torcha. The format follows Keep a Changelog and the project
 uses semantic versioning.
 
+## [Unreleased]
+
+### Added
+
+- `torcha start` in a terminal draws the team instead of narrating the engine: a
+  `torcha start · <project>` header, one row per role it visits — status glyph,
+  key, name and what the role is doing now (`pending`, `waiting for Pi · 4s`,
+  `already running`, `reopened · resumed <session>`, `failed: …`) — rewritten
+  where the last frame was, and the count with its subject as the last line. One
+  glyph family, colour as a role and never alone, a `…` cut when the terminal is
+  narrower than the sentence, and the reason a role failed written whole after
+  the frame closes, where it cannot desynchronise the drawing.
+- `--verbose` on `start` asks for that detail back: the engine's trace and the
+  per-role lines, in a terminal too, and no frame. The trace and the view cannot
+  share one terminal, so the flag chooses between them.
+
+### Fixed
+
+- `torcha start` with no role says so: its `--help` line read "Start only this
+  role", while a bare run visits every role the registry knows. The summary line
+  names its subject too — `the team: 5 started, 0 already running, 0 with
+  problems`, or `role '<key>': …` when one role was asked for.
+- `torcha start` on a project whose registry holds no role is a refusal with a
+  way out. It used to print `0 started, 0 already running, 0 with problems` and
+  exit 0, or blame the space for a registry that holds nothing; now it says to
+  run `torcha init` and exits 1. A count of zero reads as success, and nothing
+  had been adopted.
+- Several role tabs holding nothing but a shell come back in one bare `torcha
+  start`: each tab is closed and reopened on the session its registry entry
+  records, with no flag. That behaviour was correct and measured in the field on
+  five roles, but no test held it, so a single-role run was the only shape the
+  suite knew.
+
 ## [0.7.0] - 2026-12-09
 
 ### Added

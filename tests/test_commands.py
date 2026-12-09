@@ -12,6 +12,7 @@ they all share lives in `tests/support.py` and `tests/conftest.py`.
 
 from __future__ import annotations
 
+import io
 import json
 import os
 import re
@@ -1205,6 +1206,260 @@ def test_start_refuses_to_type_into_something_that_is_not_a_shell(project):
     assert project.module.start(timeout=0.5, interval=0.01) == 1
     assert "hc_sent" not in project.read_state()
     assert project.options_for("tab.close") == []      # no se cierra a ciegas
+
+
+def test_one_start_brings_back_every_shell_tab_of_the_team(project, capsys):
+    """Several role tabs in a shell come back in ONE run, not one run per role.
+
+    This is the shape a workspace has after a restart: every named tab is there,
+    none of them has an agent. The run visits every registered role, closes the
+    tab that only holds a shell and opens it again on the session the registry
+    recorded, with no flag at all. Measured in the field on five roles; pinned
+    here on three so the answer stops depending on a measurement.
+    """
+    roles = [("orchestrator", "Orquestador", "tb1", "t1", "sess-one"),
+             ("revisor", "Revisor", "tb2", "t2", "sess-two"),
+             ("auditor", "Auditor Senior", "tb3", "t3", "sess-three")]
+    (project.root / ".torcha/agents.json").write_text(json.dumps({
+        "pi": {"executable": "pi", "bootstrap": "greet"},
+        "tabs": [{"key": key, "name": name, "role": "A role.",
+                  "instructions": ""}
+                 for key, name, _tab, _term, _sess in roles]}))
+    write_registry(project, tabs={
+        key: {"name": name, "tab_id": tab, "terminal_id": term,
+              "pane_id": "p" + term, "app": None, "pid": None,
+              "session_id": sess}
+        for key, name, tab, term, sess in roles})
+    for key, *_rest in roles:
+        seed_bootstrap_file(project, key)
+    seed_live(project, [live_tab(tab, name, term, app=None)
+                        for _key, name, tab, term, _sess in roles])
+
+    assert project.module.start(timeout=2.0, interval=0.01) == 0
+
+    captured = capsys.readouterr()
+    for _key, _name, _tab, _term, sess in roles:
+        assert f"resumed ({sess})" in captured.out
+    assert "the team: 3 started, 0 already running, 0 with problems" \
+        in captured.out
+    # El rastro `Running:` va a stderr en toda tirada que hable con Herdr; lo que
+    # no puede aparecer es una negativa.
+    assert "ERROR:" not in captured.err
+
+
+def test_start_with_nothing_adopted_names_the_command_that_does_it(project,
+                                                                  capsys):
+    """An empty registry is a refusal with a way out, never a silent zero.
+
+    `start` answered `0 started, 0 already running, 0 with problems` and exited
+    0 on a project whose team was never adopted, and when the registry named a
+    space Herdr no longer had it blamed the space for a registry that holds
+    nothing. Silence reads as success: the registry question comes first.
+    """
+    write_registry(project, tabs={}, space="sp-ghost")
+
+    assert project.module.start(timeout=0.2, interval=0.01) == 1
+
+    err = capsys.readouterr().err
+    assert "run 'torcha init' to adopt the team" in err
+    assert "Nothing was started" in err
+    assert "no longer exists" not in err
+
+
+def test_a_single_role_run_counts_that_role_and_not_the_team(project, capsys):
+    """The summary names its subject: the team, or the one role that was asked."""
+    start_registry(project)
+    seed_bootstrap_file(project)
+    seed_live(project, [live_tab("tb1", "Orquestador", "t1", app=None)])
+
+    assert project.module.start(role="orchestrator", timeout=1.0,
+                                interval=0.01) == 0
+
+    assert "role 'orchestrator': 1 started" in capsys.readouterr().out
+
+
+ANSI = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
+
+
+class Terminal(io.StringIO):
+    """The stdout of a run in a terminal: `isatty` is the whole difference."""
+
+    def isatty(self) -> bool:
+        return True
+
+
+def test_a_terminal_run_shows_the_team_view_and_not_the_engine_trace(
+        project, monkeypatch):
+    """S1/S2: a terminal gets the roster in place, and Herdr's trace is opt-in.
+
+    The run finds the role's tab holding nothing but a shell and brings it back
+    on the session the registry recorded, so the view has to show the row going
+    from pending to reopened. Neither `Running: herdr-app …` nor a wait poll may
+    reach that stream: they are `--verbose`'s.
+    """
+    start_registry(project)
+    seed_bootstrap_file(project)
+    seed_live(project, [live_tab("tb1", "Orquestador", "t1", app=None)])
+    terminal = Terminal()
+    monkeypatch.setattr(sys, "stdout", terminal)
+
+    assert project.module.start(timeout=0.5, interval=0.01) == 0
+
+    drawn = ANSI.sub("", terminal.getvalue())
+    assert drawn.splitlines()[0] == "torcha start · proj"
+    assert "○ orchestrator  Orquestador  pending" in drawn
+    assert ("✓ orchestrator  Orquestador  reopened · resumed 11111111"
+            in drawn)
+    assert ("the team: 1 started, 0 already running, 0 with problems"
+            in drawn)
+    assert "Running: herdr-app" not in drawn
+    assert "Waiting for Pi to start" not in drawn
+
+
+def test_a_failed_row_writes_its_whole_reason_after_the_frame(project, monkeypatch,
+                                                             capsys):
+    """The row says which role failed; the sentence that says how to fix it follows.
+
+    A `failed:` row cuts its reason with `…` at 80 columns, and a note in the
+    middle of a redraw would desynchronise the frame — so the reason is written
+    once the frame is closed, whole, instead of never.
+    """
+    start_registry(project)
+    seed_bootstrap_file(project)
+    seed_live(project, [live_tab("tb1", "Orquestador", "t1", app=None, pid=77)])
+    state = project.read_state()
+    state["spaces"][0]["tabs"][0]["terminals"][0]["fg_argv"] = ["vim"]
+    project.state.write_text(json.dumps(state))
+    terminal = Terminal()
+    monkeypatch.setattr(sys, "stdout", terminal)
+
+    assert project.module.start(timeout=0.5, interval=0.01) == 1
+
+    assert "✗ orchestrator" in ANSI.sub("", terminal.getvalue())
+    assert ("orchestrator: the terminal is not a shell; nothing is sent blindly"
+            in capsys.readouterr().err)
+
+
+def test_a_pipe_gets_exactly_the_lines_the_run_printed_before(project, capsys):
+    """S3: no terminal means today's lines, byte for byte, and no escape.
+
+    Two roles that already run the session the registry recorded: the run has
+    nothing to do, so this is the whole of its stdout. The lines are the ones
+    the command printed before the view existed -- one per role, then the count
+    -- and no header, no glyph and no cursor escape is added to them.
+    """
+    write_registry(project, tabs={
+        "orchestrator": {"name": "Orquestador", "tab_id": "tb1",
+                         "terminal_id": "t1", "pane_id": "p1", "app": "pi",
+                         "pid": 500, "session_id": SESSION},
+        "worker_1": {"name": "Worker 1", "tab_id": "tb2",
+                     "terminal_id": "t2", "pane_id": "p2", "app": "pi",
+                     "pid": 501,
+                     "session_id": "22222222-2222-4222-8222-222222222222"},
+    })
+    seed_live(project, [
+        live_tab("tb1", "Orquestador", "t1", pid=500, session=SESSION),
+        live_tab("tb2", "Worker 1", "t2", pid=501,
+                 session="22222222-2222-4222-8222-222222222222")])
+
+    assert project.module.start(timeout=0.2, interval=0.01) == 0
+
+    captured = capsys.readouterr()
+    assert captured.out == (
+        "[torcha] orchestrator: already running\n"
+        "[torcha] worker_1: already running\n"
+        "[torcha] the team: 0 started, 2 already running, 0 with problems\n")
+    assert "\x1b" not in captured.out
+
+
+def test_a_pipe_keeps_the_engine_trace_it_always_printed(project, capsys):
+    """S3: without a terminal the trace is still there, and where it always was.
+
+    `start` is the only command whose stream the view replaces, and only while it
+    is drawing: a pipe sees one `Running: herdr-app …` per call on stderr and one
+    `Waiting for Pi to start: …` per poll on stdout, exactly as before.
+    """
+    start_registry(project)
+    seed_bootstrap_file(project)
+    seed_live(project, [live_tab("tb1", "Orquestador", "t1", app=None)])
+
+    assert project.module.start(timeout=0.5, interval=0.01) == 0
+
+    captured = capsys.readouterr()
+    assert "[torcha] Running: herdr-app ls" in captured.err
+    assert "[torcha] orchestrator: resumed (11111111-1111-4111-8111-" \
+        "111111111111), pid=" in captured.out
+    assert "\x1b" not in captured.out
+
+
+def test_verbose_trades_the_view_for_the_lines_and_the_trace(project, monkeypatch,
+                                                            capsys):
+    """`--verbose` in a terminal: the trace and the lines, and no frame at all.
+
+    The two outputs cannot share a terminal -- a `Running: …` line landing in the
+    middle of a redraw desynchronises the geometry -- so asking for the detail is
+    asking for the shape the command had before the view existed.
+    """
+    start_registry(project)
+    seed_bootstrap_file(project)
+    seed_live(project, [live_tab("tb1", "Orquestador", "t1", app=None)])
+    terminal = Terminal()
+    monkeypatch.setattr(sys, "stdout", terminal)
+
+    assert project.module.start(timeout=0.5, interval=0.01, verbose=True) == 0
+
+    out = terminal.getvalue()
+    assert "[torcha] Running: herdr-app ls" in capsys.readouterr().err
+    assert "\x1b" not in out
+    assert "[torcha] orchestrator: " in out      # la línea, no una fila
+
+
+def test_the_quiet_switch_is_one_run_and_not_the_process(project, monkeypatch,
+                                                       capsys):
+    """The silence belongs to the frame: the next run gets its trace back."""
+    start_registry(project)
+    seed_bootstrap_file(project)
+    seed_live(project, [live_tab("tb1", "Orquestador", "t1", app=None)])
+
+    assert project.module.start(timeout=0.5, interval=0.01) == 0   # pipe
+    assert "[torcha] Running: herdr-app" in capsys.readouterr().err
+
+    monkeypatch.setattr(sys, "stdout", Terminal())
+    assert project.module.start(timeout=0.5, interval=0.01) == 0   # terminal
+    assert "[torcha] Running: herdr-app" not in capsys.readouterr().err
+
+    pipe = io.StringIO()                # otra vez sin TTY, y sin ruido real
+    monkeypatch.setattr(sys, "stdout", pipe)
+    assert project.module.start(timeout=0.5, interval=0.01) == 0   # pipe again
+    assert "[torcha] Running: herdr-app" in capsys.readouterr().err
+    assert "[torcha] the team:" in pipe.getvalue()
+
+
+def test_the_cli_wires_verbose_to_the_run(project):
+    """The flag is on `start`'s parser and reaches the command, one way only."""
+    start_registry(project)
+    seed_bootstrap_file(project)
+    seed_live(project, [live_tab("tb1", "Orquestador", "t1", app=None)])
+
+    verbose = run_cli(project, "start", "--verbose")
+    assert verbose.returncode == 0, verbose.stderr
+    assert "[torcha] Running: herdr-app ls" in verbose.stderr
+    assert "\x1b" not in verbose.stdout          # un pipe no recibe la vista
+
+
+def test_a_piped_cli_run_keeps_the_trace_and_gets_no_frame(project):
+    """A pipe is not a terminal: the driver reads the lines it always read."""
+    start_registry(project)
+    seed_bootstrap_file(project)
+    seed_live(project, [live_tab("tb1", "Orquestador", "t1", app=None)])
+
+    result = run_cli(project, "start")
+
+    assert result.returncode == 0, result.stderr
+    assert "Running: herdr-app" in result.stderr
+    assert "\x1b" not in result.stdout
+    assert ("the team: 1 started, 0 already running, 0 with problems"
+            in result.stdout)
 
 
 def test_start_reads_the_pid_of_the_terminal_it_created(project):

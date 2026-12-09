@@ -17,6 +17,10 @@ purpose.
 
 from __future__ import annotations
 
+import sys
+from functools import partial
+
+from .. import project
 from ..bootstrap import BOOTSTRAP_DISABLED_REFUSAL
 from ..config import load_config
 from ..errors import TorchaError
@@ -24,9 +28,21 @@ from ..herdr import (OpeningFailure, get_spaces, open_role_tab,
                      parse_json_output, run_app, space_id, tab_id, tab_name,
                      tabs_of, terminal_pid, wait_for_agent)
 from ..live import own_tab
-from ..output import log, note
+from ..output import log, note, set_quiet
 from ..registry import load_registry, save_registry
 from ..team import Snapshot, launch_plan, session_changed
+from ..view import TeamView
+
+
+def _reopened(plan) -> str:
+    """The row a launched role shows: the session it came back on, eight chars.
+
+    The same two facts the line it replaces names -- resumed, or a new session
+    because the registry recorded none -- in the shape a row has room for.
+    """
+    if not plan.resumed:
+        return "reopened · new session"
+    return f"reopened · resumed {str(plan.session_id)[:8]}"
 
 
 def _park_and_focus(wanted: str | None, entries: dict) -> None:
@@ -112,7 +128,30 @@ def _find_terminal(space: dict, tab_id_value: str | None,
 
 
 def start(role: str | None = None, timeout: float = 60.0,
-          interval: float = 1.0, replace: bool = False) -> int:
+          interval: float = 1.0, replace: bool = False,
+          verbose: bool = False) -> int:
+    """`start`, deciding who draws: the view, or the lines that came before it.
+
+    A terminal gets the live view, and only then is the engine's trace silenced,
+    because a `Running: herdr-app …` line in the middle of a redraw makes a mess
+    of both. A pipe -- and a terminal that asked for `--verbose` -- gets the lines
+    and the trace, exactly what this command printed before the view existed.
+
+    The switch is a property of one run and not of the process: it lives in
+    `output` because `herdr.run_app` and `herdr.wait_for_apps` consult it, and it
+    is cleared on the way out so a long-lived process does not inherit it.
+    """
+    live = not verbose and sys.stdout.isatty()
+    set_quiet(live)
+    try:
+        return _start(role=role, timeout=timeout, interval=interval,
+                      replace=replace, live=live)
+    finally:
+        set_quiet(False)
+
+
+def _start(role: str | None, timeout: float, interval: float,
+           replace: bool, live: bool) -> int:
     registry = load_registry()
     config = load_config()
     data = parse_json_output(run_app(["ls"]), "herdr-app ls")
@@ -131,12 +170,21 @@ def start(role: str | None = None, timeout: float = 60.0,
     foregrounds = snapshot.foregrounds
 
     wanted = (registry.get("herdr") or {}).get("space_id")
+    # Sin roles no hay equipo que reconciliar, y el silencio de un recuento a
+    # cero se lee como éxito: quien llega aquí con el registro vacío no ha
+    # adoptado nada todavía, y el verbo que lo hace es `init`. Se dice antes de
+    # mirar el space, porque en ese estado el space tampoco está y el mensaje del
+    # space mandaría a arreglar lo que no es el problema.
+    entries = (registry.get("herdr") or {}).get("tabs") or {}
+    if not entries:
+        note("The registry has no role: run 'torcha init' to adopt the team. "
+             "Nothing was started.")
+        return 1
     space = next((s for s in spaces if space_id(s) == wanted), None)
     if space is None:
         note(f"The space {wanted!r} in the registry no longer exists.")
         return 1
 
-    entries = (registry.get("herdr") or {}).get("tabs") or {}
     # Ids que ya existían antes de crear nada: la tab nueva es la que aparece con
     # ese nombre y no está en este conjunto.
     known_ids = {tab_id(tab) for tab in tabs_of(space) if tab_id(tab)}
@@ -145,6 +193,16 @@ def start(role: str | None = None, timeout: float = 60.0,
         note(f"There is no role {role!r} in the registry.")
         return 1
 
+    # La vista se abre con el equipo que esta pasada va a visitar, y solo en un
+    # terminal: sin TTY no dibuja nada y cada llamada de abajo es la línea de
+    # siempre. El sujeto del recuento se decide aquí porque las filas también.
+    subject = "the team" if role is None else f"role {role!r}"
+    view = TeamView(project.PROJECT_NAME,
+                    [(key, entry.get("name") or key)
+                     for key, entry in entries.items()
+                     if role is None or key == role],
+                    subject=subject, live=live)
+
     started = skipped = failed = 0
     for key, entry in entries.items():
         if role is not None and key != role:
@@ -152,13 +210,13 @@ def start(role: str | None = None, timeout: float = 60.0,
 
         terminal = entry.get("terminal_id")
         if not terminal:
-            note(f"{key}: the registry has no terminal; run 'torcha init'.")
+            view.fail(key, "the registry has no terminal; run 'torcha init'.")
             failed += 1
             continue
         if _find_terminal(space, entry.get("tab_id"), terminal) is None:
             if not replace:
-                note(f"{key}: the tab or the terminal no longer exist "
-                     "(use --replace to bring it back).")
+                view.fail(key, "the tab or the terminal no longer exist "
+                               "(use --replace to bring it back).")
                 failed += 1
                 continue
             # El plan decide la sesión y el argv, y se pide solo donde su
@@ -167,21 +225,21 @@ def start(role: str | None = None, timeout: float = 60.0,
             # reemplazar una tab cuyo agente se fue.
             plan = launch_plan(key, config, snapshot)
             if plan.stale is not None:
-                note(f"{key}: {plan.stale}; run 'torcha init' to reconcile it. "
-                     "Nothing was launched.")
+                view.fail(key, f"{plan.stale}; run 'torcha init' to reconcile "
+                               "it. Nothing was launched.")
                 failed += 1
                 continue
             if plan.argv is None:
                 # Con `bootstrap: none` no hay argv, y una tab sin uno es un
                 # shell vacío que `wait_for_agent` solo puede reportar como un
                 # agente que nunca apareció.
-                note(f"{key}: {BOOTSTRAP_DISABLED_REFUSAL}.")
+                view.fail(key, f"{BOOTSTRAP_DISABLED_REFUSAL}.")
                 failed += 1
                 continue
             rebuilt = open_role_tab(entry.get("name") or key, wanted,
                                     plan.argv, known_ids=known_ids, label=key)
             if rebuilt.failure is not None:
-                note(f"{key}: the tab could not be recreated.")
+                view.fail(key, "the tab could not be recreated.")
                 failed += 1
                 continue
             entry.update({"tab_id": rebuilt.tab_id,
@@ -189,20 +247,23 @@ def start(role: str | None = None, timeout: float = 60.0,
                           "pane_id": rebuilt.pane_id,
                           "session_id": plan.session_id})
             terminal = rebuilt.terminal_id
-            if not wait_for_agent(terminal, executable, timeout, interval):
-                note(f"{key}: the tab was recreated but the agent did not appear.")
+            if not wait_for_agent(terminal, executable, timeout, interval,
+                                  progress=partial(view.waiting, key)):
+                view.fail(key, "the tab was recreated but the agent did not "
+                               "appear.")
                 failed += 1
                 save_registry(registry)
                 continue
             entry.update({"pid": terminal_pid(terminal)})
             save_registry(registry)
-            log(f"{key}: tab recreated ({rebuilt.tab_id}), "
-                f"{'session resumed' if plan.resumed else 'new session'}")
+            session = "session resumed" if plan.resumed else "new session"
+            view.done(key, _reopened(plan),
+                      line=f"tab recreated ({rebuilt.tab_id}), {session}")
             started += 1
             continue
         changed = session_changed(entry, foregrounds, terminal)
         if changed is None and foregrounds.runs_agent(terminal):
-            log(f"{key}: already running")
+            view.done(key, "already running", outcome="skipped")
             skipped += 1
             continue
         # A tab can hold a Pi that is not this role: a `pi` started by hand
@@ -213,12 +274,14 @@ def start(role: str | None = None, timeout: float = 60.0,
         # only then is the tab replaced.
         if changed is not None:
             if not replace:
-                note(f"{key}: {changed}; the tab is left alone. Run "
-                     f"'torcha start {key} --replace' to bring the role back.")
+                view.fail(key, f"{changed}; the tab is left alone. Run "
+                               f"'torcha start {key} --replace' to bring the "
+                               "role back.")
                 failed += 1
                 continue
         elif not foregrounds.is_shell(terminal):
-            note(f"{key}: the terminal is not a shell; nothing is sent blindly.")
+            view.fail(key, "the terminal is not a shell; nothing is sent "
+                           "blindly.")
             failed += 1
             continue
 
@@ -226,18 +289,19 @@ def start(role: str | None = None, timeout: float = 60.0,
         # `handoff` tienen que contestar lo mismo sobre una sesión.
         plan = launch_plan(key, config, snapshot)
         if plan.argv is None:
-            note(f"{key}: {BOOTSTRAP_DISABLED_REFUSAL}.")
+            view.skip(key, f"skipped · {BOOTSTRAP_DISABLED_REFUSAL}.",
+                      line=f"{BOOTSTRAP_DISABLED_REFUSAL}.")
             skipped += 1
             continue
         if plan.stale is not None:
             # Antes de cerrar la tab: una tab cerrada no se recupera sola.
-            note(f"{key}: {plan.stale}; run 'torcha init' to reconcile it. "
-                 "Nothing was launched.")
+            view.fail(key, f"{plan.stale}; run 'torcha init' to reconcile it. "
+                           "Nothing was launched.")
             failed += 1
             continue
         previous_tab = entry.get("tab_id")
         if not previous_tab:
-            note(f"{key}: the registry has no tab; run 'torcha init'.")
+            view.fail(key, "the registry has no tab; run 'torcha init'.")
             failed += 1
             continue
 
@@ -247,7 +311,8 @@ def start(role: str | None = None, timeout: float = 60.0,
                                 previous_tab=previous_tab,
                                 known_ids=known_ids, label=key)
         if rebuilt.failure == OpeningFailure.CLOSE:
-            note(f"{key}: could not close tab {previous_tab}: {rebuilt.reason}")
+            view.fail(key, f"could not close tab {previous_tab}: "
+                           f"{rebuilt.reason}")
             failed += 1
             continue
         if rebuilt.failure is not None:
@@ -256,7 +321,8 @@ def start(role: str | None = None, timeout: float = 60.0,
             entry.update({"tab_id": None, "terminal_id": None, "pane_id": None,
                           "pid": None, "session_id": None})
             save_registry(registry)
-            note(f"{key}: the tab was closed and the new one could not be created.")
+            view.fail(key, "the tab was closed and the new one could not be "
+                           "created.")
             failed += 1
             continue
         entry.update({"tab_id": rebuilt.tab_id,
@@ -265,20 +331,28 @@ def start(role: str | None = None, timeout: float = 60.0,
                       "session_id": plan.session_id})
         terminal = rebuilt.terminal_id
 
-        if not wait_for_agent(terminal, executable, timeout, interval):
-            note(f"{key}: the tab was recreated but the agent did not appear "
-                 f"in {timeout:g}s.")
+        if not wait_for_agent(terminal, executable, timeout, interval,
+                              progress=partial(view.waiting, key)):
+            view.fail(key, "the tab was recreated but the agent did not appear "
+                           f"in {timeout:g}s.")
             failed += 1
             save_registry(registry)
             continue
 
         entry.update({"pid": terminal_pid(terminal)})
         save_registry(registry)
-        log(f"{key}: {'resumed' if plan.resumed else 'new session'} "
-            f"({plan.session_id}), pid={entry['pid']}")
+        launched = "resumed" if plan.resumed else "new session"
+        view.done(key, _reopened(plan),
+                  line=f"{launched} ({plan.session_id}), pid={entry['pid']}")
         started += 1
 
-    log(f"{started} started, {skipped} already running, {failed} with problems")
+    view.close(f"{subject}: {started} started, {skipped} already running, "
+               f"{failed} with problems")
+    if live:
+        # Una fila corta su motivo con `…`, así que la frase que dice cómo volver
+        # se escribe aquí, cuando el fotograma ya no se redibuja.
+        for key, reason in view.failures:
+            note(f"{key}: {reason}")
     if started:
         _park_and_focus(wanted, entries)
     return 1 if failed else 0

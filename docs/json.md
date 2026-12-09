@@ -57,23 +57,27 @@ written by one `print(json.dumps(payload, indent=2, ensure_ascii=False))`, so it
 is UTF-8, indented by two spaces and terminated by a newline: parsing all of
 stdout is the intended use.
 
-stderr is **not** a quiet error channel. On every run that talks to Herdr it
-carries one `[torcha] Running: herdr-app …` line per invocation, plus any note
-the command had for a human (`[torcha] ` prefix, from `note()`) and, on a caught
-failure or a refusal, `[torcha] ERROR: <reason>` (from `error()`). Under
-`--json`, `init` sends
-its whole narration of what it did to stderr as well. Do not treat a non-empty
-stderr as a failure; the exit code is the verdict.
+stderr is **not** a quiet error channel. It carries any note the command had for
+a human (`[torcha] ` prefix, from `note()`) and, on a caught failure or a
+refusal, `[torcha] ERROR: <reason>` (from `error()`). A run started with
+It also carries the engine's trace: one
+`[torcha] Running: herdr-app …` line per Herdr call and one
+`[torcha] Waiting for Pi to start: N/M` per poll of a wait. The single exception
+is `torcha start` in a terminal, where the team view is drawn on stdout instead
+of narrating the engine and the trace would desynchronise the frame; `--verbose`
+— which only `torcha start` takes — asks for the trace and the lines there
+instead of the view. Every other command, and `start` itself whenever stdout is
+not a terminal, prints the trace it always printed. Under `--json`, `init` sends
+its whole narration of what it did to stderr as well. Do not treat a non-empty stderr as a failure; the exit
+code is the verdict.
 
-Two exceptions break the "stdout holds one object" rule for `torcha init --json`
-only, both by writing to stdout with `log()` inside code shared with other
-commands:
-
-- `wait_for_apps` prints `[torcha] Waiting for Pi to start: N/M` to stdout on
-  every poll while a freshly created tab has not reported its application yet.
-  A slow `pi` start therefore prefixes the object with those lines.
-- `ensure_git_repo` prints `[torcha] Git repository initialised in <path>` to
-  stdout when it runs `git init` after the human answered the prompt.
+One exception breaks the "stdout holds one object" rule for `torcha init --json`,
+by writing to stdout with `log()` inside code shared with other commands:
+`ensure_git_repo` prints `[torcha] Git repository initialised in <path>` to
+stdout when it runs `git init` after the human answered the prompt.
+`wait_for_apps` used to prefix the object with `[torcha] Waiting for Pi to
+start: N/M` on every poll; that line is the engine's trace now — off unless a run
+asks for it, on stderr — so a slow `pi` start no longer reaches stdout at all.
 
 A consumer of `init --json` should decode the first JSON value it finds rather
 than the whole stream (`json.JSONDecoder().raw_decode` over stdout is the same

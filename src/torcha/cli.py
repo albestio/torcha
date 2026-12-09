@@ -108,12 +108,17 @@ def main() -> int:
                                     "is opened.")
         if name == "start":
             child.add_argument("role", nargs="?",
-                               help="Start only this role.")
+                               help="Start only this role. Without one, every role "
+                                    "the registry knows is brought up.")
             child.add_argument("--replace", action="store_true",
                                help="Replace the tab of a role that is not running: "
                                     "one that has been closed, or one that runs "
                                     "a Pi which is not the role's recorded "
                                     "session.")
+            child.add_argument("--verbose", action="store_true",
+                               help="Print every Herdr call and every poll of a "
+                                    "wait, the trace the live view of the team "
+                                    "replaces.")
     handoff_parser = sub.add_parser("handoff", help="Handoff documents.")
     # So `torcha handoff` alone can print its own help instead of the root's.
     parser.set_defaults(handoff_parser=handoff_parser)
@@ -200,7 +205,8 @@ def main() -> int:
     elif args.command == "start":
         def call():
             return start(role=getattr(args, "role", None),
-                         replace=getattr(args, "replace", False))
+                         replace=getattr(args, "replace", False),
+                         verbose=getattr(args, "verbose", False))
     elif args.command == "handoff" and getattr(args, "handoff_command", None) == "run":
         def call():
             return run_handoff_command(

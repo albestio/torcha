@@ -11,11 +11,11 @@ import subprocess
 import time
 from dataclasses import dataclass
 from shutil import which
-from typing import Any
+from typing import Any, Callable
 
 from . import project
 from .errors import TorchaError
-from .output import log, note
+from .output import is_quiet, log, note
 
 def run_app(args: list[str], *, allow_error: bool = False) -> str:
     command = ["herdr-app", *args]
@@ -27,7 +27,8 @@ def run_app(args: list[str], *, allow_error: bool = False) -> str:
             "Install Herdr and make sure 'herdr-app' is on PATH, then run the "
             "command again."
         )
-    note(f"Running: {' '.join(command)}")
+    if not is_quiet():
+        note(f"Running: {' '.join(command)}")
     result = subprocess.run(command, cwd=project.PROJECT_DIR, text=True,
                             capture_output=True, check=False)
     if result.returncode and not allow_error:
@@ -187,7 +188,8 @@ def agent_state(terminal: str) -> str | None:
 
 
 def wait_for_agent(terminal: str, executable: str, timeout: float = 60.0,
-                   interval: float = 1.0) -> bool:
+                   interval: float = 1.0,
+                   progress: Callable[[float], None] | None = None) -> bool:
     """Wait until the terminal's foreground is the configured agent.
 
     The same rule the verdict uses -- the executable in the terminal's
@@ -197,13 +199,21 @@ def wait_for_agent(terminal: str, executable: str, timeout: float = 60.0,
     first read for ever. Polling is a strategy, not a second truth: a caller that
     has to decide about a tab that already exists asks `team.foreground_state`
     and never this.
+
+    `progress` is told the seconds waited, once per attempt that is going to
+    wait again, and decides nothing: it is where a live view draws the role it is
+    waiting for. A caller that passes nothing gets exactly the wait this always
+    was.
     """
-    deadline = time.monotonic() + timeout
+    started = time.monotonic()
+    deadline = started + timeout
     while True:
         if argv_runs(foreground_argv(terminal), executable):
             return True
         if time.monotonic() >= deadline:
             return False
+        if progress is not None:
+            progress(time.monotonic() - started)
         time.sleep(interval)
 
 
@@ -633,7 +643,11 @@ def wait_for_apps(space: str, names: list[str], timeout: float = 20.0,
         pending = [n for n in names if not tab_app(tabs.get(n.casefold(), {}))]
         if not pending or time.monotonic() >= deadline:
             return found, pending
-        log(f"Waiting for Pi to start: {len(names) - len(pending)}/{len(names)}")
+        if not is_quiet():
+            # En stdout, como siempre: quien lo lee es un pipe, y ahí no hay
+            # vista que romper. Con la vista en pantalla esta línea se calla.
+            log(f"Waiting for Pi to start: "
+                f"{len(names) - len(pending)}/{len(names)}")
         time.sleep(interval)
 
 
