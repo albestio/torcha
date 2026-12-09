@@ -16,7 +16,6 @@ from .commands.handoff import validate as validate_handoff_command
 from .commands.init import init
 from .commands.inspect import DEFAULT_PORT
 from .commands.inspect import inspect as inspect_command
-from .commands.rename import rename
 from .commands.resume import resume
 from .commands.save import save
 from .commands.start import start
@@ -39,7 +38,6 @@ def main() -> int:
         ("check", "Check the preconditions torcha needs."),
         ("inspect", "Serve the team, its prompts and its handoffs on loopback."),
         ("start", "Start the agents that are not running."),
-        ("rename", "Rename a role's tab."),
         ("save", "Snapshot the pinned terminals outside every project."),
         ("resume", "Bring the pinned agents of the snapshot back, project by project."),
     ):
@@ -107,18 +105,16 @@ def main() -> int:
             child.add_argument("--json", action="store_true",
                                help="Print the whole model and exit: no socket "
                                     "is opened.")
-        if name == "rename":
-            child.add_argument("role", help="Role in the registry.")
-            child.add_argument("name", help="New name of the tab.")
         if name == "start":
             child.add_argument("role", nargs="?",
                                help="Start only this role.")
             child.add_argument("--fresh", action="store_true",
                                help="A new session instead of resuming the existing one.")
-            child.add_argument("--recreate", action="store_true",
-                               help="Recreate the tabs that have been closed, or "
-                                    "that run a Pi which is not the role's "
-                                    "recorded session.")
+            child.add_argument("--replace", action="store_true",
+                               help="Replace the tab of a role that is not running: "
+                                    "one that has been closed, or one that runs "
+                                    "a Pi which is not the role's recorded "
+                                    "session.")
     handoff_parser = sub.add_parser("handoff", help="Handoff documents.")
     # So `torcha handoff` alone can print its own help instead of the root's.
     parser.set_defaults(handoff_parser=handoff_parser)
@@ -195,14 +191,11 @@ def main() -> int:
         def call():
             return resume(as_json=getattr(args, "json", False),
                           dry_run=getattr(args, "dry_run", False))
-    elif args.command == "rename":
-        def call():
-            return rename(args.role, args.name)
     elif args.command == "start":
         def call():
             return start(role=getattr(args, "role", None),
                          fresh=getattr(args, "fresh", False),
-                         recreate=getattr(args, "recreate", False))
+                         replace=getattr(args, "replace", False))
     elif args.command == "handoff" and getattr(args, "handoff_command", None) == "run":
         def call():
             return run_handoff_command(

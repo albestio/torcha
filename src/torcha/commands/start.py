@@ -106,7 +106,7 @@ def _find_terminal(space: dict, tab_id_value: str | None,
 
 
 def start(role: str | None = None, fresh: bool = False, timeout: float = 60.0,
-          interval: float = 1.0, recreate: bool = False) -> int:
+          interval: float = 1.0, replace: bool = False) -> int:
     registry = load_registry()
     config = load_config()
     data = parse_json_output(run_app(["ls"]), "herdr-app ls")
@@ -150,9 +150,9 @@ def start(role: str | None = None, fresh: bool = False, timeout: float = 60.0,
             failed += 1
             continue
         if _find_terminal(space, entry.get("tab_id"), terminal) is None:
-            if not recreate:
+            if not replace:
                 note(f"{key}: the tab or the terminal no longer exist "
-                     "(use --recreate to bring it back).")
+                     "(use --replace to bring it back).")
                 failed += 1
                 continue
             # El plan decide la sesión y el argv, y se pide solo donde su
@@ -203,12 +203,12 @@ def start(role: str | None = None, fresh: bool = False, timeout: float = 60.0,
         # carries no `--session-id` at all, so "an agent runs here" is not "the
         # role runs here". Nothing is closed for that (S4): closing the tab would
         # delete a live conversation to satisfy a verdict. The run reports what it
-        # found and names the way back; `--recreate` is the explicit choice, and
+        # found and names the way back; `--replace` is the explicit choice, and
         # only then is the tab replaced.
         if changed is not None:
-            if not recreate:
+            if not replace:
                 note(f"{key}: {changed}; the tab is left alone. Run "
-                     f"'torcha start {key} --recreate' to bring the role back.")
+                     f"'torcha start {key} --replace' to bring the role back.")
                 failed += 1
                 continue
         elif not foregrounds.is_shell(terminal):

@@ -3,7 +3,7 @@
 
 """Tests for the torcha commands, `init` excepted.
 
-`status`, `start`, `handoff catch-up`, `rename`, `check` and `handoff`: each one is
+`status`, `start`, `handoff catch-up`, `check` and `handoff`: each one is
 exercised as a command,
 through what it prints, sends, writes and exits with. The files and
 formats those commands read stay in `tests/test_torcha.py`; the harness
@@ -1124,7 +1124,7 @@ def test_start_leaves_alone_a_tab_another_pi_session_occupies(project, capsys):
 
     err = capsys.readouterr().err
     assert f"the session changed: {SESSION} → {other}" in err
-    assert "torcha start orchestrator --recreate" in err
+    assert "torcha start orchestrator --replace" in err
     assert project.options_for("tab.close") == []      # la tab no se toca
     assert project.options_for("tab.new") == []
     assert registry_bytes(project) == before
@@ -1140,7 +1140,7 @@ def test_start_leaves_a_hand_started_pi_alone_and_calls_it_running(
     the human started Pi by hand and resumed the role's own session inside it, so
     the argv carries no id while the tab holds exactly the right conversation.
     With no id there is nothing to compare, so `start` does what it did before —
-    it skips the tab — and the explicit `--recreate` path stays available.
+    it skips the tab — and the explicit `--replace` path stays available.
     """
     start_registry(project, pid=500)
     seed_bootstrap_file(project)
@@ -1156,8 +1156,8 @@ def test_start_leaves_a_hand_started_pi_alone_and_calls_it_running(
     assert project.options_for("tab.new") == []
 
 
-def test_start_recreate_is_the_explicit_way_to_take_the_tab_back(project, capsys):
-    """S4: `--recreate` is the human's choice, so it still closes and reopens.
+def test_start_replace_is_the_explicit_way_to_take_the_tab_back(project, capsys):
+    """S4: `--replace` is the human's choice, so it still closes and reopens.
 
     The replacement resumes the recorded session: the tab that was holding a
     stranger comes back as the role's conversation, not as a third one.
@@ -1168,7 +1168,7 @@ def test_start_recreate_is_the_explicit_way_to_take_the_tab_back(project, capsys
     seed_live(project, [live_tab("tb1", "Orquestador", "t1", pid=777,
                                  session=other)])
 
-    assert project.module.start(timeout=0.2, interval=0.01, recreate=True) == 0
+    assert project.module.start(timeout=0.2, interval=0.01, replace=True) == 0
 
     assert [opts["id"] for opts in project.options_for("tab.close")] == ["tb1"]
     created = project.options_for("tab.new")
@@ -1219,23 +1219,23 @@ def test_start_reads_the_pid_of_the_terminal_it_created(project):
     assert recorded != 900
 
 
-def test_start_reports_a_closed_tab_and_offers_recreate(project, capsys):
+def test_start_reports_a_closed_tab_and_offers_replace(project, capsys):
     start_registry(project)
     project.state.write_text(json.dumps(
         {"spaces": [a_space_without_the_role(project)], "calls": []}))
 
     assert project.module.start(timeout=0.2, interval=0.01) == 1
-    assert "--recreate" in capsys.readouterr().err
+    assert "--replace" in capsys.readouterr().err
 
 
-def test_start_recreate_resumes_the_old_session(project, capsys):
+def test_start_replace_resumes_the_old_session(project, capsys):
     """Un cierre por error debe devolver la conversación, no empezar otra."""
     start_registry(project)
     seed_bootstrap_file(project)
     project.state.write_text(json.dumps(
         {"spaces": [a_space_without_the_role(project)], "calls": []}))
 
-    assert project.module.start(timeout=0.2, interval=0.01, recreate=True) == 0
+    assert project.module.start(timeout=0.2, interval=0.01, replace=True) == 0
 
     created = project.options_for("tab.new")
     assert created and created[0]["name"] == "Orquestador"
@@ -1249,32 +1249,32 @@ def test_start_recreate_resumes_the_old_session(project, capsys):
     assert "resumed" in capsys.readouterr().out
 
 
-def test_start_recreate_fresh_starts_a_new_session(project):
+def test_start_replace_fresh_starts_a_new_session(project):
     start_registry(project)
     seed_bootstrap_file(project)
     project.state.write_text(json.dumps(
         {"spaces": [a_space_without_the_role(project)], "calls": []}))
 
-    assert project.module.start(timeout=0.2, interval=0.01, recreate=True,
+    assert project.module.start(timeout=0.2, interval=0.01, replace=True,
                                 fresh=True) == 0
     entry = project.registry()["herdr"]["tabs"]["orchestrator"]
     assert entry["session_id"] != SESSION
 
 
-def test_start_recreate_fresh_reports_a_new_session(project, capsys):
+def test_start_replace_fresh_reports_a_new_session(project, capsys):
     start_registry(project)
     seed_bootstrap_file(project)
     project.state.write_text(json.dumps(
         {"spaces": [a_space_without_the_role(project)], "calls": []}))
 
-    assert project.module.start(timeout=0.2, interval=0.01, recreate=True,
+    assert project.module.start(timeout=0.2, interval=0.01, replace=True,
                                 fresh=True) == 0
     out = capsys.readouterr().out
     assert "new session" in out
     assert "resumed" not in out
 
 
-def test_start_recreate_takes_the_ids_from_ls_not_from_the_echo(project):
+def test_start_replace_takes_the_ids_from_ls_not_from_the_echo(project):
     """El id que devuelve `tab.new` no es la verdad; manda `herdr-app ls`."""
     start_registry(project)
     seed_bootstrap_file(project)
@@ -1282,7 +1282,7 @@ def test_start_recreate_takes_the_ids_from_ls_not_from_the_echo(project):
         {"spaces": [a_space_without_the_role(project)], "calls": [],
          "tab_new_echo": {"tab": "tb-other", "terminal": "t09"}}))
 
-    assert project.module.start(timeout=0.2, interval=0.01, recreate=True) == 0
+    assert project.module.start(timeout=0.2, interval=0.01, replace=True) == 0
 
     fresh_tab = created_tab(project, "Orquestador")
     entry = project.registry()["herdr"]["tabs"]["orchestrator"]
@@ -1292,7 +1292,7 @@ def test_start_recreate_takes_the_ids_from_ls_not_from_the_echo(project):
     assert entry["terminal_id"] != "t09"
 
 
-def test_start_recreate_reports_a_tab_it_could_not_open(project, capsys):
+def test_start_replace_reports_a_tab_it_could_not_open(project, capsys):
     """Un `tab.new` que falla no se lleva el registro por delante.
 
     En este camino no había nada que cerrar -- la tab del rol ya no existía --,
@@ -1306,7 +1306,7 @@ def test_start_recreate_reports_a_tab_it_could_not_open(project, capsys):
          "tab_new_fail_name": "Orquestador"}))
     before = project.registry()
 
-    assert project.module.start(timeout=0.2, interval=0.01, recreate=True) == 1
+    assert project.module.start(timeout=0.2, interval=0.01, replace=True) == 1
 
     assert "orchestrator: the tab could not be recreated." \
         in capsys.readouterr().err
@@ -1372,7 +1372,7 @@ def test_start_skips_a_role_with_the_bootstrap_disabled(project):
     assert project.options_for("tab.new") == []
 
 
-def test_start_recreate_refuses_a_role_with_the_bootstrap_disabled(
+def test_start_replace_refuses_a_role_with_the_bootstrap_disabled(
         project, capsys):
     """Con `bootstrap: none` no hay argv: una tab sin `--argv` es un shell vacío."""
     (project.root / ".torcha" / "agents.json").write_text(
@@ -1383,7 +1383,7 @@ def test_start_recreate_refuses_a_role_with_the_bootstrap_disabled(
     project.state.write_text(json.dumps(
         {"spaces": [a_space_without_the_role(project)], "calls": []}))
 
-    assert project.module.start(timeout=0.2, interval=0.01, recreate=True) == 1
+    assert project.module.start(timeout=0.2, interval=0.01, replace=True) == 1
 
     assert "bootstrap is disabled in agents.json" in capsys.readouterr().err
     assert project.options_for("tab.new") == []       # no se crea nada
@@ -1413,13 +1413,13 @@ def test_start_refuses_a_stale_bootstrap_file_and_launches_nothing(project, caps
     assert path.read_text() == before                         # no se sobrescribe
 
 
-def test_start_recreate_refuses_a_missing_bootstrap_file(project, capsys):
+def test_start_replace_refuses_a_missing_bootstrap_file(project, capsys):
     """S16: a role with no prompt on disk cannot be launched either."""
     start_registry(project)
     project.state.write_text(json.dumps(
         {"spaces": [a_space_without_the_role(project)], "calls": []}))
 
-    assert project.module.start(timeout=0.2, interval=0.01, recreate=True) == 1
+    assert project.module.start(timeout=0.2, interval=0.01, replace=True) == 1
 
     error = capsys.readouterr().err
     assert ".torcha/bootstrap/orchestrator.md" in error
@@ -1919,62 +1919,79 @@ def test_start_focuses_whatever_sits_at_position_one(project, capsys):
     assert "Focus on Notes (tb-08)." in capsys.readouterr().out
 
 
-# --- rename ----------------------------------------------------------------
+# --- start --replace: the name says what the user gets ---------------------
 
 
-def test_rename_uses_the_registry_tab_id(project):
-    write_registry(project, tabs={"orchestrator": {
-        "name": "Orquestador", "tab_id": "tb1", "terminal_id": "t1",
-        "pane_id": "p1", "app": "pi", "pid": 500, "session_id": None}})
-    seed_live(project, [live_tab("tb1", "Orquestador", "t1", pid=500)])
+def test_recreate_is_no_longer_an_option(project):
+    """S4: `--replace` names the outcome, so the old spelling is a usage error.
 
-    assert project.module.rename("orchestrator", "Orchestrator") == 0
+    The parser refuses it before `--project` is applied, so the proof is not
+    only the exit code: nothing was read, closed, created or recorded.
+    """
+    start_registry(project)
+    seed_bootstrap_file(project)
+    project.state.write_text(json.dumps(
+        {"spaces": [a_space_without_the_role(project)], "calls": []}))
+    before = project.registry()
 
-    assert project.registry()["herdr"]["tabs"]["orchestrator"]["name"] == "Orchestrator"
-    assert project.read_state()["spaces"][0]["tabs"][0]["name"] == "Orchestrator"
+    result = run_cli(project, "start", "--recreate")
 
-
-def test_rename_refuses_an_unknown_role(project):
-    write_registry(project, tabs={})
-    seed_live(project, [])
-    assert project.module.rename("nobody", "Whatever") == 1
-
-
-def test_rename_names_the_file_that_still_calls_the_role_by_its_old_name(
-        project, capsys):
-    """The drift `rename` leaves is said once, so the human can close it."""
-    write_registry(project, tabs={"orchestrator": {
-        "name": "Orquestador", "tab_id": "tb1", "terminal_id": "t1",
-        "pane_id": "p1", "app": "pi", "pid": 500, "session_id": None}})
-    seed_live(project, [live_tab("tb1", "Orquestador", "t1", pid=500)])
-
-    assert project.module.rename("orchestrator", "Orchestrator") == 0
-
-    err = capsys.readouterr().err
-    assert "agents.json" in err
-    assert "Orquestador" in err
+    assert result.returncode == 2, result.stdout
+    assert result.stdout == ""
+    assert "--recreate" in result.stderr
+    assert "Traceback" not in result.stderr
+    assert project.options_for("tab.new") == []
+    assert project.options_for("tab.close") == []
+    assert project.registry() == before
+    assert project.read_state()["calls"] == []
 
 
-def test_rename_says_nothing_when_the_configuration_agrees(project, capsys):
-    """Renaming a role to the name it is already configured with is not drift."""
-    write_registry(project, tabs={"orchestrator": {
-        "name": "Orquestador", "tab_id": "tb1", "terminal_id": "t1",
-        "pane_id": "p1", "app": "pi", "pid": 500, "session_id": None}})
-    seed_live(project, [live_tab("tb1", "Orquestador", "t1", pid=500)])
+def test_start_replace_creates_the_closed_tab_it_names(project):
+    """S4: the flag reaches the command through the parser, not only in a call.
 
-    assert project.module.rename("orchestrator", "Orquestador") == 0
+    Same behaviour as the flag it replaces: the tab that is gone comes back with
+    the recorded session, the ids and the pid are the new ones, and the run says
+    it resumed the conversation instead of starting another.
+    """
+    start_registry(project)
+    seed_bootstrap_file(project)
+    project.state.write_text(json.dumps(
+        {"spaces": [a_space_without_the_role(project)], "calls": []}))
 
-    assert "agents.json" not in capsys.readouterr().err
+    result = run_cli(project, "start", "--replace")
+
+    assert result.returncode == 0, result.stderr
+    created = project.options_for("tab.new")
+    assert created and created[0]["name"] == "Orquestador"
+    assert SESSION in created[0]["argv"]
+    entry = project.registry()["herdr"]["tabs"]["orchestrator"]
+    assert entry["session_id"] == SESSION
+    assert entry["tab_id"] != "tb1"
+    assert "resumed" in result.stdout
 
 
-def test_rename_refuses_a_tab_that_no_longer_exists(project):
-    write_registry(project, tabs={"orchestrator": {
-        "name": "Orquestador", "tab_id": "tb-gone", "terminal_id": "t1",
-        "pane_id": "p1", "app": "pi", "pid": 500, "session_id": None}})
-    seed_live(project, [live_tab("tb1", "Orquestador", "t1", pid=500)])
+# --- rename: removed, because the identity is the id -----------------------
 
-    assert project.module.rename("orchestrator", "Orchestrator") == 1
 
+def test_rename_is_no_longer_a_command(project):
+    """S4: with the recorded id as identity the verb has no job left.
+
+    `init` matches a role's tab by the id the registry records before it looks
+    at any name, so a name changed anywhere no longer duplicates the tab: the
+    name lives in `agents.json` and the reconciliation answers for it. Nothing
+    is read or written here, because the parser refuses the name before the
+    layout is checked.
+    """
+    before = snapshot_tree(project.root)
+
+    result = run_cli(project, "rename", "orchestrator", "New name")
+
+    assert result.returncode == 2, result.stdout
+    assert result.stdout == ""
+    assert "invalid choice" in result.stderr
+    assert "Traceback" not in result.stderr
+    assert snapshot_tree(project.root) == before
+    assert project.read_state()["calls"] == []
 
 # --- templates --------------------------------------------------------------
 
@@ -3657,7 +3674,7 @@ def test_a_named_tab_without_an_agent_is_reported_once_with_a_way_forward(
                 if "no agent running" in line]
     assert len(reported) == 1
     assert "Coach" in reported[0]
-    assert "torcha start <role> --recreate" in reported[0]
+    assert "torcha start <role> --replace" in reported[0]
     assert "by hand" in reported[0]
 
 
@@ -4426,7 +4443,6 @@ def test_init_migrate_with_json_leaves_stdout_for_the_machine(project):
     ("init", "--plain"), ("init", "--discover"), ("init", "--list-templates"),
     ("status",), ("check",),
     ("start",), ("handoff", "catch-up", "orchestrator"),
-    ("rename", "orchestrator", "New name"),
     ("handoff", "validate", "handoff.md"), ("handoff", "run"),
 ])
 def test_every_other_command_refuses_an_unmigrated_project(project, args):

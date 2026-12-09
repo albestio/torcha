@@ -138,7 +138,7 @@ def _closable_roles(skeleton: list[dict], live_tabs: list[LiveTab],
                 f"tab is left alone. A missing answer is not a missing role.")
         elif state == RoleState.MOVED:
             say(f"{tab.name}: the workspace claims no agent, but {detail}; the "
-                f"tab is left alone. Run 'torcha start {key} --recreate' to "
+                f"tab is left alone. Run 'torcha start {key} --replace' to "
                 f"replace that conversation on purpose.")
         else:
             say(f"{tab.name}: the workspace claims no agent, but the foreground "

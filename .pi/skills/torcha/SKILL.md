@@ -71,20 +71,29 @@ Translate, do not transliterate: `Orquestador` → `Orchestrator`, `Revisor` →
 Keep the human's own wording when it is already English and specific. Do not
 invent roles to fill five tabs; a team of three is a valid team.
 
-## 4. Rename, with confirmation
+## 4. Names, with confirmation
+
+A role's name is a field of `.torcha/agents.json`. No command renames a tab, and
+none is missing: the file is the truth and `torcha init` reconciles the workspace
+with it. Changing a name is one edit and one run.
 
 Show the human a table of current name → proposed name, and wait for approval.
-Then, one call per tab:
+Then:
 
-```bash
-torcha rename <role> "<New Name>"
-```
+1. Change `name` on that role's entry in `.torcha/agents.json`. Keep the `key`:
+   it is the role's identity for the registry, the handoffs and Engram.
+2. Say that the tab keeps its old name in Herdr until someone renames it there
+   by hand — in the Herdr interface, never by running `hc` or `herdr-app` from
+   here. Nothing breaks while the two disagree, and it is the human's call.
+3. Run `torcha init`. It matches each role's tab by the id the registry records
+   before it looks at any name, so the role keeps its tab and its conversation
+   instead of getting a second tab beside them.
 
 Rules:
 
-- Never rename without explicit confirmation of the table.
-- Never close, move or recreate a tab during an audit.
-- If a tab runs an agent, renaming does not disturb it; if it does not, the tab
+- Never change a name without explicit confirmation of the table.
+- Never close, move or create a tab during an audit.
+- If a tab runs an agent, a name does not disturb it; if it does not, the tab
   is just a shell.
 - Re-run `torcha init --discover --live` afterwards and confirm the report shows the
   new names and the same `Main session`.

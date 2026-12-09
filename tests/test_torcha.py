@@ -1249,7 +1249,8 @@ def test_the_readme_installs_the_version_the_tree_declares():
         assert asset == f"torcha_cli-{version}-py3-none-any.whl", asset
 
 
-REMOVED_COMMANDS = ("ls", "doctor", "migrate", "discover", "templates", "recover")
+REMOVED_COMMANDS = ("ls", "doctor", "migrate", "discover", "templates", "recover",
+                    "rename")
 
 
 def test_no_document_teaches_a_command_this_release_removed():

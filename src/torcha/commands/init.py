@@ -133,10 +133,10 @@ ROLE_FIELDS = ("role", "instructions")
 def recorded_tab_ids() -> dict[str, str]:
     """The tab id the registry on disk records for each role, when it records one.
 
-    This is the identity a tab is matched by before its name: `rename` changes
-    the name in Herdr and in the registry and cannot touch `agents.json`, so the
-    configured name of a renamed role is the old one and only this record still
-    says which tab that role lives in.
+    This is the identity a tab is matched by before its name: nothing torcha
+    runs renames a tab in Herdr, so a name changed by hand or in `agents.json`
+    leaves the two disagreeing, and only this record still says which tab that
+    role lives in.
 
     It is read before this run writes its own registry template, for the same
     reason `recorded_sessions` is. A registry that cannot be read is not a

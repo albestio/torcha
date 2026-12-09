@@ -457,7 +457,7 @@ SMALL_TEAM = [
 
 
 def small_team(project):
-    """Write `agents.json` for the smallest team one rename can divide."""
+    """Write `agents.json` for the smallest team one changed name can divide."""
     (project.root / ".torcha/agents.json").write_text(json.dumps({
         "pi": {"executable": "pi", "bootstrap": "greet"},
         "tabs": SMALL_TEAM}))
@@ -482,12 +482,13 @@ def recorded_role(tab_id_value, name, terminal, pid=None):
 
 
 def test_init_reuses_the_tab_a_rename_left_under_the_old_name(project):
-    """The registry records a tab's identity: a rename must not duplicate it.
+    """The registry records a tab's identity: a name change must not duplicate it.
 
-    `torcha rename` changes the name in Herdr and in the registry and cannot
-    touch `agents.json`, so the configured name of that role is the old one.
-    Matching by the configured name alone missed the tab and created a second
-    one beside it, for a role that already had its own.
+    Nothing torcha runs renames a tab in Herdr any more: the name lives in
+    `agents.json` and a human changes it there, or in Herdr by hand. The
+    configured name is then not the one on screen, and matching by it alone
+    missed the tab and created a second one beside it, for a role that already
+    had its own. The recorded id is what answers instead.
     """
     small_team(project)
     write_registry(project, tabs={
@@ -1744,7 +1745,7 @@ def test_the_agent_less_note_names_the_command_that_repairs_it(
     The note used to offer "start Pi in that tab by hand" first. A Pi started
     that way carries no --session-id and no bootstrap file, so it is not the
     role: plain `start` sees an agent and does nothing, and `init` records the
-    tab as recovered. Only `--recreate` brings the role back.
+    tab as recovered. Only `--replace` brings the role back.
     """
     folder = str(project.root)
     project.state.write_text(json.dumps({
@@ -1754,7 +1755,7 @@ def test_the_agent_less_note_names_the_command_that_repairs_it(
     project.module.init_module.initial_tabs([])
 
     note = capsys.readouterr().err
-    assert "--recreate" in note
+    assert "--replace" in note
     assert "by hand does not help" in note
     assert "start Pi in that tab by hand" not in note
 
@@ -2224,11 +2225,11 @@ def test_skipping_the_launch_leaves_the_roles_pending_with_the_way_forward(
                 if "no agent running" in line]
     assert len(reported) == 1
     assert "Junior" in reported[0]
-    assert "torcha start <role> --recreate" in reported[0]
+    assert "torcha start <role> --replace" in reported[0]
     # The note used to add "or run 'torcha init' again so the interview asks
     # them". That is unsatisfiable in the state that prints it: the reconcile
     # path prints this note only when the team is complete, and a complete team
-    # opens no interview, so the next run asks nothing. --recreate is the only
+    # opens no interview, so the next run asks nothing. --replace is the only
     # command in the sentence that repairs the role.
     assert "torcha init' again" not in reported[0]
     assert project.options_for("tab.close") == []

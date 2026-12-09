@@ -61,7 +61,7 @@ dispatches to one subcommand; with no subcommand at all it prints the same help
 `--help` prints; it never runs a command of its own.
 
 ```text
-usage: torcha [-h] [--version] [--project PATH] {init,status,check,inspect,start,rename,save,resume,handoff} ...
+usage: torcha [-h] [--version] [--project PATH] {init,status,check,inspect,start,save,resume,handoff} ...
 ```
 
 ### Arguments and options
@@ -119,13 +119,13 @@ Reconciling the configured tabs with the ones on screen asks three questions in
 this order: is there a live tab whose id is the one `registry.json` records for
 this role, does a live tab carry the configured name, and does a live tab
 express the role's own slug. The identity comes first because a tab renamed in
-Herdr still is that role: `torcha rename` changes the name in Herdr and in the
-registry and cannot touch `agents.json`, so without that first question the
-configured name is the only thing asked and the answer is a second tab for a
-role that already had one. A recorded id whose tab no longer exists answers
-nothing and the name rules decide, exactly as they do in a project that has no
-registry yet; a tab another role already claimed is never taken, not even by
-its recorded id.
+Herdr still is that role: nothing torcha runs renames a tab, so a name changed
+by hand — or changed in `agents.json` — leaves the file and the tab
+disagreeing, and without that first question the configured name is the only
+thing asked and the answer is a second tab for a role that already had one. A
+recorded id whose tab no longer exists answers nothing and the name rules
+decide, exactly as they do in a project that has no registry yet; a tab another
+role already claimed is never taken, not even by its recorded id.
 
 A project with no `agents.json` and no role tab is a different case: the session
 you already have open is the only thing that can carry context about the project,
@@ -172,7 +172,7 @@ starts a new conversation in every tab this run launches, the ones it reopens
 included. A tab that fails is reported and does not abort the run, and no such
 failure changes the exit code of a run that otherwise succeeded. Option 2 is
 the default and touches nothing: the roles stay pending and the message that names
-the way forward is printed, `torcha start <role> --recreate` and then `torcha init`
+the way forward is printed, `torcha start <role> --replace` and then `torcha init`
 again. A run whose stdin or stdout is not a terminal, and one with `--plain`, never
 asks; a closed terminal (Ctrl-D) takes the default, exactly like an empty answer.
 
@@ -235,7 +235,7 @@ summary, with the role `init` would add for it: the key the role name derives an
 the live name verbatim, which is what the skeleton would write. Nothing is added
 to `agents.json`, no tab is created for it and the focus does not move: the file
 is left for you to edit. A named tab with no agent is a different message from the
-same run, the one that points at `torcha start <role> --recreate` and then
+same run, the one that points at `torcha start <role> --replace` and then
 `torcha init` again — unless the offer at the start of this run already handled
 it. The setup marker, a tab Herdr still names after its number and the tab running
 the command are never reported, and a workspace whose tabs all belong to the team
@@ -601,7 +601,7 @@ recreating a role's tab when its terminal has no agent, and never typing a
 command string into a shell.
 
 ```text
-usage: torcha start [-h] [--project PATH] [--fresh] [--recreate] [role]
+usage: torcha start [-h] [--project PATH] [--fresh] [--replace] [role]
 ```
 
 ### Arguments and options
@@ -610,8 +610,8 @@ usage: torcha start [-h] [--project PATH] [--fresh] [--recreate] [role]
 | --- | --- |
 | `--project` | `--project PATH`, the project directory to act on; the current one by default. Shared by every command (see above). |
 | `role` | Start only this role. Optional: without it every registered role is visited. A role that is not in the registry is a failure, exit 1. |
-| `--fresh` | A new session instead of resuming the recorded one. It decides between the two on both paths that create a tab: replacing the tab of a role whose agent died, and `--recreate`. |
-| `--recreate` | Recreate the tabs that have been closed, and replace a tab whose foreground runs a Pi that is not the role's recorded session. Without it a missing tab, or a tab holding another conversation, is reported as a failure naming the flag, and nothing is closed or created. The parser accepts it together with `--fresh`; the pair means "recreate the tab and start a new session". |
+| `--fresh` | A new session instead of resuming the recorded one. It decides between the two on both paths that create a tab: replacing the tab of a role whose agent died, and `--replace`. |
+| `--replace` | Replace a role's tab and open it again on the session the registry recorded. Two situations reach it: a tab or terminal that no longer exists, and a tab whose foreground runs a Pi that is not the role's recorded session. Without it both are reported as failures naming the flag, and nothing is closed or created. The parser accepts it together with `--fresh`; the pair means "replace the tab and start a new session". |
 
 Both paths that launch compare the prompt on disk with the mode that role
 expects: the mode its registry entry records when `handoff run --swap` rendered
@@ -631,11 +631,11 @@ one started elsewhere carries another one; either way the role's recorded sessio
 is not the conversation in front of the human, and the tab is **left alone**:
 
 ```text
-[torcha] orchestrator: the session changed: 11111111-1111-4111-8111-111111111111 → 01a21214-4e63-7118-9a50-74009be0c4b9; the tab is left alone. Run 'torcha start orchestrator --recreate' to bring the role back.
+[torcha] orchestrator: the session changed: 11111111-1111-4111-8111-111111111111 → 01a21214-4e63-7118-9a50-74009be0c4b9; the tab is left alone. Run 'torcha start orchestrator --replace' to bring the role back.
 ```
 
 Closing the tab would delete live work to satisfy a verdict, so the run reports
-what it found, names the way back, and exits 1. `torcha start <role> --recreate`
+what it found, names the way back, and exits 1. `torcha start <role> --replace`
 is the explicit choice: it closes the tab and opens it again on the recorded
 session. A registry entry with no recorded session has nothing to compare, so the
 executable alone decides for it and the tab is skipped as already running.
@@ -668,40 +668,8 @@ exit code: the roles are already started by then.
 | Code | Meaning |
 | --- | --- |
 | 0 | No role reported a problem. A role already running the session the registry recorded is counted as skipped, and skipping is not a failure. |
-| 1 | At least one role failed: a tab or terminal missing without `--recreate`, a tab whose foreground runs a different Pi session than the recorded one (reported and left alone, never closed without `--recreate`), a terminal that is not a shell, a bootstrap file that does not hold the mode recorded for the role (or, with no record, the configured one), a tab that could not be created, an agent that did not appear in time, a role that is not in the registry, a space the registry names but Herdr no longer has, or a live workspace that could not be read at all. |
+| 1 | At least one role failed: a tab or terminal missing without `--replace`, a tab whose foreground runs a different Pi session than the recorded one (reported and left alone, never closed without `--replace`), a terminal that is not a shell, a bootstrap file that does not hold the mode recorded for the role (or, with no record, the configured one), a tab that could not be created, an agent that did not appear in time, a role that is not in the registry, a space the registry names but Herdr no longer has, or a live workspace that could not be read at all. |
 | 2 | Usage error. |
-
-## `torcha rename`
-
-Rename a role's tab in Herdr and record the new name in the registry.
-
-```text
-usage: torcha rename [-h] [--project PATH] role name
-```
-
-The command changes the tab in Herdr and the name the registry records; it does
-not edit `agents.json`, which is the file a human owns. When that file still
-calls the role by its old name, the run says so once and names the file, because
-the two now disagree. The disagreement is not a trap: `torcha init` matches a
-role's tab by the id the registry records before it looks at any name, so the
-next run reuses the renamed tab instead of creating a second one. Editing the
-name in `agents.json` is what makes the file and the tab agree again.
-
-### Arguments and options
-
-| Name | What it does |
-| --- | --- |
-| `--project` | `--project PATH`, the project directory to act on; the current one by default. Shared by every command (see above). |
-| `role` | Role in the registry. Required. |
-| `name` | New name of the tab. Required; a name that is empty after stripping is refused. |
-
-### Exit codes
-
-| Code | Meaning |
-| --- | --- |
-| 0 | The tab was renamed and the registry updated. A file that still calls the role by its old name is reported on stderr; it does not change the exit code. |
-| 1 | The name is empty, the role is not in the registry, the entry has no `tab_id`, the tab no longer exists, or `herdr-app` could not be read or refused the rename. |
-| 2 | Usage error, including a missing `role` or `name`. |
 
 ## `torcha save`
 

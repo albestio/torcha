@@ -241,7 +241,7 @@ def report_tabs_without_agent(tabs: list[LiveTab], own_tab_id: str | None = None
     if fresh:
         note(f"Named tab(s) with no agent running: "
              f"{', '.join(tab.name for tab in fresh)}. They stay pending: run "
-             f"'torcha start <role> --recreate' to reopen each one with its "
+             f"'torcha start <role> --replace' to reopen each one with its "
              f"role's bootstrap. Starting Pi in there by hand does not help: that "
              f"Pi has no session, so 'torcha start' counts the role as running "
              f"and never resumes it.")
@@ -450,10 +450,10 @@ def match_tab_entry(label: str, tabs: list[dict], claimed: set[str],
     """Find the Herdr tab of a configured label: by recorded id, then name, then role.
 
     The identity of a role's tab is the id the registry records, not the name it
-    carries: `torcha rename` changes the name in Herdr and in the registry and
-    cannot touch `agents.json`, so the configured name of a renamed role is the
-    old one. A tab whose id is the recorded one *is* that role, whatever it is
-    called, and asking the name first created a second tab beside it.
+    carries: nothing torcha runs renames a tab in Herdr, so a name changed by
+    hand or in `agents.json` leaves the configured name and the tab
+    disagreeing. A tab whose id is the recorded one *is* that role, whatever it
+    is called, and asking the name first created a second tab beside it.
 
     The name rules stay as the answer the record cannot give: a project with no
     registry has nothing recorded yet, and a recorded id whose tab no longer

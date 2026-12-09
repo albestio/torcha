@@ -37,7 +37,7 @@ while `torcha init --list-templates` names the ones that ship.
 ## Status
 
 Early prototype: `init`, `status`, `check`,
-`inspect`, `start`, `rename`, `save`, `resume` and
+`inspect`, `start`, `save`, `resume` and
 `handoff` exist, in the order `torcha --help` lists them. There is no memory of
 its own: durable knowledge belongs to Engram, `check` reports whether Pi is
 wired to it and `init` offers to do it. Do not expect stability.
@@ -209,7 +209,7 @@ the interview: option 1 closes the tab and reopens it with that role's bootstrap
 and a fresh session id (the tab id changes), and the interview then asks the
 agents it just brought up. Option 2 is the default and touches nothing: the
 roles stay pending, and the run names the way forward, `torcha start <role>
---recreate` and then `torcha init` again. A run with `--plain`, or one whose
+--replace` and then `torcha init` again. A run with `--plain`, or one whose
 terminal is not interactive, never asks.
 
 A named live tab with an agent that the configuration does not declare is named
@@ -219,7 +219,7 @@ live name verbatim, which is exactly what the skeleton would write. Nothing is
 added to the file, no tab is created for it and the focus does not move; the edit
 is yours. `torcha init --json` carries the same list, with the tab and
 terminal ids, for a script. A named tab whose agent is gone is a different
-warning, the one that points at `torcha start <role> --recreate`, and the tabs
+warning, the one that points at `torcha start <role> --replace`, and the tabs
 that are never roles — the setup tab, Herdr's bare numeric default and the tab
 running the command — are not offered, started or reported at all.
 
@@ -304,10 +304,10 @@ ever typed into a shell. `--fresh` decides between that recorded session and a
 new one.
 
 When the tab or its terminal no longer exists, the role is reported as a failure
-and nothing is created — unless `--recreate` is given, which creates the tab
+and nothing is created — unless `--replace` is given, which creates the tab
 again with the recorded `session_id` and stores the new ids and pid. Closing a
 tab therefore means parking that role: `torcha start` will not wake it, and
-`--recreate` is how you bring it back without re-adopting the whole project.
+`--replace` is how you bring it back without re-adopting the whole project.
 
 A terminal that exists but is running something that is not a shell is never
 closed and never typed into, whatever the flags say: that tab may hold someone

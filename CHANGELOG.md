@@ -55,6 +55,15 @@ uses semantic versioning.
 
 ### Changed
 
+- `torcha start --recreate` is `torcha start --replace`, with no alias and no
+  grace period: the same behaviour under the name of what the user gets. It
+  closes the tab that is in the way and opens the role's tab again with its
+  bootstrap and its recorded session, whichever of the two situations it finds —
+  a tab that is gone (nothing is destroyed) or a tab that runs another
+  conversation (a live conversation is closed on purpose). The old spelling is
+  a usage error, exit 2, and every sentence that named it — `start`, `init` in
+  both of its reports, `docs/cli.md`, `docs/json.md` and the README — names the
+  flag that exists.
 - The sentence that refuses a project whose data still lives in `.agentorch/`
   names `run 'torcha init --migrate'` instead of the command that no longer
   exists, and the refusal of two data directories names it too. The shape of the
@@ -78,6 +87,15 @@ uses semantic versioning.
 
 ### Removed
 
+- `torcha rename`, with no alias and no grace period: it has no job left. The
+  reason it existed was that `init` matched a role's tab by its configured name,
+  so a name changed anywhere produced a second tab beside the first; `init`
+  matches by the id `registry.json` records first now, which is what `rename`
+  used to work around. The name lives in `.torcha/agents.json`, and `init`
+  reconciles the tab with it. The parser no longer defines the verb (so
+  `torcha rename` is a usage error, exit 2, and nothing is read or written), the
+  module that ran it is gone, and `docs/cli.md`, the README, `CONTRIBUTING.md`
+  and the team skill describe the file and the reconciliation instead.
 - `torcha discover`, with no alias and no grace period: `torcha init --discover`
   absorbs it. The parser no longer defines it (so `torcha discover` is a usage
   error, exit 2, and nothing is read or written), the module that ran it is dead
