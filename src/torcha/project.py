@@ -49,6 +49,14 @@ REGISTRY_FILE = TORCHA_DIR / "registry.json"
 BOOTSTRAP_DIR = TORCHA_DIR / "bootstrap"
 
 
+SNAPSHOT_FILE_NAME = "snapshot.json"
+"""The state file `torcha snapshot` writes, outside every project."""
+
+
+LEGACY_SNAPSHOT_FILE_NAME = "saved.json"
+"""The name it had before the rename: still read, never written again."""
+
+
 def configure_project(path: Path | None = None) -> None:
     """Resuelve las rutas del proyecto objetivo: el directorio actual por defecto.
 
@@ -73,20 +81,43 @@ def legacy_dir() -> Path:
     return PROJECT_DIR / LEGACY_DIR_NAME
 
 
-def saved_snapshot_file() -> Path:
+def snapshot_file() -> Path:
     """The snapshot of the pinned terminals: one file for the whole machine.
 
     The pinned set is a meta-workspace across projects, so the snapshot cannot
     live inside any one of them (S2). It is the only global state torcha keeps,
-    and it holds only what `save` wrote. A relative `XDG_STATE_HOME` is ignored,
-    as the XDG specification requires, instead of being resolved against the
-    current directory.
+    and it holds only what `snapshot` wrote. A relative `XDG_STATE_HOME` is
+    ignored, as the XDG specification requires, instead of being resolved
+    against the current directory.
     """
     base = os.environ.get(STATE_HOME_ENV, "").strip()
     root = Path(base).expanduser() if base else None
     if root is None or not root.is_absolute():
         root = Path.home() / ".local" / "state"
-    return root / "torcha" / "saved.json"
+    return root / "torcha" / SNAPSHOT_FILE_NAME
+
+
+def legacy_snapshot_file() -> Path:
+    """The snapshot's old name: read by `restore`, never written again."""
+    return snapshot_file().with_name(LEGACY_SNAPSHOT_FILE_NAME)
+
+
+def existing_snapshot_file() -> Path | None:
+    """The snapshot a reader should read: the current name, else the old one.
+
+    A file 0.6.3 left under `saved.json` is not silently lost: `restore` reads
+    it and says which name it found, and the next `snapshot` writes the current
+    one. One file decides: while a `snapshot.json` exists the old name is not
+    read, because the two are two different points in time and the current one
+    is the newer record.
+    """
+    current = snapshot_file()
+    if current.is_file():
+        return current
+    legacy = legacy_snapshot_file()
+    if legacy.is_file():
+        return legacy
+    return None
 
 def require_current_layout() -> None:
     """Refuse a project that still keeps its data under the old directory name.

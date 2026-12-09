@@ -9,15 +9,15 @@ import argparse
 from pathlib import Path
 
 from . import __version__ as VERSION
-from .commands.check import check
+from .commands.doctor import doctor
 from .commands.handoff import catch_up as catch_up_handoff_command
 from .commands.handoff import run as run_handoff_command
 from .commands.handoff import validate as validate_handoff_command
 from .commands.init import init
 from .commands.inspect import DEFAULT_PORT
 from .commands.inspect import inspect as inspect_command
-from .commands.resume import resume
-from .commands.save import save
+from .commands.restore import restore
+from .commands.snapshot import snapshot
 from .commands.start import start
 from .commands.status import status
 from .errors import TorchaError
@@ -35,11 +35,12 @@ def main() -> int:
     for name, help_text in (
         ("init", "Create or recover the space and its tabs."),
         ("status", "The declared team, the registry and what Herdr reports."),
-        ("check", "Check the preconditions torcha needs."),
+        ("doctor", "Check the preconditions torcha needs."),
         ("inspect", "Serve the team, its prompts and its handoffs on loopback."),
         ("start", "Start the agents that are not running."),
-        ("save", "Snapshot the pinned terminals outside every project."),
-        ("resume", "Bring the pinned agents of the snapshot back, project by project."),
+        ("snapshot", "Snapshot the pinned terminals outside every project."),
+        ("restore", "Bring the pinned agents of the snapshot back, project by "
+                    "project."),
     ):
         child = sub.add_parser(name, help=help_text)
         if name == "init":
@@ -75,7 +76,7 @@ def main() -> int:
                                     "the team and the role each one would add.")
         child.add_argument("--project", metavar="PATH", default=argparse.SUPPRESS,
                            help="Project directory (the current one by default).")
-        if name == "save":
+        if name == "snapshot":
             child.add_argument("--json", action="store_true",
                                help="JSON output for scripts: the snapshot that "
                                     "was written.")
@@ -83,17 +84,17 @@ def main() -> int:
                                help="Ask the pinned agents of torcha projects to "
                                     "write their memory to Engram. Without it, "
                                     "no terminal is typed into.")
-        if name == "resume":
+        if name == "restore":
             child.add_argument("--json", action="store_true",
                                help="JSON output for scripts: one outcome per "
                                     "snapshot entry.")
             child.add_argument("--dry-run", action="store_true",
-                               help="Print what would be resumed and touch "
+                               help="Print what would be restored and touch "
                                     "nothing: no space, no tab, no registry write.")
         if name == "status":
             child.add_argument("--json", action="store_true",
                                help="JSON output for scripts.")
-        if name == "check":
+        if name == "doctor":
             child.add_argument("--json", action="store_true",
                                help="JSON output for scripts.")
         if name == "inspect":
@@ -173,22 +174,22 @@ def main() -> int:
     elif args.command == "status":
         def call():
             return status(as_json=getattr(args, "json", False))
-    elif args.command == "check":
+    elif args.command == "doctor":
         def call():
-            return check(as_json=getattr(args, "json", False))
+            return doctor(as_json=getattr(args, "json", False))
     elif args.command == "inspect":
         def call():
             return inspect_command(port=args.port,
                                    open_browser=not getattr(args, "no_open", False),
                                    as_json=getattr(args, "json", False))
-    elif args.command == "save":
+    elif args.command == "snapshot":
         def call():
-            return save(as_json=getattr(args, "json", False),
-                        memory=getattr(args, "memory", False))
-    elif args.command == "resume":
+            return snapshot(as_json=getattr(args, "json", False),
+                            memory=getattr(args, "memory", False))
+    elif args.command == "restore":
         def call():
-            return resume(as_json=getattr(args, "json", False),
-                          dry_run=getattr(args, "dry_run", False))
+            return restore(as_json=getattr(args, "json", False),
+                           dry_run=getattr(args, "dry_run", False))
     elif args.command == "start":
         def call():
             return start(role=getattr(args, "role", None),

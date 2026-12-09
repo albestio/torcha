@@ -47,9 +47,9 @@ putting it after any of them is a usage error, exit 2.
 
 Where it exists it prints one JSON object on stdout, with nothing else on
 stdout; human-facing notes still go to stderr. It exists on `init`, `status`,
-`check`, `inspect`, `save`, `resume` and `handoff validate`.
+`doctor`, `inspect`, `snapshot`, `restore` and `handoff validate`.
 It is not a global flag — `torcha start --json` and `torcha handoff run --json`
-are usage errors. `init`, `save` and `resume` are the commands whose normal
+are usage errors. `init`, `snapshot` and `restore` are the commands whose normal
 output is a narration of what they did rather than a report, so with `--json`
 that narration moves to stderr and the object is left alone on stdout. The exit
 code does not change with `--json`.
@@ -61,7 +61,7 @@ dispatches to one subcommand; with no subcommand at all it prints the same help
 `--help` prints; it never runs a command of its own.
 
 ```text
-usage: torcha [-h] [--version] [--project PATH] {init,status,check,inspect,start,save,resume,handoff} ...
+usage: torcha [-h] [--version] [--project PATH] {init,status,doctor,inspect,start,snapshot,restore,handoff} ...
 ```
 
 ### Arguments and options
@@ -477,15 +477,20 @@ nothing on stdout, like every other command.** It has no in-band error report.
 | 1 | At least one divergence: a declared role the registry never adopted, a registry role `agents.json` no longer declares, or a role that is `missing` or `moved`. Also 1, with the reason on stderr and no report, when a source cannot be read — no `agents.json` is not a failure, one that is unreadable is; and so is a registry or a `herdr-app ls` that raises, or `agents.json` rejected by the loader. |
 | 2 | Usage error. |
 
-## `torcha check`
+## `torcha doctor`
 
 Check the preconditions torcha needs — interpreter, `git`, repository,
 `herdr-app`, `hc`, the core behind it, configuration, `pi`, its stored
 credentials, whether Pi has the memory tools, the bootstrap files, registry,
 writability — and report. It changes nothing.
 
+The name is the one the ecosystem already uses for this question — `brew
+doctor`, `npm doctor`, `flutter doctor` — because `check` in cargo and npm means
+*compile*. The 13 checks, their order, the payload and the exit-code rule are
+the ones this command always had.
+
 ```text
-usage: torcha check [-h] [--project PATH] [--json]
+usage: torcha doctor [-h] [--project PATH] [--json]
 ```
 
 ### Arguments and options
@@ -676,21 +681,26 @@ exit code: the roles are already started by then.
 | 1 | At least one role failed: a tab or terminal missing without `--replace`, a tab whose foreground runs a different Pi session than the recorded one (reported and left alone, never closed without `--replace`), a terminal that is not a shell, a bootstrap file that does not hold the mode recorded for the role (or, with no record, the configured one), a tab that could not be created, an agent that did not appear in time, a role that is not in the registry, a space the registry names but Herdr no longer has, or a live workspace that could not be read at all. |
 | 2 | Usage error. |
 
-## `torcha save`
+## `torcha snapshot`
 
 Copy the pinned terminals out before the pin dies with them. The pin is a label
 on the terminal in herdr-core, not a field of `herdr-app ls`, and it disappears
 with the terminal: the live label answers "what is pinned now" and nothing about
-tomorrow. `save` reads that set once and writes it down, outside every project,
-because the set spans projects, and `torcha resume` is its reader.
+tomorrow. `snapshot` reads that set once and writes it down, outside every
+project, because the set spans projects, and `torcha restore` is its reader.
 
 The snapshot is one file for the whole machine —
-`$XDG_STATE_HOME/torcha/saved.json`, which is
-`~/.local/state/torcha/saved.json` when that variable is unset, and a relative
+`$XDG_STATE_HOME/torcha/snapshot.json`, which is
+`~/.local/state/torcha/snapshot.json` when that variable is unset, and a relative
 value is ignored as the XDG specification requires. It cannot live inside a
-project because the pinned set spans projects, and it holds only what `save`
+project because the pinned set spans projects, and it holds only what `snapshot`
 wrote: `written_at`, `machine` and one entry per pinned terminal. It is written
 atomically, so a reader never sees half a snapshot.
+
+A `saved.json` written by 0.6.3 is not lost: `torcha restore` reads it, says
+which name it read, and the next `torcha snapshot` writes the current
+`snapshot.json`. The old name is never written again, and while a
+`snapshot.json` exists it is the one that decides.
 
 Per terminal it stores what herdr-core reports — `address`, `cwd`, `agent` and
 `where` — and, when torcha knows more, the role and the session: a `cwd` that is
@@ -702,14 +712,14 @@ as a terminal, and the line says which case it is:
   t1q  pi    gba-server / Orquestador  role orchestrator of project gba-server, session 01a1f453-0174-7369
   t2b  bash  notes / shell            terminal only: not a torcha project
   t3c  pi    gba-server / Scratch      terminal only: no role of gba-server records this terminal
-15 pinned terminal(s) saved to /home/ana/.local/state/torcha/saved.json
+15 pinned terminal(s) written to /home/ana/.local/state/torcha/snapshot.json
 ```
 
 A role is never derived from a tab name, from a directory name or from the
 `agent` field: "pinned agent" and "pinned terminal running a shell" are
 different facts, and only the project's own registry can turn one into the
 other. A registry that cannot be read does not abort the run; the terminal is
-saved without a role and the reason is on its line.
+stored without a role and the reason is on its line.
 
 The snapshot is written first, and only then, **and only with `--memory`**, are
 the pinned agents of torcha projects asked to write their session memory to
@@ -747,14 +757,14 @@ An answer with no pinned terminals is a failure, not an empty snapshot: a file
 that says "nothing was pinned" would later bring nothing back and hide why.
 
 ```text
-usage: torcha save [-h] [--project PATH] [--json] [--memory]
+usage: torcha snapshot [-h] [--project PATH] [--json] [--memory]
 ```
 
 ### Arguments and options
 
 | Name | What it does |
 | --- | --- |
-| `--project` | `--project PATH`, the project directory to act on; the current one by default. Shared by every command (see above). `save` reads the pinned set from herdr-core and writes one file for the machine, so the project only has to exist; it is not part of the snapshot. |
+| `--project` | `--project PATH`, the project directory to act on; the current one by default. Shared by every command (see above). `snapshot` reads the pinned set from herdr-core and writes one file for the machine, so the project only has to exist; it is not part of the snapshot. |
 | `--json` | Print the snapshot that was written — `written_at`, `machine` and `entries` — as one object on stdout, and move the per-terminal lines to stderr. The object is exactly the file, so nothing has to be read twice. The ask outcomes are narrated on stderr and never go into the object: the file is written before the first ask. |
 | `--memory` | Ask the pinned agents of torcha projects to write their session memory to Engram, one at a time, with every guard above. Without it no terminal is typed into: the run writes the snapshot, says `no agent was asked to write its memory: pass --memory to ask them.` once, and exits 0. The snapshot is identical either way. |
 
@@ -766,26 +776,28 @@ usage: torcha save [-h] [--project PATH] [--json] [--memory]
 | 1 | herdr-core was not asked or did not answer: `hc` is not on PATH, `hc ls --label herdr.pinned=1 --json` returned a failure or something that is not a list of terminals, no terminal carries the pin, or the snapshot could not be written. Nothing is written on any of those. Also 1 when the snapshot was written but herdr-core refused at least one send: the other agents were still asked, and each failed terminal says so on its line. |
 | 2 | Usage error. |
 
-## `torcha resume`
+## `torcha restore`
 
-Bring the pinned agents back, project by project. `torcha save` wrote the pinned
-set outside every project because the pin dies with its terminal; `resume` is the
-reader of that file. It walks the snapshot in the order it was written and, for
-every entry that is a role of a project that still exists, ensures the project's
-space in Herdr, opens the role's tab with its bootstrap, and continues the
-conversation the snapshot recorded — its `session_id`, never a new one.
+Bring the pinned agents back, project by project. `torcha snapshot` wrote the
+pinned set outside every project because the pin dies with its terminal;
+`restore` is the reader of that file. It walks the snapshot in the order it was
+written and, for every entry that is a role of a project that still exists,
+ensures the project's space in Herdr, opens the role's tab with its bootstrap,
+and continues the conversation the snapshot recorded — its `session_id`, never a
+new one.
 
-A resume is a continuation or it is nothing. `pi --session-id <id>` does not fail
-on an id whose transcript Pi no longer holds: it starts an *empty* conversation
-under that id, which looks exactly like a resume and is the opposite of one. So
-before anything is launched the run asks Pi's store whether the recorded session
-is still there, and the launched command carries the skill, the snapshot's
-`--session-id` and the role's bootstrap — no handoff document, no `--fresh`.
+A restore is a continuation or it is nothing. `pi --session-id <id>` does not
+fail on an id whose transcript Pi no longer holds: it starts an *empty*
+conversation under that id, which looks exactly like a continuation and is the
+opposite of one. So before anything is launched the run asks Pi's store whether
+the recorded session is still there, and the launched command carries the skill,
+the snapshot's `--session-id` and the role's bootstrap — no handoff document, no
+`--fresh`.
 
 Per entry, in this order:
 
 - **No role or no session** — `skipped: saved as a plain terminal, nothing to
-  resume`. A pinned terminal that is nobody's role was never an agent, and
+  restore`. A pinned terminal that is nobody's role was never an agent, and
   nothing is started for it.
 - **The project is not there**, or its `agents.json` no longer declares that
   role — skipped, saying which: `/home/ana/old-proj is gone`,
@@ -798,9 +810,9 @@ Per entry, in this order:
   replaced to satisfy a snapshot: that covers a Pi running a different
   `--session-id`, and one started by hand, whose argv carries no id at all, so
   which conversation it holds cannot be read. Only a terminal holding a shell —
-  no conversation at all — is replaced with the resumed one, which is the same
+  no conversation at all — is replaced with the restored one, which is the same
   rule `torcha start` applies. A tab this very command runs in is not replaced
-  either: replacing it would kill the resume halfway through.
+  either: replacing it would kill the restore halfway through.
 - **The recorded session is no longer in Pi's store** — `skipped: the recorded
   session is not in Pi's store: 01a1f453-…`, and nothing is created, closed or
   written for that entry. The check comes before the launch, because an id whose
@@ -808,7 +820,7 @@ Per entry, in this order:
   the remaining entries and exits 1: an entry that had a conversation and did not
   come back is a failure.
 - **Otherwise** — the tab comes back with the role's bootstrap and the recorded
-  session: `resumed coach of gba-server (session 01a1f453-…)`. A project whose
+  session: `restored coach of gba-server (session 01a1f453-…)`. A project whose
   space Herdr no longer has gets it back, created with that tab already in it,
   and the line says `, in a new space`.
 
@@ -821,26 +833,28 @@ The snapshot records when it was written and from which machine, and a pin that
 died and was recreated is a different terminal even under the same address. So
 the run warns — on stdout, or on stderr with `--json` — when the snapshot came
 from another machine, and when none of the terminals it names is live any more.
-A warning is not a refusal: the role and the session can still be resumed.
+A warning is not a refusal: the role and the session can still be brought back.
 
 `--dry-run` prints the plan for every entry and touches nothing: no space, no
 tab, no registry write. It is the way to check five projects before trusting the
 command with them. Its exit code is the one the real run would give, and a role
-it would bring back reads `would resume …`.
+it would bring back reads `would restore …`.
 
 A file that is not a snapshot — nothing at that path, something that is not
 JSON, or a JSON object with no `entries` list — is a failure, never an empty
-success.
+success. The snapshot is read from `snapshot.json`; a `saved.json` written by
+0.6.3 is read instead when no current file exists, and the run says which name it
+read before it reports the entries.
 
 ```text
-usage: torcha resume [-h] [--project PATH] [--json] [--dry-run]
+usage: torcha restore [-h] [--project PATH] [--json] [--dry-run]
 ```
 
 ### Arguments and options
 
 | Name | What it does |
 | --- | --- |
-| `--project` | `--project PATH`, the project directory to act on; the current one by default. Shared by every command (see above). The snapshot names the projects that are resumed, so this one only has to exist: it is where the run starts, not what it resumes. |
+| `--project` | `--project PATH`, the project directory to act on; the current one by default. Shared by every command (see above). The snapshot names the projects that are restored, so this one only has to exist: it is where the run starts, not what it restores. |
 | `--json` | Print one object on stdout — `dry_run`, `snapshot`, `entries` and `summary` — and move the per-entry lines and the warnings to stderr. [`json.md`](json.md) lists every field. |
 | `--dry-run` | Print what every entry would do and touch nothing: no space, no tab, no `tab.close`, no registry write. The exit code is the one the real run would give. |
 
@@ -848,8 +862,8 @@ usage: torcha resume [-h] [--project PATH] [--json] [--dry-run]
 
 | Code | Meaning |
 | --- | --- |
-| 0 | Every entry either came back, was already running, or had nothing to resume. |
-| 1 | An entry that had a conversation was not brought back — its project is gone, the role is no longer declared, the recorded session is no longer in Pi's store, the role's tab runs another session, its bootstrap no longer matches the mode recorded for the role or, with no record, `agents.json`, its tab could not be created, the agent did not appear, or the space and registry it needed could not be read. The other entries were still attempted and each says what happened. Also 1 when there is no snapshot, it is not JSON, it has no `entries` list: nothing is resumed and nothing is printed on stdout. |
+| 0 | Every entry either came back, was already running, or had nothing to restore. |
+| 1 | An entry that had a conversation was not brought back — its project is gone, the role is no longer declared, the recorded session is no longer in Pi's store, the role's tab runs another session, its bootstrap no longer matches the mode recorded for the role or, with no record, `agents.json`, its tab could not be created, the agent did not appear, or the space and registry it needed could not be read. The other entries were still attempted and each says what happened. Also 1 when there is no snapshot, it is not JSON, it has no `entries` list: nothing is restored and nothing is printed on stdout. |
 | 2 | Usage error. |
 
 ## `torcha handoff`
@@ -908,7 +922,7 @@ usage: torcha handoff run [-h] [--all] [--swap] [--use-existing] [--timeout TIME
 | --- | --- |
 | `role` | Role in the registry. Optional only because `--all` exists: one role or `--all`, not both, and neither is refused. These three rules are enforced by the command, not by the parser. |
 | `--all` | Every role, in sequence. The run stops at the first failure and says the other roles were not touched. Cannot be combined with a `role`; the command refuses the pair. |
-| `--swap` | Replace the session after validating the handoff: close the tab, relaunch with a new session id and the `recover` bootstrap, and mark the document `consumed`. The run says which mode it rendered — `orchestrator: bootstrap rendered in 'recover' mode for the successor` — and records it on the role's registry entry (`bootstrap_mode`, in the same write that records the new session), so the next `start`/`resume` compares the file against that mode instead of refusing it for a state the swap created; `torcha init` clears the record. Refused when `pi.bootstrap` is `none`, or when the role is no longer in `agents.json`. With `--swap` the agent is always asked again, even when a valid handoff already exists. |
+| `--swap` | Replace the session after validating the handoff: close the tab, relaunch with a new session id and the `recover` bootstrap, and mark the document `consumed`. The run says which mode it rendered — `orchestrator: bootstrap rendered in 'recover' mode for the successor` — and records it on the role's registry entry (`bootstrap_mode`, in the same write that records the new session), so the next `start`/`restore` compares the file against that mode instead of refusing it for a state the swap created; `torcha init` clears the record. Refused when `pi.bootstrap` is `none`, or when the role is no longer in `agents.json`. With `--swap` the agent is always asked again, even when a valid handoff already exists. |
 | `--use-existing` | Reuse the newest handoff on disk that is usable instead of asking the agent for another one. Requires `--swap`: without it the run is refused, because there is no session to replace and nothing is sent or written. Cannot be combined with `--force`; the command refuses the pair. A document is usable when it is `prepared`, validates, and its `git.head` is still the repository's — the same question the skip path asks, answered by the same lookup. A newer document whose head moved is passed over, and the run names both it and the document it used; when no document is usable, the refusal names the document and both shas in the same sentence the skip path prints for it, and a role with no prepared document at all falls back to asking, saying so. |
 | `--timeout` | Seconds to wait per agent, as a float (300 by default). It bounds both the wait for the document to be written and the wait for a mid-turn agent to finish before a swap. |
 | `--force` | Ask for the handoff again even when there is already a valid one. Without it, a role that already has a valid prepared handoff is skipped — except with `--swap`, which asks again regardless, so `--force` only changes a run without `--swap`. The skip uses the same lookup as `--use-existing`, so it names a newer document it passed over and why. |

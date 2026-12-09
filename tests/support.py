@@ -433,13 +433,13 @@ def load_modules():
         del sys.modules[name]
 
     import torcha.bootstrap
-    import torcha.commands.check
+    import torcha.commands.doctor
     import torcha.commands.handoff
     import torcha.commands.init
     import torcha.commands.init_launch
     import torcha.commands.inspect
-    import torcha.commands.resume
-    import torcha.commands.save
+    import torcha.commands.restore
+    import torcha.commands.snapshot
     import torcha.commands.start
     import torcha.commands.status
     import torcha.templates
@@ -481,13 +481,13 @@ def load_modules():
         handoff_command=torcha.commands.handoff,
         catch_up=torcha.commands.handoff.catch_up,
         start=torcha.commands.start.start,
-        save=torcha.commands.save.save,
-        save_module=torcha.commands.save,
-        resume=torcha.commands.resume.resume,
-        resume_module=torcha.commands.resume,
+        snapshot=torcha.commands.snapshot.snapshot,
+        snapshot_module=torcha.commands.snapshot,
+        restore=torcha.commands.restore.restore,
+        restore_module=torcha.commands.restore,
         templates=torcha.templates,
-        check=torcha.commands.check.check,
-        check_module=torcha.commands.check,
+        doctor=torcha.commands.doctor.doctor,
+        doctor_module=torcha.commands.doctor,
         inspect=torcha.commands.inspect.inspect,
         inspect_module=torcha.commands.inspect,
         inspect_page=torcha.inspect_page,
@@ -935,9 +935,14 @@ def render_bootstrap(project, folder, key="orchestrator", mode=None):
         paths.configure_project(home)
 
 
-def written_snapshot(state_home, entries, *, written_at=None, machine=None):
-    """The file `save` writes, built here so `resume` is never its own fixture."""
-    path = Path(state_home) / "torcha" / "saved.json"
+def written_snapshot(state_home, entries, *, written_at=None, machine=None,
+                     name="snapshot.json"):
+    """The file `snapshot` writes, built here so `restore` is never its own fixture.
+
+    `name` is there for the one case that is not the current one: a file 0.6.3
+    left under `saved.json`, which `restore` still reads.
+    """
+    path = Path(state_home) / "torcha" / name
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps({
         "written_at": written_at or datetime.now(timezone.utc).isoformat(),

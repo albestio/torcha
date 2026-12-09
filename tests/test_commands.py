@@ -3,7 +3,7 @@
 
 """Tests for the torcha commands, `init` excepted.
 
-`status`, `start`, `handoff catch-up`, `check` and `handoff`: each one is
+`status`, `start`, `handoff catch-up`, `doctor` and `handoff`: each one is
 exercised as a command,
 through what it prints, sends, writes and exits with. The files and
 formats those commands read stay in `tests/test_torcha.py`; the harness
@@ -1652,7 +1652,7 @@ def test_open_role_tab_is_the_path_the_four_launching_commands_share(project):
     """
     module = project.module
     for command in (sys.modules["torcha.commands.start"],
-                    module.resume_module, module.handoff_command,
+                    module.restore_module, module.handoff_command,
                     module.init_launch):
         assert command.open_role_tab is module.herdr.open_role_tab
 
@@ -3360,46 +3360,65 @@ def test_the_retention_limit_is_max_handoffs_and_it_is_validated(
             project.module.load_config()
 
 
-# --- check: the preconditions, under the name the surface wants -------------
+# --- doctor: the preconditions, under the name the ecosystem uses ------------
 
 
-# The 13 checks `docs/json.md` documents, in the order `check --json` prints them.
+# The 13 checks `docs/json.md` documents, in the order `doctor --json` prints them.
 CHECKS = ("python", "git", "repository", "herdr-app", "hc", "herdr-core",
           "config", "pi", "credentials", "memory", "bootstrap", "registry",
           "permissions")
 
 
-def test_check_is_the_only_name_the_parser_defines_for_the_preconditions(project):
-    """S4: no alias and no grace period — `doctor` is argparse's usage error.
+def test_doctor_is_the_only_name_the_parser_defines_for_the_preconditions(project):
+    """S4: no alias and no grace period — `check` is argparse's usage error.
 
     The parser is the contract, so it is read from the code: a name that exists
     answers `-h` with 0, and a name that was removed is refused before anything
-    is configured, read or written.
+    is configured, read or written. `brew doctor`, `npm doctor` and `flutter
+    doctor` own the word for "is my machine fit"; `check` means *compile*.
     """
     paths = [path for path, _parser in parsers_from_the_cli()]
-    assert "torcha check" in paths
-    assert "torcha doctor" not in paths
+    assert "torcha doctor" in paths
+    assert "torcha check" not in paths
 
-    removed = run_cli(project, "doctor")
+    removed = run_cli(project, "check")
     assert removed.returncode == 2
     assert removed.stdout == ""
 
-    kept = run_cli(project, "check", "-h")
+    kept = run_cli(project, "doctor", "-h")
     assert kept.returncode == 0
     assert "--json" in kept.stdout
 
 
-def test_check_prints_the_same_payload_and_summary_doctor_printed(project,
+def test_check_save_and_resume_are_usage_errors(project, state_home):
+    """No alias and no grace period: the three old verbs are argparse's errors.
+
+    Exit 2 is argparse's own code, so the proof that a name is gone is that the
+    parser refuses it before `cli.main()` configures a project: nothing on
+    stdout, no `herdr-app` or `hc` call, and no snapshot written.
+    """
+    for name in ("check", "save", "resume"):
+        result = run_cli(project, name)
+
+        assert result.returncode == 2, (name, result.stdout, result.stderr)
+        assert result.stdout == ""
+        assert name in result.stderr
+
+    assert project.commands() == []
+    assert not (state_home / "torcha").exists()
+
+
+def test_doctor_prints_the_same_payload_and_summary_check_printed(project,
                                                                  monkeypatch, capsys):
     """S4: a rename, not a feature — 13 checks, in order, one summary shape.
 
     The contract is the shape `docs/json.md` documents, not a count remembered:
     the names are the documented list and the summary partitions them by state.
     """
-    monkeypatch.setattr(project.module.check_module, "which",
+    monkeypatch.setattr(project.module.doctor_module, "which",
                         lambda name: "/usr/bin/" + name)
 
-    assert project.module.check(as_json=True) == 0
+    assert project.module.doctor(as_json=True) == 0
     payload = json.loads(capsys.readouterr().out)
 
     assert list(payload) == ["checks", "summary"]
@@ -3418,35 +3437,35 @@ def test_check_prints_the_same_payload_and_summary_doctor_printed(project,
                                    if check["state"] == "warn"]
 
 
-def test_check_still_exits_one_when_a_precondition_fails(project, monkeypatch,
+def test_doctor_still_exits_one_when_a_precondition_fails(project, monkeypatch,
                                                           capsys):
     """S4: the exit-code contract did not move with the name."""
-    monkeypatch.setattr(project.module.check_module, "which",
+    monkeypatch.setattr(project.module.doctor_module, "which",
                         lambda name: None if name == "herdr-app"
                         else "/usr/bin/" + name)
 
-    assert project.module.check(as_json=True) == 1
+    assert project.module.doctor(as_json=True) == 1
     payload = json.loads(capsys.readouterr().out)
     assert payload["summary"]["failures"] == ["herdr-app"]
 
 
 
-def test_check_passes_with_everything_in_place(project, monkeypatch, capsys):
-    monkeypatch.setattr(project.module.check_module, "which",
+def test_doctor_passes_with_everything_in_place(project, monkeypatch, capsys):
+    monkeypatch.setattr(project.module.doctor_module, "which",
                         lambda name: "/usr/bin/" + name)
-    assert project.module.check() == 0
+    assert project.module.doctor() == 0
     out = capsys.readouterr().out
     assert "0 failure(s)" in out
     assert "1 warning(s)" in out          # no hay registry todavía
 
 
-def test_check_keeps_the_text_report_the_old_name_printed(project, monkeypatch,
+def test_doctor_keeps_the_text_report_the_old_name_printed(project, monkeypatch,
                                                          capsys):
     """S4: the human report is the same list, line per check, no prose added."""
-    monkeypatch.setattr(project.module.check_module, "which",
+    monkeypatch.setattr(project.module.doctor_module, "which",
                         lambda name: "/usr/bin/" + name)
 
-    assert project.module.check() == 0
+    assert project.module.doctor() == 0
     out = capsys.readouterr().out
     for name in CHECKS:
         assert re.search(rf"^\[torcha\] +{re.escape(name)} +\S+ ", out, re.M), out
@@ -3454,52 +3473,52 @@ def test_check_keeps_the_text_report_the_old_name_printed(project, monkeypatch,
     assert "0 failure(s)" in out
 
 
-def test_check_fails_without_herdr_app(project, monkeypatch, capsys):
-    monkeypatch.setattr(project.module.check_module, "which",
+def test_doctor_fails_without_herdr_app(project, monkeypatch, capsys):
+    monkeypatch.setattr(project.module.doctor_module, "which",
                         lambda name: None if name == "herdr-app" else "/usr/bin/" + name)
-    assert project.module.check(as_json=True) == 1
+    assert project.module.doctor(as_json=True) == 1
 
     payload = json.loads(capsys.readouterr().out)
     assert "herdr-app" in payload["summary"]["failures"]
 
 
-def test_check_fails_when_the_core_does_not_answer(project, monkeypatch, capsys):
-    monkeypatch.setattr(project.module.check_module, "which",
+def test_doctor_fails_when_the_core_does_not_answer(project, monkeypatch, capsys):
+    monkeypatch.setattr(project.module.doctor_module, "which",
                         lambda name: "/usr/bin/" + name)
     project.state.write_text(json.dumps({"spaces": [], "calls": [], "hc_down": True}))
 
-    assert project.module.check(as_json=True) == 1
+    assert project.module.doctor(as_json=True) == 1
     payload = json.loads(capsys.readouterr().out)
     assert "herdr-core" in payload["summary"]["failures"]
 
 
-def test_check_fails_with_a_broken_config(project, monkeypatch, capsys):
-    monkeypatch.setattr(project.module.check_module, "which",
+def test_doctor_fails_with_a_broken_config(project, monkeypatch, capsys):
+    monkeypatch.setattr(project.module.doctor_module, "which",
                         lambda name: "/usr/bin/" + name)
     (project.root / ".torcha" / "agents.json").write_text('{"tabs": []}')
 
-    assert project.module.check(as_json=True) == 1
+    assert project.module.doctor(as_json=True) == 1
     payload = json.loads(capsys.readouterr().out)
     assert "config" in payload["summary"]["failures"]
 
 
-def test_check_warns_when_the_registry_is_partial(project, monkeypatch, capsys):
-    monkeypatch.setattr(project.module.check_module, "which",
+def test_doctor_warns_when_the_registry_is_partial(project, monkeypatch, capsys):
+    monkeypatch.setattr(project.module.doctor_module, "which",
                         lambda name: "/usr/bin/" + name)
     write_registry(project, status="partial")
 
-    assert project.module.check(as_json=True) == 0
+    assert project.module.doctor(as_json=True) == 0
     payload = json.loads(capsys.readouterr().out)
     assert "registry" in payload["summary"]["warnings"]
 
 
-def test_check_warns_when_a_bootstrap_file_holds_another_mode(project, monkeypatch, capsys):
+def test_doctor_warns_when_a_bootstrap_file_holds_another_mode(project, monkeypatch, capsys):
     """S16: the same disagreement, as a report that does not fail a healthy project."""
-    monkeypatch.setattr(project.module.check_module, "which",
+    monkeypatch.setattr(project.module.doctor_module, "which",
                         lambda name: "/usr/bin/" + name)
     seed_bootstrap_file(project, mode="recover")   # la config dice `greet`
 
-    assert project.module.check(as_json=True) == 0
+    assert project.module.doctor(as_json=True) == 0
 
     payload = json.loads(capsys.readouterr().out)
     assert "bootstrap" not in payload["summary"]["failures"]
@@ -3509,7 +3528,7 @@ def test_check_warns_when_a_bootstrap_file_holds_another_mode(project, monkeypat
     assert ".torcha/bootstrap/orchestrator.md" in check["detail"]
 
 
-def test_check_does_not_warn_about_the_mode_a_swap_rendered(project, monkeypatch,
+def test_doctor_does_not_warn_about_the_mode_a_swap_rendered(project, monkeypatch,
                                                             capsys):
     """§2.1: lo que el relevo grabó no es deriva, y check lee lo mismo que `start`.
 
@@ -3517,7 +3536,7 @@ def test_check_does_not_warn_about_the_mode_a_swap_rendered(project, monkeypatch
     demás roles sigue en `greet`. Ninguno es un hallazgo, y el detalle nombra el
     modo que grabó el relevo en vez de afirmar que todo coincide con `greet`.
     """
-    monkeypatch.setattr(project.module.check_module, "which",
+    monkeypatch.setattr(project.module.doctor_module, "which",
                         lambda name: "/usr/bin/" + name)
     for tab in TABS:
         seed_bootstrap_file(project, tab["key"])
@@ -3528,7 +3547,7 @@ def test_check_does_not_warn_about_the_mode_a_swap_rendered(project, monkeypatch
                                               interval=0.01, swap=True) == 0
     capsys.readouterr()          # la salida del relevo no es el objeto de check
 
-    assert project.module.check(as_json=True) == 0
+    assert project.module.doctor(as_json=True) == 0
 
     payload = json.loads(capsys.readouterr().out)
     check = next(item for item in payload["checks"] if item["name"] == "bootstrap")
@@ -3537,17 +3556,17 @@ def test_check_does_not_warn_about_the_mode_a_swap_rendered(project, monkeypatch
     assert "the mode a swap recorded for orchestrator" in check["detail"]
 
 
-def test_check_still_reports_a_file_that_matches_neither_mode(project, monkeypatch,
+def test_doctor_still_reports_a_file_that_matches_neither_mode(project, monkeypatch,
                                                                capsys):
     """§2.1: con un modo grabado, un fichero que no es ninguno se sigue viendo."""
-    monkeypatch.setattr(project.module.check_module, "which",
+    monkeypatch.setattr(project.module.doctor_module, "which",
                         lambda name: "/usr/bin/" + name)
     start_registry(project, bootstrap_mode="recover")
     path = project.root / ".torcha" / "bootstrap" / "orchestrator.md"
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text("a prompt nobody rendered\n")
 
-    assert project.module.check(as_json=True) == 0
+    assert project.module.doctor(as_json=True) == 0
 
     payload = json.loads(capsys.readouterr().out)
     check = next(item for item in payload["checks"] if item["name"] == "bootstrap")
@@ -3556,14 +3575,14 @@ def test_check_still_reports_a_file_that_matches_neither_mode(project, monkeypat
     assert "the registry records the 'recover' mode for it" in check["detail"]
 
 
-def test_check_is_quiet_about_bootstrap_files_that_match(project, monkeypatch, capsys):
+def test_doctor_is_quiet_about_bootstrap_files_that_match(project, monkeypatch, capsys):
     """S16: a file holding exactly the configured mode is not a finding."""
-    monkeypatch.setattr(project.module.check_module, "which",
+    monkeypatch.setattr(project.module.doctor_module, "which",
                         lambda name: "/usr/bin/" + name)
     for tab in TABS:
         seed_bootstrap_file(project, tab["key"])
 
-    assert project.module.check(as_json=True) == 0
+    assert project.module.doctor(as_json=True) == 0
 
     payload = json.loads(capsys.readouterr().out)
     check = next(item for item in payload["checks"] if item["name"] == "bootstrap")
@@ -4462,7 +4481,7 @@ def test_init_migrate_with_json_leaves_stdout_for_the_machine(project):
 
 @pytest.mark.parametrize("args", [
     ("init", "--plain"), ("init", "--discover"), ("init", "--list-templates"),
-    ("status",), ("check",),
+    ("status",), ("doctor",),
     ("start",), ("handoff", "catch-up", "orchestrator"),
     ("handoff", "validate", "handoff.md"), ("handoff", "run"),
 ])
@@ -4654,7 +4673,7 @@ def test_the_bootstrap_mode_is_read_in_one_place(project):
     assert mode({"pi": {"bootstrap": "recover"}}) == "recover"
     assert mode({"pi": {"bootstrap": "none"}}) == "none"
     # Y las seis rutas preguntan a ese lector y no a una copia suya.
-    for name in ("torcha.commands.check", "torcha.commands.init",
+    for name in ("torcha.commands.doctor", "torcha.commands.init",
                  "torcha.commands.handoff", "torcha.commands.init_launch",
                  "torcha.team"):
         assert sys.modules[name].bootstrap_mode is mode, name
@@ -4720,12 +4739,12 @@ def test_match_tab_entry_is_asked_from_live_not_from_a_command(project):
         assert sys.modules[name].match_tab_entry is entry, name
 
 
-# --- save -------------------------------------------------------------------
+# --- snapshot ---------------------------------------------------------------
 
 
 @pytest.fixture
 def state_home(tmp_path, monkeypatch):
-    """An XDG state home inside the test: no run of `save` reaches this machine."""
+    """An XDG state home inside the test: no run of `snapshot` reaches this machine."""
     directory = tmp_path / "xdg-state"
     monkeypatch.setenv("XDG_STATE_HOME", str(directory))
     return directory
@@ -4737,7 +4756,7 @@ def three_pinned(project, tmp_path):
     `other` is a second torcha project whose registry records `worker_1` in the
     terminal `t-role`. `notes` is a directory that is not a torcha project at
     all, and `t-unrecorded` works in `other` without being any of its roles: the
-    three facts `save` has to keep apart.
+    three facts `snapshot` has to keep apart.
     """
     other = other_project(tmp_path / "other", {"worker_1": {
         "name": "Worker 1", "tab_id": "tb9", "terminal_id": "t-role",
@@ -4752,24 +4771,24 @@ def three_pinned(project, tmp_path):
     return other, notes
 
 
-def saved_snapshot(state_home):
-    return json.loads((state_home / "torcha" / "saved.json").read_text())
+def snapshot_on_disk(state_home):
+    return json.loads((state_home / "torcha" / "snapshot.json").read_text())
 
 
-def test_save_stores_the_role_and_session_of_a_pinned_terminal(project, tmp_path,
+def test_snapshot_stores_the_role_and_session_of_a_pinned_terminal(project, tmp_path,
                                                                capsys, state_home):
     """S1: the registry of the terminal's own project names the role and session."""
     other, _notes = three_pinned(project, tmp_path)
 
-    assert project.module.save() == 0
+    assert project.module.snapshot() == 0
     out = capsys.readouterr().out
 
-    entries = {entry["address"]: entry for entry in saved_snapshot(state_home)["entries"]}
+    entries = {entry["address"]: entry for entry in snapshot_on_disk(state_home)["entries"]}
     assert entries["t-role"] == {
         "address": "t-role", "cwd": str(other), "agent": "pi",
         "where": "proj / Worker 1", "role": "worker_1", "session_id": SESSION}
     assert f"role worker_1 of project other, session {SESSION}" in out
-    assert "3 pinned terminal(s) saved to" in out
+    assert "3 pinned terminal(s) written to" in out
 
 
 def test_a_pinned_terminal_outside_torcha_is_stored_as_a_plain_terminal(
@@ -4777,10 +4796,10 @@ def test_a_pinned_terminal_outside_torcha_is_stored_as_a_plain_terminal(
     """S3: a cwd that is not a torcha project gets no role and no session."""
     _other, notes = three_pinned(project, tmp_path)
 
-    assert project.module.save() == 0
+    assert project.module.snapshot() == 0
     out = capsys.readouterr().out
 
-    entries = {entry["address"]: entry for entry in saved_snapshot(state_home)["entries"]}
+    entries = {entry["address"]: entry for entry in snapshot_on_disk(state_home)["entries"]}
     assert entries["t-notes"]["cwd"] == str(notes)
     assert entries["t-notes"]["role"] is None
     assert entries["t-notes"]["session_id"] is None
@@ -4792,10 +4811,10 @@ def test_a_pinned_terminal_no_role_records_stores_no_role(project, tmp_path,
     """S3: a torcha project is not enough; the registry must name this terminal."""
     three_pinned(project, tmp_path)
 
-    assert project.module.save() == 0
+    assert project.module.snapshot() == 0
     out = capsys.readouterr().out
 
-    entries = {entry["address"]: entry for entry in saved_snapshot(state_home)["entries"]}
+    entries = {entry["address"]: entry for entry in snapshot_on_disk(state_home)["entries"]}
     assert entries["t-unrecorded"]["role"] is None
     assert entries["t-unrecorded"]["session_id"] is None
     assert "terminal only: no role of other records this terminal" in out
@@ -4811,10 +4830,10 @@ def test_a_project_without_a_registry_stores_the_terminal_only(project, tmp_path
     seed_live(project, [live_tab("tb1", "Fresh", "t-fresh", cwd=str(fresh),
                                  pinned=True)])
 
-    assert project.module.save() == 0
+    assert project.module.snapshot() == 0
     out = capsys.readouterr().out
 
-    entry = saved_snapshot(state_home)["entries"][0]
+    entry = snapshot_on_disk(state_home)["entries"][0]
     assert entry["role"] is None and entry["session_id"] is None
     assert "terminal only: The registry does not exist" in out
 
@@ -4824,19 +4843,19 @@ def test_the_snapshot_is_written_where_xdg_state_home_says(project, tmp_path,
     """S2: the snapshot lives outside every project, because the pins span them."""
     three_pinned(project, tmp_path)
 
-    assert project.module.save() == 0
+    assert project.module.snapshot() == 0
     out = capsys.readouterr().out
 
-    path = state_home / "torcha" / "saved.json"
-    snapshot = saved_snapshot(state_home)
+    path = state_home / "torcha" / "snapshot.json"
+    snapshot = snapshot_on_disk(state_home)
     assert datetime.fromisoformat(snapshot["written_at"]).tzinfo is not None
     assert snapshot["machine"] == socket.gethostname()
     assert [entry["address"] for entry in snapshot["entries"]] == [
         "t-role", "t-notes", "t-unrecorded"]
     assert str(path) in out
-    assert not (project.root / ".torcha" / "saved.json").exists()
+    assert not (project.root / ".torcha" / "snapshot.json").exists()
     # Written by the repository's atomic writer: no temp file survives it.
-    assert [item.name for item in path.parent.iterdir()] == ["saved.json"]
+    assert [item.name for item in path.parent.iterdir()] == ["snapshot.json"]
 
 
 def test_the_snapshot_defaults_to_local_state_under_home(project, monkeypatch,
@@ -4845,29 +4864,29 @@ def test_the_snapshot_defaults_to_local_state_under_home(project, monkeypatch,
     monkeypatch.delenv("XDG_STATE_HOME", raising=False)
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
 
-    assert project.module.paths.saved_snapshot_file() == (
-        tmp_path / "home" / ".local" / "state" / "torcha" / "saved.json")
+    assert project.module.paths.snapshot_file() == (
+        tmp_path / "home" / ".local" / "state" / "torcha" / "snapshot.json")
 
 
-def test_save_json_prints_the_snapshot_and_narrates_on_stderr(
+def test_snapshot_json_prints_the_snapshot_and_narrates_on_stderr(
         project, tmp_path, capsys, state_home):
     """`--json`: one object on stdout, exactly the file, and the why on stderr."""
     three_pinned(project, tmp_path)
 
-    assert project.module.save(as_json=True) == 0
+    assert project.module.snapshot(as_json=True) == 0
     captured = capsys.readouterr()
 
-    assert json.loads(captured.out) == saved_snapshot(state_home)
+    assert json.loads(captured.out) == snapshot_on_disk(state_home)
     assert "role worker_1 of project other" in captured.err
     assert "term-in" not in captured.out  # no prose in the object
 
 
-def test_save_asks_herdr_core_for_the_pin_label(project, tmp_path, capsys,
+def test_snapshot_asks_herdr_core_for_the_pin_label(project, tmp_path, capsys,
                                                 state_home):
     """S1: the pin is read through the existing transport, with that exact argv."""
     three_pinned(project, tmp_path)
 
-    assert project.module.save() == 0
+    assert project.module.snapshot() == 0
     capsys.readouterr()
 
     reads = [call for call in project.read_state()["hc_calls"]
@@ -4876,23 +4895,23 @@ def test_save_asks_herdr_core_for_the_pin_label(project, tmp_path, capsys,
 
 
 def test_an_empty_pin_set_is_a_failure_that_writes_nothing(project, state_home):
-    """A snapshot of nothing would resume nothing, so it is not written."""
-    result = run_cli(project, "save")
+    """A snapshot of nothing would restore nothing, so it is not written."""
+    result = run_cli(project, "snapshot")
 
     assert result.returncode == 1
     assert "no pinned terminals" in result.stderr
-    assert not (state_home / "torcha" / "saved.json").exists()
+    assert not (state_home / "torcha" / "snapshot.json").exists()
 
 
 def test_herdr_core_not_answering_is_a_reported_failure(project, state_home):
     project.state.write_text(json.dumps({"spaces": [], "calls": [],
                                          "hc_down": True}))
 
-    result = run_cli(project, "save")
+    result = run_cli(project, "snapshot")
 
     assert result.returncode == 1
     assert "herdr-core could not list the pinned terminals" in result.stderr
-    assert not (state_home / "torcha" / "saved.json").exists()
+    assert not (state_home / "torcha" / "snapshot.json").exists()
 
 
 def test_an_answer_that_is_not_json_is_a_reported_failure(project, state_home):
@@ -4900,14 +4919,14 @@ def test_an_answer_that_is_not_json_is_a_reported_failure(project, state_home):
     project.state.write_text(json.dumps({"spaces": [], "calls": [],
                                          "hc_ls_not_json": True}))
 
-    result = run_cli(project, "save")
+    result = run_cli(project, "snapshot")
 
     assert result.returncode == 1
     assert "not JSON" in result.stderr
-    assert not (state_home / "torcha" / "saved.json").exists()
+    assert not (state_home / "torcha" / "snapshot.json").exists()
 
 
-# --- save asks the pinned agents to write their memory, only with `--memory` ----
+# --- snapshot asks the pinned agents to write their memory, only with `--memory` --
 
 
 def pinned_role(project, tmp_path, *, role="worker_1", terminal="t-role",
@@ -4936,7 +4955,7 @@ def test_a_pinned_agent_is_asked_once_for_its_memory(project, tmp_path, capsys,
     project."""
     three_pinned(project, tmp_path)
 
-    assert project.module.save(memory=True) == 0
+    assert project.module.snapshot(memory=True) == 0
     out = capsys.readouterr().out
 
     asks = memory_asks(project)
@@ -4951,7 +4970,7 @@ def test_the_ask_states_the_duty_and_the_no_file_rule(project, tmp_path, capsys,
     """S4: the project is named, Engram is the destination, no file may change."""
     three_pinned(project, tmp_path)
 
-    assert project.module.save(memory=True) == 0
+    assert project.module.snapshot(memory=True) == 0
     capsys.readouterr()
 
     _address, text = memory_asks(project)[0]
@@ -4970,7 +4989,7 @@ def test_a_pinned_shell_is_not_asked_and_the_line_says_why(project, tmp_path,
     """S5: a shell in the foreground is not an agent, and is never typed into."""
     pinned_role(project, tmp_path, app=None, fg=["/usr/bin/bash"])
 
-    assert project.module.save(memory=True) == 0
+    assert project.module.snapshot(memory=True) == 0
     out = capsys.readouterr().out
 
     assert memory_asks(project) == []
@@ -4983,7 +5002,7 @@ def test_a_working_agent_is_not_asked_and_the_line_says_why(project, tmp_path,
     """S4: a prompt sent into a running turn lands in the middle of somebody's edit."""
     pinned_role(project, tmp_path, state="working")
 
-    assert project.module.save(memory=True) == 0
+    assert project.module.snapshot(memory=True) == 0
     out = capsys.readouterr().out
 
     assert memory_asks(project) == []
@@ -4995,23 +5014,23 @@ def test_ask_writes_the_snapshot_then_asks_the_agents(project, tmp_path,
     """`--memory`: the snapshot as always, and only then the one agent it may type into."""
     three_pinned(project, tmp_path)
 
-    result = run_cli(project, "save", "--memory")
+    result = run_cli(project, "snapshot", "--memory")
 
     assert result.returncode == 0
     assert [address for address, _ in memory_asks(project)] == ["t-role"]
     assert "asked worker_1 of other" in result.stdout
     assert "no agent was asked to write its memory" not in result.stdout
-    entries = saved_snapshot(state_home)["entries"]
+    entries = snapshot_on_disk(state_home)["entries"]
     assert [entry["address"] for entry in entries] == [
         "t-role", "t-notes", "t-unrecorded"]
 
 
-def test_save_without_ask_writes_the_snapshot_and_types_into_no_terminal(
+def test_snapshot_without_ask_writes_the_snapshot_and_types_into_no_terminal(
         project, tmp_path, state_home):
     """The default: the record only. Writing into a live terminal is never implicit."""
     three_pinned(project, tmp_path)
 
-    result = run_cli(project, "save")
+    result = run_cli(project, "snapshot")
 
     assert result.returncode == 0
     assert memory_asks(project) == []
@@ -5019,9 +5038,9 @@ def test_save_without_ask_writes_the_snapshot_and_types_into_no_terminal(
     assert [call for call in project.read_state()["hc_calls"]
             if call[:1] == ["send"]] == []
     assert "asked worker_1 of other" not in result.stdout
-    assert "3 pinned terminal(s) saved to" in result.stdout
+    assert "3 pinned terminal(s) written to" in result.stdout
     assert result.stdout.count("no agent was asked to write its memory") == 1
-    entries = saved_snapshot(state_home)["entries"]
+    entries = snapshot_on_disk(state_home)["entries"]
     assert [entry["address"] for entry in entries] == [
         "t-role", "t-notes", "t-unrecorded"]
 
@@ -5035,22 +5054,22 @@ def test_ask_is_no_longer_an_option(project, tmp_path, state_home):
     """
     three_pinned(project, tmp_path)
 
-    result = run_cli(project, "save", "--ask")
+    result = run_cli(project, "snapshot", "--ask")
 
     assert result.returncode == 2
     assert "--ask" in result.stderr
-    assert not (state_home / "torcha" / "saved.json").exists()
+    assert not (state_home / "torcha" / "snapshot.json").exists()
 
 
 def test_no_memory_is_no_longer_an_option(project, tmp_path, state_home):
     """The flag that used to make asking opt-out is gone; `--memory` replaced it."""
     three_pinned(project, tmp_path)
 
-    result = run_cli(project, "save", "--no-memory")
+    result = run_cli(project, "snapshot", "--no-memory")
 
     assert result.returncode == 2
     assert "--no-memory" in result.stderr
-    assert not (state_home / "torcha" / "saved.json").exists()
+    assert not (state_home / "torcha" / "snapshot.json").exists()
 
 
 def test_a_failed_send_is_reported_and_the_rest_are_still_asked(project, tmp_path,
@@ -5067,7 +5086,7 @@ def test_a_failed_send_is_reported_and_the_rest_are_still_asked(project, tmp_pat
     project.state.write_text(json.dumps({
         **project.read_state(), "hc_send_fails_for": ["t-one"]}))
 
-    result = run_cli(project, "save", "--memory")
+    result = run_cli(project, "snapshot", "--memory")
 
     assert result.returncode == 1
     assert [address for address, _ in memory_asks(project)] == ["t-two"]
@@ -5082,10 +5101,10 @@ def test_the_snapshot_is_written_even_when_every_ask_fails(project, tmp_path,
     project.state.write_text(json.dumps({
         **project.read_state(), "hc_send_fails": True}))
 
-    result = run_cli(project, "save", "--memory")
+    result = run_cli(project, "snapshot", "--memory")
 
     assert result.returncode == 1
-    entries = saved_snapshot(state_home)["entries"]
+    entries = snapshot_on_disk(state_home)["entries"]
     assert [entry["address"] for entry in entries] == [
         "t-role", "t-notes", "t-unrecorded"]
 
@@ -5095,33 +5114,33 @@ def test_an_agent_that_cannot_be_read_is_not_asked(project, tmp_path, capsys,
     """No foreground is a missing verdict, not the permission to type anyway."""
     pinned_role(project, tmp_path, fg=[])
 
-    assert project.module.save(memory=True) == 0
+    assert project.module.snapshot(memory=True) == 0
     out = capsys.readouterr().out
 
     assert memory_asks(project) == []
     assert "not asked: the foreground process could not be read" in out
 
 
-# --- resume -----------------------------------------------------------------
+# --- restore ----------------------------------------------------------------
 
 B_SESSION = "22222222-2222-4222-8222-222222222222"
 
 
 def snapshot_entry(cwd, *, role="worker_1", session=SESSION, address="t-role",
                    agent="pi", where="proj / Worker 1"):
-    """One entry of the file `save` writes: what `resume` reads and nothing more."""
+    """One entry of the file `snapshot` writes: what `restore` reads and nothing more."""
     return {"address": address, "cwd": str(cwd), "agent": agent,
             "where": where, "role": role, "session_id": session}
 
 
 def resumable_role(project, tmp_path, *, session=None, role="worker_1",
                    space="sp01", names=None):
-    """A second project with one role, and the live space `resume` must reopen it in.
+    """A second project with one role, and the live space `restore` must reopen it in.
 
     The registry records a tab and a terminal that are gone, and no session: the
     conversation to bring back is the one in the snapshot, so a run that resumes
     anything but that id has minted one. `orchestrator` is always declared first,
-    because `agents.json` that `resume` loads has to be a file torcha reads.
+    because `agents.json` that `restore` loads has to be a file torcha reads.
     """
     missing = {"tab_id": "tb-gone", "terminal_id": "t-gone",
                "pane_id": "p-gone", "session_id": session}
@@ -5146,7 +5165,7 @@ def created_argv(project, name):
     return json.loads(made[0]["argv"])
 
 
-def test_resume_brings_back_the_recorded_session(project, tmp_path, state_home,
+def test_restore_brings_back_the_recorded_session(project, tmp_path, state_home,
                                                 pi_agent):
     """S6/S10: the tab comes back with the bootstrap and the snapshot's session."""
     other = resumable_role(project, tmp_path)
@@ -5154,7 +5173,7 @@ def test_resume_brings_back_the_recorded_session(project, tmp_path, state_home,
     write_transcript(pi_agent, SESSION)
     written_snapshot(state_home, [snapshot_entry(other)])
 
-    result = run_cli(project, "resume")
+    result = run_cli(project, "restore")
 
     assert result.returncode == 0, result.stderr
     argv = created_argv(project, "Worker 1")
@@ -5168,11 +5187,11 @@ def test_resume_brings_back_the_recorded_session(project, tmp_path, state_home,
     entry = registry_of(other)["herdr"]["tabs"]["worker_1"]
     assert entry["session_id"] == SESSION
     assert entry["tab_id"] == created_tab(project, "Worker 1")["id"]
-    assert f"resumed worker_1 of other (session {SESSION})" in result.stdout
-    assert "1 resumed, 0 already running, 0 skipped" in result.stdout
+    assert f"restored worker_1 of other (session {SESSION})" in result.stdout
+    assert "1 restored, 0 already running, 0 skipped" in result.stdout
 
 
-def test_an_entry_with_nothing_to_resume_is_skipped_with_its_reason(
+def test_an_entry_with_nothing_to_restore_is_skipped_with_its_reason(
         project, state_home, pi_agent):
     """S6: no role, or no session, is "a plain terminal", not a guess."""
     written_snapshot(state_home, [
@@ -5182,14 +5201,14 @@ def test_an_entry_with_nothing_to_resume_is_skipped_with_its_reason(
          "where": "other / Worker 1", "role": "worker_1", "session_id": None},
     ])
 
-    result = run_cli(project, "resume")
+    result = run_cli(project, "restore")
 
     assert result.returncode == 0, result.stderr
     lines = [line for line in without_prefix(result.stdout).splitlines()
              if line.startswith("  t-")]
     assert lines == [
-        "  t-shell  skipped: saved as a plain terminal, nothing to resume",
-        "  t-role  skipped: saved as a plain terminal, nothing to resume"]
+        "  t-shell  skipped: saved as a plain terminal, nothing to restore",
+        "  t-role  skipped: saved as a plain terminal, nothing to restore"]
     assert project.commands() == []
 
 
@@ -5199,7 +5218,7 @@ def test_a_project_whose_directory_is_gone_is_skipped(project, tmp_path,
     gone = tmp_path / "gone"
     written_snapshot(state_home, [snapshot_entry(gone)])
 
-    result = run_cli(project, "resume")
+    result = run_cli(project, "restore")
 
     assert result.returncode == 1
     assert f"skipped: {gone} is gone" in result.stdout
@@ -5213,7 +5232,7 @@ def test_a_role_the_project_no_longer_declares_is_skipped(project, tmp_path,
     other = resumable_role(project, tmp_path)
     written_snapshot(state_home, [snapshot_entry(other, role="worker_2")])
 
-    result = run_cli(project, "resume")
+    result = run_cli(project, "restore")
 
     assert result.returncode == 1
     assert "skipped: project other no longer declares role worker_2" in result.stdout
@@ -5235,7 +5254,7 @@ def test_a_tab_running_another_session_is_skipped_and_nothing_is_closed(
     written_snapshot(state_home, [snapshot_entry(other)])
     before = (other / ".torcha/registry.json").read_bytes()
 
-    result = run_cli(project, "resume")
+    result = run_cli(project, "restore")
 
     assert result.returncode == 1
     assert (f"skipped: the tab of worker_1 of other runs session {B_SESSION}, "
@@ -5259,7 +5278,7 @@ def test_a_role_already_running_its_recorded_session_is_left_alone(
                                  session=SESSION)])
     written_snapshot(state_home, [snapshot_entry(other)])
 
-    result = run_cli(project, "resume")
+    result = run_cli(project, "restore")
 
     assert result.returncode == 0, result.stderr
     assert f"already running worker_1 of other (session {SESSION})" in result.stdout
@@ -5276,7 +5295,7 @@ def test_a_project_whose_space_is_gone_gets_it_back_with_the_role_in_it(
     write_transcript(pi_agent, SESSION)
     written_snapshot(state_home, [snapshot_entry(other)])
 
-    result = run_cli(project, "resume")
+    result = run_cli(project, "restore")
 
     assert result.returncode == 0, result.stderr
     made = project.options_for("space.new")
@@ -5290,11 +5309,11 @@ def test_a_project_whose_space_is_gone_gets_it_back_with_the_role_in_it(
     entry = registry_of(other)["herdr"]
     assert entry["space_id"] == "sp02"
     assert entry["tabs"]["worker_1"]["session_id"] == SESSION
-    assert f"resumed worker_1 of other (session {SESSION}), in a new space" \
+    assert f"restored worker_1 of other (session {SESSION}), in a new space" \
         in result.stdout
 
 
-def test_resume_names_a_tab_it_could_not_open(project, tmp_path, state_home,
+def test_restore_names_a_tab_it_could_not_open(project, tmp_path, state_home,
                                              pi_agent):
     """El fallo de creación se dice con el rol y el proyecto, y no escribe nada."""
     other = resumable_role(project, tmp_path)
@@ -5305,7 +5324,7 @@ def test_resume_names_a_tab_it_could_not_open(project, tmp_path, state_home,
         {**project.read_state(), "tab_new_fail_name": "Worker 1"}))
     before = registry_of(other)
 
-    result = run_cli(project, "resume")
+    result = run_cli(project, "restore")
 
     assert result.returncode == 1
     assert ("skipped: the tab of worker_1 of other could not be created"
@@ -5313,7 +5332,7 @@ def test_resume_names_a_tab_it_could_not_open(project, tmp_path, state_home,
     assert registry_of(other)["herdr"]["tabs"] == before["herdr"]["tabs"]
 
 
-def test_resume_names_a_close_it_could_not_do(project, tmp_path, state_home,
+def test_restore_names_a_close_it_could_not_do(project, tmp_path, state_home,
                                               pi_agent):
     """Un cierre fallido no es una creación fallida, y no cambia el registro."""
     other = other_project(tmp_path / "other", {
@@ -5332,7 +5351,7 @@ def test_resume_names_a_close_it_could_not_do(project, tmp_path, state_home,
         {**project.read_state(), "tab_close_fail_id": "tb9"}))
     before = (other / ".torcha" / "registry.json").read_bytes()
 
-    result = run_cli(project, "resume")
+    result = run_cli(project, "restore")
 
     assert result.returncode == 1
     assert ("skipped: could not close the tab of worker_1 of other: "
@@ -5351,18 +5370,18 @@ def test_dry_run_prints_the_plan_and_touches_nothing(project, tmp_path, state_ho
                                  snapshot_entry(other, role="worker_2",
                                                 address="t-two")])
     before = (other / ".torcha/registry.json").read_bytes()
-    snapshot_before = (state_home / "torcha" / "saved.json").read_bytes()
+    snapshot_before = (state_home / "torcha" / "snapshot.json").read_bytes()
 
-    result = run_cli(project, "resume", "--dry-run")
+    result = run_cli(project, "restore", "--dry-run")
 
     # The exit code is the one the real run would give: this plan loses an entry.
     assert result.returncode == 1, result.stderr
-    assert f"would resume worker_1 of other (session {SESSION})" in result.stdout
+    assert f"would restore worker_1 of other (session {SESSION})" in result.stdout
     assert "skipped: project other no longer declares role worker_2" in result.stdout
     assert "--dry-run: nothing was created, closed or written." in result.stdout
     assert project.commands() == []
     assert (other / ".torcha/registry.json").read_bytes() == before
-    assert (state_home / "torcha" / "saved.json").read_bytes() == snapshot_before
+    assert (state_home / "torcha" / "snapshot.json").read_bytes() == snapshot_before
 
 
 def test_a_dry_run_over_a_missing_space_creates_no_space(project, tmp_path,
@@ -5375,7 +5394,7 @@ def test_a_dry_run_over_a_missing_space_creates_no_space(project, tmp_path,
     write_transcript(pi_agent, SESSION)
     written_snapshot(state_home, [snapshot_entry(other)])
 
-    result = run_cli(project, "resume", "--dry-run")
+    result = run_cli(project, "restore", "--dry-run")
 
     assert result.returncode == 0, result.stderr
     assert "in a new space" in result.stdout
@@ -5384,7 +5403,7 @@ def test_a_dry_run_over_a_missing_space_creates_no_space(project, tmp_path,
 
 
 @pytest.mark.parametrize("content, message", [
-    (None, "There is no snapshot to resume from"),
+    (None, "There is no snapshot to restore from"),
     ("{not json", "Could not read the snapshot"),
     ('{"written_at": "2026-12-03T09:00:00+00:00", "machine": "m"}',
      "has no 'entries' list"),
@@ -5393,15 +5412,56 @@ def test_a_snapshot_that_is_not_one_is_a_reported_failure(project, state_home,
                                                           content, message):
     """An empty success would claim five projects were brought back."""
     if content is not None:
-        path = state_home / "torcha" / "saved.json"
+        path = state_home / "torcha" / "snapshot.json"
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(content)
 
-    result = run_cli(project, "resume")
+    result = run_cli(project, "restore")
 
     assert result.returncode == 1
     assert message in result.stderr
     assert result.stdout == ""
+
+
+def test_a_snapshot_under_the_old_name_is_still_restored(project, tmp_path,
+                                                         state_home, pi_agent):
+    """0.6.3 wrote `saved.json`: the rename must not lose a file it left behind.
+
+    The old name is read, never written, and the run says which name it read so
+    a human can re-run `snapshot` and move the record to the current one.
+    """
+    other = resumable_role(project, tmp_path)
+    render_bootstrap(project, other, "worker_1")
+    write_transcript(pi_agent, SESSION)
+    legacy = written_snapshot(state_home, [snapshot_entry(other)],
+                              name="saved.json")
+    assert not (state_home / "torcha" / "snapshot.json").exists()
+
+    result = run_cli(project, "restore")
+
+    assert result.returncode == 0, result.stderr
+    assert f"restored worker_1 of other (session {SESSION})" in result.stdout
+    assert f"read the snapshot from its old name: {legacy}" in result.stdout
+    assert "run 'torcha snapshot'" in result.stdout.lower()
+
+
+def test_the_current_snapshot_name_wins_over_the_old_one(project, state_home,
+                                                         pi_agent):
+    """Two files, one snapshot: `snapshot.json` decides and the old one is not read."""
+    written_snapshot(state_home, [
+        {"address": "t-new", "cwd": "/nowhere/new", "agent": "bash",
+         "where": "notes / shell", "role": None, "session_id": None}])
+    written_snapshot(state_home, [
+        {"address": "t-old", "cwd": "/nowhere/old", "agent": "bash",
+         "where": "notes / shell", "role": None, "session_id": None}],
+        name="saved.json")
+
+    result = run_cli(project, "restore")
+
+    assert result.returncode == 0, result.stderr
+    assert "t-new" in result.stdout
+    assert "t-old" not in result.stdout
+    assert "old name" not in result.stdout
 
 
 def test_two_projects_in_one_run_each_see_their_own_config(project, tmp_path,
@@ -5429,7 +5489,7 @@ def test_two_projects_in_one_run_each_see_their_own_config(project, tmp_path,
                                                 session=B_SESSION,
                                                 address="t-b-role")])
 
-    result = run_cli(project, "resume")
+    result = run_cli(project, "restore")
 
     assert result.returncode == 0, result.stderr
     made = {item["name"]: item for item in made_tabs(project)}
@@ -5461,14 +5521,14 @@ def test_a_snapshot_older_than_the_terminals_it_describes_warns(project, tmp_pat
                      written_at="2026-01-02T03:04:05+00:00",
                      machine="ana-old-laptop")
 
-    result = run_cli(project, "resume")
+    result = run_cli(project, "restore")
 
     assert "written on ana-old-laptop" in result.stdout
     assert "none of the 1 terminal(s) this snapshot records is live any more" \
         in result.stdout
 
 
-def test_resume_json_reports_every_entry_on_stdout(project, tmp_path, state_home,
+def test_restore_json_reports_every_entry_on_stdout(project, tmp_path, state_home,
                                                   pi_agent):
     """`--json`: one object on stdout, and the narration on stderr."""
     other = resumable_role(project, tmp_path)
@@ -5477,20 +5537,20 @@ def test_resume_json_reports_every_entry_on_stdout(project, tmp_path, state_home
     written_snapshot(state_home, [snapshot_entry(other), snapshot_entry(
         tmp_path / "gone", address="t-gone-project")])
 
-    result = run_cli(project, "resume", "--json")
+    result = run_cli(project, "restore", "--json")
 
     payload = json.loads(result.stdout)
     assert [entry["outcome"] for entry in payload["entries"]] == [
-        "resumed", "skipped"]
+        "restored", "skipped"]
     assert payload["entries"][0]["role"] == "worker_1"
     assert payload["entries"][0]["performed"] is True
     assert payload["entries"][1]["performed"] is False
-    assert payload["summary"] == {"resumed": 1, "already_running": 0,
+    assert payload["summary"] == {"restored": 1, "already_running": 0,
                                   "skipped": 1, "not_restored": 1}
     assert payload["dry_run"] is False
     assert payload["snapshot"]["machine"]
     assert result.returncode == 1
-    assert "resumed worker_1 of other" in result.stderr
+    assert "restored worker_1 of other" in result.stderr
 
 def test_a_role_tab_holding_a_pi_with_no_session_is_not_replaced(project, tmp_path,
                                                                  state_home,
@@ -5507,7 +5567,7 @@ def test_a_role_tab_holding_a_pi_with_no_session_is_not_replaced(project, tmp_pa
                                  fg=["pi"])])
     written_snapshot(state_home, [snapshot_entry(other)])
 
-    result = run_cli(project, "resume")
+    result = run_cli(project, "restore")
 
     assert result.returncode == 1
     assert ("skipped: the tab of worker_1 of other holds a Pi whose session "
@@ -5519,7 +5579,7 @@ def test_a_role_tab_holding_a_pi_with_no_session_is_not_replaced(project, tmp_pa
 def test_a_tab_this_command_runs_in_is_never_replaced(project, tmp_path,
                                                       state_home, capsys,
                                                       pi_agent):
-    """Replacing it would kill the resume halfway through, so it is reported."""
+    """Replacing it would kill the restore halfway through, so it is reported."""
     other = other_project(tmp_path / "other", {
         "orchestrator": {"name": "Orquestador", "tab_id": "tb-o",
                          "terminal_id": "t-o", "pane_id": "p-o",
@@ -5531,7 +5591,7 @@ def test_a_tab_this_command_runs_in_is_never_replaced(project, tmp_path,
                                  pid=os.getpid(), cwd=str(other))])
     written_snapshot(state_home, [snapshot_entry(other)])
 
-    assert project.module.resume() == 1
+    assert project.module.restore() == 1
     out = capsys.readouterr().out
 
     assert ("skipped: this command runs in the tab of worker_1 of other, so "
@@ -5548,17 +5608,17 @@ def test_a_dry_run_json_says_nothing_was_performed(project, tmp_path, state_home
     write_transcript(pi_agent, SESSION)
     written_snapshot(state_home, [snapshot_entry(other)])
 
-    result = run_cli(project, "resume", "--dry-run", "--json")
+    result = run_cli(project, "restore", "--dry-run", "--json")
 
     payload = json.loads(result.stdout)
     assert payload["dry_run"] is True
-    assert payload["entries"][0]["outcome"] == "resumed"
+    assert payload["entries"][0]["outcome"] == "restored"
     assert payload["entries"][0]["performed"] is False
     assert payload["entries"][0]["tab_id"] is None
     assert project.commands() == []
 
 
-# --- resume: continuing a conversation, never starting one (S10) ------------
+# --- restore: continuing a conversation, never starting one (S10) -----------
 
 UUID_SHAPE = re.compile(
     r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
@@ -5568,7 +5628,7 @@ def test_an_entry_whose_transcript_is_gone_is_skipped_with_its_reason(
         project, tmp_path, state_home, pi_agent):
     """S10: `pi --session-id` on an id Pi forgot starts an empty conversation.
 
-    That is the opposite of a resume, so the store is asked before anything is
+    That is the opposite of a restore, so the store is asked before anything is
     launched: nothing is created, nothing is closed, and the run says why.
     """
     other = resumable_role(project, tmp_path)
@@ -5576,12 +5636,12 @@ def test_an_entry_whose_transcript_is_gone_is_skipped_with_its_reason(
     written_snapshot(state_home, [snapshot_entry(other)])
     before = (other / ".torcha/registry.json").read_bytes()
 
-    result = run_cli(project, "resume")
+    result = run_cli(project, "restore")
 
     assert result.returncode == 1
     assert (f"  t-role  skipped: the recorded session is not in Pi's store: "
             f"{SESSION}") in result.stdout
-    assert "0 resumed, 0 already running, 1 skipped, 1 of them not brought back" \
+    assert "0 restored, 0 already running, 1 skipped, 1 of them not brought back" \
         in result.stdout
     assert project.commands() == []
     assert made_tabs(project) == []
@@ -5596,12 +5656,12 @@ def test_a_dry_run_reports_the_gone_transcript_and_performs_nothing(
     written_snapshot(state_home, [snapshot_entry(other)])
     before = (other / ".torcha/registry.json").read_bytes()
 
-    result = run_cli(project, "resume", "--dry-run")
+    result = run_cli(project, "restore", "--dry-run")
 
     assert result.returncode == 1
     assert (f"skipped: the recorded session is not in Pi's store: {SESSION}"
             in result.stdout)
-    assert "would resume" not in result.stdout
+    assert "would restore" not in result.stdout
     assert "--dry-run: nothing was created, closed or written." in result.stdout
     assert project.commands() == []
     assert made_tabs(project) == []
@@ -5616,7 +5676,7 @@ def test_the_launch_carries_the_skill_the_session_and_the_bootstrap(
     write_transcript(pi_agent, SESSION)
     written_snapshot(state_home, [snapshot_entry(other)])
 
-    result = run_cli(project, "resume")
+    result = run_cli(project, "restore")
 
     assert result.returncode == 0, result.stderr
     argv = created_argv(project, "Worker 1")
@@ -5629,14 +5689,14 @@ def test_the_launch_carries_the_skill_the_session_and_the_bootstrap(
     assert [token for token in argv if "handoff" in token.lower()] == []
 
 
-def test_resume_never_mints_a_session_id(project, tmp_path, state_home, pi_agent):
+def test_restore_never_mints_a_session_id(project, tmp_path, state_home, pi_agent):
     """S10: the id in the snapshot is the conversation, never a new one."""
     other = resumable_role(project, tmp_path)
     render_bootstrap(project, other, "worker_1")
     write_transcript(pi_agent, SESSION)
     written_snapshot(state_home, [snapshot_entry(other)])
 
-    assert run_cli(project, "resume").returncode == 0
+    assert run_cli(project, "restore").returncode == 0
 
     launched = json.dumps(made_tabs(project))
     assert UUID_SHAPE.findall(launched) == [SESSION]

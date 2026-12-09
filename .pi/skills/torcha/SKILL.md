@@ -26,7 +26,7 @@ Everything you need comes from torcha, already scoped to this project:
 torcha init --discover --live --json --project <path>  # everything, machine readable
 torcha init --discover --live --project <path>         # the same, for a human
 torcha status --json                             # registry vs reality
-torcha check                                     # preconditions
+torcha doctor                                    # preconditions
 ```
 
 `--json` gives you, per tab: `tab_id`, `terminal_id`, `name`, `renamed`,

@@ -1,12 +1,13 @@
 # Copyright (C) 2026 Alberto Linares
 # SPDX-License-Identifier: GPL-3.0-or-later
 
-"""The save command: copy the pinned terminals out before the pin dies with them.
+"""The snapshot command: copy the pinned terminals out before the pin dies with
+them.
 
 The pin is a label on the terminal in herdr-core, and a label dies with the
 terminal it is on: it answers "what is pinned now" and nothing about tomorrow.
-Saving therefore means reading that live set once and writing it down outside
-every project, because the set spans projects (S2).
+Snapshotting therefore means reading that live set once and writing it down
+outside every project, because the set spans projects (S2).
 
 What torcha adds is what torcha knows and herdr-core cannot: for each pinned
 terminal whose `cwd` is a torcha project, the role whose registry entry records
@@ -130,7 +131,7 @@ def _role_of(cwd: Any, address: str) -> tuple[Found | None, str]:
 
 
 @dataclass(frozen=True)
-class Saved:
+class Recorded:
     """One pinned terminal: what the snapshot stores, and what it turned out to be."""
 
     entry: dict[str, Any]
@@ -139,7 +140,7 @@ class Saved:
     reason: str
 
 
-def _saved(terminal: dict[str, Any]) -> Saved:
+def _recorded(terminal: dict[str, Any]) -> Recorded:
     """One snapshot entry, the sentence that says what it is, and its role."""
     address = terminal["address"]
     found, reason = _role_of(terminal.get("cwd"), address)
@@ -150,7 +151,7 @@ def _saved(terminal: dict[str, Any]) -> Saved:
              "role": found.role if found else None,
              "session_id": found.session if found else None}
     sentence = _described(found) if found else f"terminal only: {reason}"
-    return Saved(entry=entry, sentence=sentence, found=found, reason=reason)
+    return Recorded(entry=entry, sentence=sentence, found=found, reason=reason)
 
 
 def _executable(found: Found) -> tuple[str | None, str]:
@@ -196,7 +197,7 @@ def _ask(address: str, found: Found) -> tuple[str, str]:
     return ASKED, f"asked {found.role} of {found.project}"
 
 
-def save(as_json: bool = False, memory: bool = False) -> int:
+def snapshot(as_json: bool = False, memory: bool = False) -> int:
     """Write the pinned set to the machine's state file, report each, then ask.
 
     `memory` is off by default: the snapshot is a record and a record types into
@@ -210,31 +211,31 @@ def save(as_json: bool = False, memory: bool = False) -> int:
         # would read "there is nothing to bring back" and never learn why.
         raise TorchaError(
             "herdr-core reports no pinned terminals, so there is nothing to "
-            "save: an empty snapshot would resume nothing. Pin a terminal in "
-            "Herdr and run the command again.")
+            "snapshot: an empty snapshot would restore nothing. Pin a terminal "
+            "in Herdr and run the command again.")
 
-    saved = [_saved(terminal) for terminal in pinned]
-    entries = [item.entry for item in saved]
+    recorded = [_recorded(terminal) for terminal in pinned]
+    entries = [item.entry for item in recorded]
 
-    snapshot = {"written_at": timestamp(),
-                "machine": socket.gethostname(),
-                "entries": entries}
-    path = project.saved_snapshot_file()
+    record = {"written_at": timestamp(),
+              "machine": socket.gethostname(),
+              "entries": entries}
+    path = project.snapshot_file()
     # Before the first ask, always: an agent that never answers must not cost
     # the record of what was pinned.
-    write_json_atomic(path, snapshot)
+    write_json_atomic(path, record)
 
-    for item in saved:
+    for item in recorded:
         say(f"  {item.entry['address']}  {item.entry['agent'] or '?'}  "
             f"{item.entry['where'] or '?'}  {item.sentence}")
-    say(f"{len(entries)} pinned terminal(s) saved to {path}")
+    say(f"{len(entries)} pinned terminal(s) written to {path}")
 
     failed = 0
     if not memory:
         say("no agent was asked to write its memory: pass --memory to ask them.")
     else:
         counts = {ASKED: 0, SKIPPED: 0, FAILED: 0}
-        for item in saved:
+        for item in recorded:
             address = item.entry["address"]
             if item.found is None:
                 outcome, message = SKIPPED, f"not asked: {item.reason}"
@@ -250,5 +251,5 @@ def save(as_json: bool = False, memory: bool = False) -> int:
             "from here.")
 
     if as_json:
-        print(json.dumps(snapshot, indent=2, ensure_ascii=False))
+        print(json.dumps(record, indent=2, ensure_ascii=False))
     return 1 if failed else 0

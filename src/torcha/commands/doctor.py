@@ -1,10 +1,14 @@
 # Copyright (C) 2026 Alberto Linares
 # SPDX-License-Identifier: GPL-3.0-or-later
 
-"""The check command: check the preconditions torcha needs.
+"""The doctor command: check the preconditions torcha needs.
 
 It only reports. Fixing is `init`'s job, and a diagnostic that mutates the system
 it is diagnosing is not a diagnostic.
+
+The name is the one the ecosystem already uses for this question — `brew doctor`,
+`npm doctor`, `flutter doctor` — because `check` in cargo and npm means *compile*.
+The 13 checks, their order, the payload and the exit-code rule are unchanged.
 """
 
 from __future__ import annotations
@@ -215,7 +219,7 @@ def _check_writable() -> tuple[str, str]:
     return OK, str(directory)
 
 
-def check(as_json: bool = False) -> int:
+def doctor(as_json: bool = False) -> int:
     config_check, executable = _check_config()
     checks = [
         ("python", _check_python()),

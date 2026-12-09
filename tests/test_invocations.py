@@ -67,8 +67,8 @@ def test_status_reads_the_workspace_once_and_each_terminal_once(two_roles, capsy
     capsys.readouterr()
 
 
-def test_check_asks_no_workspace_state_and_lists_the_core_once(two_roles, capsys):
-    assert _cost(two_roles, lambda: two_roles.module.check(as_json=True)) == (0, 1)
+def test_doctor_asks_no_workspace_state_and_lists_the_core_once(two_roles, capsys):
+    assert _cost(two_roles, lambda: two_roles.module.doctor(as_json=True)) == (0, 1)
     capsys.readouterr()
 
 

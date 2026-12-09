@@ -20,11 +20,6 @@ uses semantic versioning.
   the tab the surface runs in refuses both actions. No new dependency: it is
   `http.server`, `html`, `urllib.parse` and `secrets`. `--json` prints the same
   model without binding a port.
-- `torcha check` replaces `torcha doctor` under the name the surface wants. It
-  is the same command: the same 13 read-only preconditions, the same
-  `checks`/`summary` payload with the same field names, and the same exit-code
-  rule (`fail` exits 1, `warn` stays 0). `docs/cli.md`, `docs/json.md` and the
-  README describe it as `check`.
 - `torcha init --migrate` runs what `torcha migrate` ran: it copies
   `.agentorch/` to `.torcha/`, verifies the copy byte by byte, reads the
   configuration and the registry back through the loaders of the rest of the
@@ -55,6 +50,29 @@ uses semantic versioning.
 
 ### Changed
 
+- `torcha check` is `torcha doctor`: the same 13 read-only preconditions, in the
+  same order, the same `checks`/`summary` payload with the same field names, and
+  the same exit-code rule (`fail` exits 1, `warn` stays 0). Fusing the two went
+  the wrong way. `brew doctor`, `npm doctor` and `flutter doctor` own the word
+  for "is my machine fit", while `check` in cargo and npm means *compile*, so
+  the command now says what it is. `docs/cli.md`, `docs/json.md` and the README
+  describe it as `doctor`.
+- `torcha save` is `torcha snapshot` and `torcha resume` is `torcha restore`,
+  with no alias and no grace period. It is a rename, not a feature: the same
+  snapshot content, the same guards, the same exit codes, the same `--dry-run`,
+  the same "asked, never saved" discipline, and `restore` still refuses to start
+  a conversation whose transcript Pi no longer holds. They were never inverse
+  verbs — `docker save`/`load` is archive to archive, and `resume` means
+  "continue what was interrupted", which `start` also does — while
+  `snapshot`/`restore` is the pair restic, borg, VirtualBox and QEMU already use.
+  The machine's state file is `$XDG_STATE_HOME/torcha/snapshot.json`
+  (`~/.local/state/torcha/snapshot.json`), and a `saved.json` written by 0.6.3
+  is not lost: `restore` reads it, says which name it read, and the next
+  `snapshot` writes the current one. `restore`'s payload outcome is `restored`
+  and its lines say `restored`, `would restore` and `nothing to restore`, so the
+  output names the command that produced it. Every sentence that named the old
+  commands — the command help, `docs/cli.md`, `docs/json.md`, the README,
+  `CONTRIBUTING.md` and both skills — names the new ones.
 - `torcha start --recreate` is `torcha start --replace`, with no alias and no
   grace period: the same behaviour under the name of what the user gets. It
   closes the tab that is in the way and opens the role's tab again with its
@@ -122,9 +140,10 @@ uses semantic versioning.
 - `torcha ls`, with no alias and no grace period: `torcha status` absorbs it.
   The parser no longer defines it (so `torcha ls` is a usage error, exit 2), and
   `docs/cli.md`, `docs/json.md` and the README describe the one command.
-- `torcha doctor`, with no alias and no grace period: it was the same command
-  `torcha check` now is. The parser no longer defines it (so `torcha doctor` is
-  a usage error, exit 2), and no document names it.
+- `torcha check`, `torcha save` and `torcha resume`, with no alias and no grace
+  period: the parser no longer defines them, so each is a usage error (exit 2)
+  that reads no project, opens no space and writes no snapshot, the modules that
+  ran them are gone, and no document teaches them.
 - `torcha recover`, with no alias and no grace period: `torcha handoff catch-up
   <role>` is the same command beside the other two sides of the protocol it
   belongs to — `handoff run` writes a document, `handoff validate` checks one,

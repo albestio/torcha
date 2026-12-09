@@ -36,10 +36,10 @@ while `torcha init --list-templates` names the ones that ship.
 
 ## Status
 
-Early prototype: `init`, `status`, `check`,
-`inspect`, `start`, `save`, `resume` and
+Early prototype: `init`, `status`, `doctor`,
+`inspect`, `start`, `snapshot`, `restore` and
 `handoff` exist, in the order `torcha --help` lists them. There is no memory of
-its own: durable knowledge belongs to Engram, `check` reports whether Pi is
+its own: durable knowledge belongs to Engram, `doctor` reports whether Pi is
 wired to it and `init` offers to do it. Do not expect stability.
 
 [`docs/cli.md`](docs/cli.md) is the reference: every command, its exact usage,
@@ -66,7 +66,7 @@ torcha status              # the team you declared, against the tabs that exist
 Three things must already be true, and each one fails with its own message
 instead of a stack trace: **`herdr-app` on `PATH` with Herdr running**, **`hc`
 on `PATH`**, and **`pi` on `PATH` with a provider `pi auth check` answers as
-ready**. `torcha check` checks all three and says what is missing. The rest of
+ready**. `torcha doctor` checks all three and says what is missing. The rest of
 the requirements are below.
 
 ## Requirements
@@ -170,7 +170,7 @@ report a history it could not read.
 
 What makes it work is Pi having the memory tools, not the binary being installed:
 `engram setup pi` declares Engram in `~/.pi/agent/mcp.json`, and that declaration
-is what an agent reads. `torcha check` reports the three layers as one `memory`
+is what an agent reads. `torcha doctor` reports the three layers as one `memory`
 check — Pi wired to Engram, an `engram` that Pi is not wired to, or neither — and
 `torcha init` offers to wire it whenever Pi does not declare it. Without it,
 nothing survives between sessions.
@@ -187,7 +187,7 @@ go install github.com/Gentleman-Programming/engram/v3/cmd/engram@latest
 Then `engram setup pi` to give Pi the tools. torcha does not download a release
 archive for you: the project publishes no checksums, so there would be no way to
 verify what arrived, and only a tool that verifies its own download is worth
-running. Whether the daemon is up is `engram ps` — `torcha check` does not guess
+running. Whether the daemon is up is `engram ps` — `torcha doctor` does not guess
 it, and neither does `torcha init`.
 
 ## Migrating a project adopted before the rename
@@ -262,7 +262,7 @@ to `recover` changes nothing until `torcha init` renders the file again, so
 `torcha start` refuses to launch a role whose file does not hold exactly what
 the mode it expects renders — or is missing — naming the file and the mode it was
 written with, then leaving the tab, the registry and the file untouched.
-`torcha check` and `torcha inspect` report a file that does not hold the mode
+`torcha doctor` and `torcha inspect` report a file that does not hold the mode
 its role expects as a finding without failing a healthy project, and `torcha init`
 is the way to reconcile it.
 
@@ -394,12 +394,16 @@ prints the same model to a script and exits without binding a port.
 In Herdr you pin the agents you supervise, across every project, and that pin is
 a label on the terminal — not a field of the workspace listing. Labels die with
 the terminal they are on, so being pinned today says nothing about tomorrow.
-`torcha save` copies the pinned set out before it can die: it reads
+`torcha snapshot` copies the pinned set out before it can die: it reads
 `hc ls --label herdr.pinned=1 --json`, adds what torcha knows about each
 terminal, and writes one snapshot for the whole machine to
-`$XDG_STATE_HOME/torcha/saved.json` (`~/.local/state/torcha/saved.json` when that
+`$XDG_STATE_HOME/torcha/snapshot.json`
+(`~/.local/state/torcha/snapshot.json` when that
 variable is unset). The file lives outside every project because the pins span
-projects, and it is written atomically, so a reader never sees half of it.
+projects, and it is written atomically, so a reader never sees half of it. A
+`saved.json` left by 0.6.3 is still read — `restore` reads it and says which name
+it found — but nothing writes that name again: the next `snapshot` writes
+`snapshot.json`, and while that file exists it is the one that decides.
 
 What torcha adds is the fact herdr-core does not have: a pinned terminal whose
 `cwd` is a torcha project, whose registry records an entry with that exact
@@ -431,15 +435,16 @@ nothing back while hiding why.
 
 ## Bringing the pinned agents back
 
-`torcha resume` reads the snapshot `torcha save` wrote and brings the pinned
+`torcha restore` reads the snapshot `torcha snapshot` wrote and brings the pinned
 agents back, project by project: for every entry that is a role of a project
 that still exists, it makes sure that project's space is in Herdr, opens the
 role's tab with its bootstrap and continues the conversation the snapshot
-recorded, tab and session included. That is the point of saving: five projects
-supervised from one Pinned list come back without visiting five workspaces.
+recorded, tab and session included. That is the point of snapshotting: five
+projects supervised from one Pinned list come back without visiting five
+workspaces.
 
 Nothing is guessed and nothing is taken from a name. An entry with no role or no
-session is skipped as `saved as a plain terminal, nothing to resume`; a project
+session is skipped as `saved as a plain terminal, nothing to restore`; a project
 whose directory is gone is skipped saying so; a project that still exists but
 whose `agents.json` no longer declares that role is skipped too
 (`project gba-server no longer declares role coach`). A role is never invented
@@ -447,9 +452,9 @@ from a stale record, and a session id is never minted: the one in the snapshot i
 the conversation that comes back.
 
 And an id is not a conversation: `pi --session-id <id>` on a session Pi no longer
-has starts an *empty* one under that id, which looks like a resume and is the
-opposite of it. So before launching, the run checks that Pi's store still holds
-the recorded session; if it does not, the entry is skipped with its reason
+has starts an *empty* one under that id, which looks like a continuation and is
+the opposite of it. So before launching, the run checks that Pi's store still
+holds the recorded session; if it does not, the entry is skipped with its reason
 (`the recorded session is not in Pi's store: 01a1f453-…`), nothing is created or
 closed, and the run exits 1. The launch itself carries the skill, the snapshot's
 `--session-id` and the role's bootstrap — no handoff document, no `--fresh`.
@@ -475,8 +480,8 @@ and its session can still come back.
 `--dry-run` prints the plan and touches nothing: no space, no tab, no registry
 write. Its exit code is the one the real run would give, so it is how you check
 five projects before trusting the command with them. The run exits 1 when an
-entry that had a conversation is not back, and 0 when everything was resumed,
-already running, or had nothing to resume.
+entry that had a conversation is not back, and 0 when everything was restored,
+already running, or had nothing to restore.
 
 ## Asking for a handoff
 

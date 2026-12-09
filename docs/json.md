@@ -14,7 +14,7 @@ them and only restates what a JSON consumer needs.
 
 Everything here was read from the source at the version this document ships
 with. No payload is described from memory. None of these shapes is enforced by a
-schema or a version field, and only `check` has a test that compares this file
+schema or a version field, and only `doctor` has a test that compares this file
 with the payload it prints; the rest are kept true by reading them. What the *files* torcha writes is a different
 matter: `agents.json` and a handoff document carry a schema version and are
 refused by name when this torcha does not read it (see `cli.md`). This file
@@ -30,11 +30,11 @@ covers only what a command prints.
 | `torcha init --discover --json` | always, once the report reaches its print | no (it only returns 0; a failure earlier is exit 1 with no payload) |
 | `torcha init --discover` (no `--json`) | only when there is a proposal | no |
 | `torcha status --json` | always, once the registry, `agents.json` and `herdr-app ls` were read | yes |
-| `torcha check --json` | always | yes |
+| `torcha doctor --json` | always | yes |
 | `torcha inspect --json` | always, once the model was built — it is built before any socket | no (no `agents.json` is exit 1 with nothing on stdout) |
 | `torcha init --list-templates --json` | only when at least one template was found | no |
-| `torcha save --json` | always, once the pinned set was read and the snapshot written | no (nothing is written, and no payload, when the pinned set cannot be read or is empty) |
-| `torcha resume --json` | always, once the snapshot was read | yes (the payload is the report of a run that could not bring everything back) |
+| `torcha snapshot --json` | always, once the pinned set was read and the snapshot written | no (nothing is written, and no payload, when the pinned set cannot be read or is empty) |
+| `torcha restore --json` | always, once the snapshot was read | yes (the payload is the report of a run that could not bring everything back) |
 | `torcha handoff validate --json` | always, once the file was read | yes |
 
 `--json` is **not** a global flag. It exists on exactly those seven command
@@ -87,13 +87,13 @@ the content is a verdict or a list of complaints.
 | Exit | Meaning for a JSON consumer |
 | --- | --- |
 | 0 | The payload was produced and nothing is wrong by that command's own rule. |
-| 1 | The payload may be present and it is the finding: the team diverged (`status`), a precondition failed (`check`), the handoff is invalid (`handoff validate`). Or there is no payload at all because the run was refused (see below). |
+| 1 | The payload may be present and it is the finding: the team diverged (`status`), a precondition failed (`doctor`), the handoff is invalid (`handoff validate`). Or there is no payload at all because the run was refused (see below). |
 | 2 | argparse: bad flag, bad value, unknown subcommand. No payload, nothing executed. |
 
 `status` exits 1 when the configuration, the registry and the workspace
 disagree about a role — one is `not adopted`, one is left in the registry after
 `agents.json` dropped it, or one is `missing` or `moved` — not when one is
-`down`. `check` exits 1 when any check is `fail`; a `warn` is still 0. `handoff
+`down`. `doctor` exits 1 when any check is `fail`; a `warn` is still 0. `handoff
 validate` exits 1 when `problems` is non-empty. `init` never prints a payload
 together with a non-zero exit, on any of its runs: on a non-zero exit it prints
 nothing.
@@ -118,10 +118,10 @@ Nothing reaches stdout. This is the normal outcome for:
   command has no in-band `errors` field and simply fails. A project with no
   `agents.json` is not a refusal: the registry is reported alone;
 - `init --list-templates`: no template file was found (note on stderr, exit 1);
-- `resume`: nothing lives at the snapshot path, the file is not JSON, or it is
+- `restore`: nothing lives at the snapshot path, the file is not JSON, or it is
   a JSON object with no `entries` list — the three ways a file is not the one
-  `save` writes (exit 1, one `ERROR` line). A run whose entries simply cannot be
-  resumed does print its payload: see `torcha resume --json` below;
+  `snapshot` writes (exit 1, one `ERROR` line). A run whose entries simply cannot
+  be restored does print its payload: see `torcha restore --json` below;
 - `handoff validate`: the file does not exist, is not valid JSON, or is not a
   JSON object.
 
@@ -358,7 +358,7 @@ declared team and the live tabs outside it as well as the verdict.
 
 | Field | Type | Meaning |
 | --- | --- | --- |
-| `registry` | object | 2 fields: `status` (string\|null) — the registry's own state, one of `initializing`, `ready`, `partial`, or `null` when the file carries none; and `space_id` (string\|null) — the space the registry recorded. The registry's `error` string is **not** in the payload even when `status` is `partial`; `check --json` and the text report are where it is readable. |
+| `registry` | object | 2 fields: `status` (string\|null) — the registry's own state, one of `initializing`, `ready`, `partial`, or `null` when the file carries none; and `space_id` (string\|null) — the space the registry recorded. The registry's `error` string is **not** in the payload even when `status` is `partial`; `doctor --json` and the text report are where it is readable. |
 | `space` | object\|null | 2 fields: `id` (string\|null) and `name` (string\|null), as `herdr-app` reports them. `null` when the registry's recorded space is not among the live spaces — a deleted space, or a registry that records none. |
 | `roles` | array of object | The team, in one list: one entry per role `agents.json` declares, in declaration order, then one entry per role the registry still records that the file no longer declares (in the registry's order). |
 | `undeclared` | array of object | Live tabs that a human would count as the team and that neither source accounts for. |
@@ -534,7 +534,7 @@ stdout stays empty and the exit code is 1. A project with **no** `agents.json` i
 not a refusal: `declared` and `adopted` are `null`, every role in `roles` has
 `declared: null`, and the registry is reported alone.
 
-## `torcha check --json`
+## `torcha doctor --json`
 
 2 top-level fields. It only reports; it never fixes.
 
@@ -835,13 +835,14 @@ name, skipping any file that is not a JSON object with a `tabs` list.
 
 When no template was found there is no payload: a note on stderr and exit code 1.
 
-## `torcha save --json`
+## `torcha snapshot --json`
 
 3 top-level fields, always all three, and they are **exactly the file that was
-written** — `$XDG_STATE_HOME/torcha/saved.json`, or
-`~/.local/state/torcha/saved.json` when that variable is unset. Nothing was read
-back from disk to build the object, so what stdout prints is what the next
-reader of the file gets.
+written** — `$XDG_STATE_HOME/torcha/snapshot.json`, or
+`~/.local/state/torcha/snapshot.json` when that variable is unset. Nothing was
+read back from disk to build the object, so what stdout prints is what the next
+reader of the file gets. A `saved.json` written by 0.6.3 is still read by
+`restore`, but nothing writes that name again.
 
 | Field | Type | Meaning |
 | --- | --- | --- |
@@ -854,7 +855,7 @@ together when the terminal is nobody's role, and are never guessed.
 
 | Field | Type | Meaning |
 | --- | --- | --- |
-| `address` | string | herdr-core's address of the terminal — the thing a terminal is addressed by, and the only field `resume` could launch on. Never null. |
+| `address` | string | herdr-core's address of the terminal — the thing a terminal is addressed by, and the only field `restore` could launch on. Never null. |
 | `cwd` | string or null | The directory the terminal's foreground is in, as herdr-core reports it. A terminal with no foreground reports `null`. |
 | `agent` | string or null | What herdr-core calls the program in the terminal (`pi`, `bash`). It **is not** the role: an agent in a pinned terminal that is nobody's registry entry stays a terminal. |
 | `where` | string or null | herdr-core's human locator for the terminal (`<space> / <tab>`), kept because it is what the human recognises, never parsed. |
@@ -863,10 +864,10 @@ together when the terminal is nobody's role, and are never guessed.
 
 The per-terminal narration of a human run — `role worker_1 of project other,
 session 1111…` and `terminal only: not a torcha project` — goes to stderr under
-`--json`, as does the final `N pinned terminal(s) saved to <path>` line, so
+`--json`, as does the final `N pinned terminal(s) written to <path>` line, so
 stdout holds the object and nothing else.
 
-**The asks are not in the object.** After the file is written, `save --memory`
+**The asks are not in the object.** After the file is written, `snapshot --memory`
 asks the pinned agents of torcha projects to write their session memory to
 Engram, and narrates each outcome — `asked worker_1 of other`, `not asked: the agent is
 working`, `not asked: no agent in the foreground`, `ask failed: herdr-core did
@@ -874,7 +875,7 @@ not accept the send` — on stderr, never in the payload. The file is written
 before the first ask, so there is no field that could report one, and no field
 claims an agent wrote anything: what an agent writes to Engram cannot be
 verified from outside. Without `--memory` the run writes exactly the same object
-and asks nobody. A refused send does not remove the snapshot, and it is the only `save`
+and asks nobody. A refused send does not remove the snapshot, and it is the only `snapshot`
 failure that leaves a file behind: the exit code is 1 and the object is printed.
 
 ```json
@@ -908,9 +909,9 @@ not a list of terminals are all failures with **no payload**: stderr carries
 `[torcha] ERROR: <reason>`, the exit code is 1, and no file is written — an
 empty snapshot would be read as "there was nothing pinned" later.
 
-## `torcha resume --json`
+## `torcha restore --json`
 
-4 top-level fields, always all four. `resume` reports what it did with every
+4 top-level fields, always all four. `restore` reports what it did with every
 entry of the snapshot, so the object is the report and not a summary of a file:
 the payload is printed whichever way the run went, and the exit code (1 when an
 entry that had a conversation was not brought back) is the verdict.
@@ -920,7 +921,7 @@ entry that had a conversation was not brought back) is the verdict.
 | `dry_run` | boolean | The flag that was given. When it is `true`, nothing was created, closed or written, and each entry says what the run *would* do. |
 | `snapshot` | object | The two facts of the file that was read: `written_at` (ISO-8601 string or `null`) and `machine` (hostname string or `null`). Both come from the snapshot, never from the clock of this run. |
 | `entries` | array of object | One entry per snapshot entry, in the order the snapshot stored them. |
-| `summary` | object | `resumed`, `already_running`, `skipped` and `not_restored`, all integers. `not_restored` is the count that decides the exit code: entries that had a role and a session and are not back. An entry with nothing to resume (a plain terminal) is `skipped` and is **not** counted there. In a `--dry-run` the three outcome counts are the plan's, and `not_restored` is what the real run would exit 1 over. |
+| `summary` | object | `restored`, `already_running`, `skipped` and `not_restored`, all integers. `not_restored` is the count that decides the exit code: entries that had a role and a session and are not back. An entry with nothing to restore (a plain terminal) is `skipped` and is **not** counted there. In a `--dry-run` the three outcome counts are the plan's, and `not_restored` is what the real run would exit 1 over. |
 
 Each entry has nine fields, always all nine; a field the run could not learn is
 `null`.
@@ -928,18 +929,20 @@ Each entry has nine fields, always all nine; a field the run could not learn is
 | Field | Type | Meaning |
 | --- | --- | --- |
 | `address` | string or null | The terminal address the snapshot recorded. `null` only when the entry was not an object. |
-| `project` | string or null | The directory name of the project the entry belongs to, as the project was re-pointed: `null` for an entry with nothing to resume. |
-| `role` | string or null | The role **key** the entry was saved as. |
-| `session_id` | string or null | The session the entry resumes. For a `resumed` entry it is the snapshot's id, which is also what the registry now records: `resume` never mints one. |
-| `outcome` | string | One of `resumed`, `already running`, `skipped`. The three the human lines use, unchanged. |
-| `reason` | string or null | The sentence after `skipped:` when `outcome` is `skipped`; `null` otherwise. This is the text the human line carries, so a script never has to parse the line. One of the reasons is `the recorded session is not in Pi's store: <id>`: the entry had a role and a conversation, but Pi's store no longer holds that transcript, so launching would start an empty conversation under that id. An entry skipped for it is counted in `not_restored`, and the id appears in `session_id` unchanged — `resume` never mints one. |
-| `performed` | boolean | Whether this entry changed something: `true` only for a `resumed` entry of a real run. A `--dry-run` reports `false` everywhere, and `already running` is `false` because nothing was touched. |
+| `project` | string or null | The directory name of the project the entry belongs to, as the project was re-pointed: `null` for an entry with nothing to restore. |
+| `role` | string or null | The role **key** the entry was stored as. |
+| `session_id` | string or null | The session the entry restores. For a `restored` entry it is the snapshot's id, which is also what the registry now records: `restore` never mints one. |
+| `outcome` | string | One of `restored`, `already running`, `skipped`. The three the human lines use. |
+| `reason` | string or null | The sentence after `skipped:` when `outcome` is `skipped`; `null` otherwise. This is the text the human line carries, so a script never has to parse the line. One of the reasons is `the recorded session is not in Pi's store: <id>`: the entry had a role and a conversation, but Pi's store no longer holds that transcript, so launching would start an empty conversation under that id. An entry skipped for it is counted in `not_restored`, and the id appears in `session_id` unchanged — `restore` never mints one. |
+| `performed` | boolean | Whether this entry changed something: `true` only for a `restored` entry of a real run. A `--dry-run` reports `false` everywhere, and `already running` is `false` because nothing was touched. |
 | `tab_id` | string or null | The tab the role ends up in: the new one when it was created, the recorded one when it was `already running`. `null` when the tab is unknown. |
 | `terminal_id` | string or null | The terminal inside that tab, from `herdr-app ls`, never from the echo of `tab.new`. |
 
-The per-entry narration (`resumed coach of gba-server (session 01a1f453-…)`,
+The per-entry narration (`restored coach of gba-server (session 01a1f453-…)`,
 `skipped: /home/ana/old-proj is gone`) and the staleness warnings go to stderr
-under `--json`, so stdout holds the object and nothing else.
+under `--json`, so stdout holds the object and nothing else. A snapshot found
+under the 0.6.3 name `saved.json` is read the same way, and the line naming that
+file also goes to stderr.
 
 ```json
 {
@@ -954,7 +957,7 @@ under `--json`, so stdout holds the object and nothing else.
       "project": "career-ops",
       "role": "orchestrator",
       "session_id": "01a1f453-0174-7369-9a50-74009be0c4b9",
-      "outcome": "resumed",
+      "outcome": "restored",
       "reason": null,
       "performed": true,
       "tab_id": "tb12",
@@ -966,14 +969,14 @@ under `--json`, so stdout holds the object and nothing else.
       "role": null,
       "session_id": null,
       "outcome": "skipped",
-      "reason": "saved as a plain terminal, nothing to resume",
+      "reason": "saved as a plain terminal, nothing to restore",
       "performed": false,
       "tab_id": null,
       "terminal_id": null
     }
   ],
   "summary": {
-    "resumed": 1,
+    "restored": 1,
     "already_running": 0,
     "skipped": 1,
     "not_restored": 0
@@ -984,7 +987,7 @@ under `--json`, so stdout holds the object and nothing else.
 A snapshot that does not exist, is not JSON, or has no `entries` list is a
 `TorchaError` before the first entry: stderr carries `[torcha] ERROR: <reason>`,
 the exit code is 1 and **nothing** reaches stdout — an empty payload would be
-read as "there was nothing to resume".
+read as "there was nothing to restore".
 
 ## `torcha handoff validate --json`
 
@@ -1081,7 +1084,7 @@ Two sources, one name.
 
 **`state` has two vocabularies.** `status`, `inspect` and `init` share the six
 role states (`alive`/`down`/`missing`/`moved`/`not adopted`/`unknown`, one
-function in `team.py`); `check.checks[].state` uses `ok`/`warn`/`fail` with no
+function in `team.py`); `doctor.checks[].state` uses `ok`/`warn`/`fail` with no
 relation to them. Where a role stands in `agents.json` is **not** one of the six:
 `status.roles[].declared` carries it, so a role the file dropped is reported
 without inventing a seventh state.
@@ -1089,7 +1092,7 @@ without inventing a seventh state.
 **`summary` has two shapes and no shared meaning.** `status.summary` is
 `total`/`declared`/`adopted`/`alive`/`diverged`, where `total` counts the roles
 the registry records and `declared`/`adopted` count the configuration's;
-`check.summary` is `total`/`failures`/`warnings` where `total` counts checks and
+`doctor.summary` is `total`/`failures`/`warnings` where `total` counts checks and
 the other two are arrays of names, not counts. A loop that reads `summary.alive`
 or `summary.total` uniformly will produce wrong numbers without erroring.
 
@@ -1105,11 +1108,11 @@ report, and its exit code is 1 only when the report itself is a divergence.
 `templates[].path` and `candidates[].path` of `init --discover` are absolute
 paths inside the package or the project.
 
-**`save.entries[].agent` is not a role, and `role` is not a name.** The `agent`
+**`snapshot.entries[].agent` is not a role, and `role` is not a name.** The `agent`
 field is herdr-core's name for the program in the terminal, and a pinned `pi`
 that is nobody's registry entry is stored with `role: null`. The `role` field is
 a key from that project's `registry.json`, so it matches `status.roles[].role`
-— when the project's registry was readable at save time.
+— when the project's registry was readable at snapshot time.
 
 **`app` is never null in `init.outside_team` and can be null in
 `status.undeclared`.** The two lists answer a similar question — which live tabs
@@ -1118,7 +1121,7 @@ are not in the team — under different inclusion rules: `init` requires an agen
 
 **`proposed.pi` is a constant.** `executable` and `bootstrap` are the literals
 `"pi"` and `"greet"`, not the project's configured values, so they cannot be used
-to learn what a project is configured with. `agents.json` or `check --json`'s
+to learn what a project is configured with. `agents.json` or `doctor --json`'s
 `config` detail is where that lives.
 
 ## Stability
