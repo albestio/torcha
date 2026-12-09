@@ -1080,16 +1080,31 @@ def test_start_resumes_the_registry_session(project):
     assert entry["pid"] == created_tab(project, "Orquestador")["terminals"][0]["pid"]
 
 
-def test_start_fresh_uses_a_new_session_id(project):
+def test_fresh_is_no_longer_an_option_on_start(project):
+    """`--fresh` decides a session's birth, and `start` never births one.
+
+    A flag a command cannot honour should not exist on it: a role that is
+    already running holds the recorded conversation in its tab, and `start`
+    leaves it alone. Minting a session on purpose is `handoff run --swap`'s job
+    and `init`'s, so the parser refuses the spelling here before `--project` is
+    applied: nothing is read, closed, created or recorded.
+    """
     start_registry(project)
     seed_bootstrap_file(project)
-    seed_live(project, [live_tab("tb1", "Orquestador", "t1", app=None)])
+    project.state.write_text(json.dumps(
+        {"spaces": [a_space_without_the_role(project)], "calls": []}))
+    before = project.registry()
 
-    assert project.module.start(fresh=True, timeout=0.5, interval=0.01) == 0
+    result = run_cli(project, "start", "--fresh")
 
-    new_id = project.registry()["herdr"]["tabs"]["orchestrator"]["session_id"]
-    assert new_id != SESSION
-    uuid.UUID(new_id)
+    assert result.returncode == 2, result.stdout
+    assert result.stdout == ""
+    assert "--fresh" in result.stderr
+    assert "Traceback" not in result.stderr
+    assert project.options_for("tab.new") == []
+    assert project.options_for("tab.close") == []
+    assert project.registry() == before
+    assert project.read_state()["calls"] == []
 
 
 def test_start_skips_a_tab_that_already_runs_the_agent(project, capsys):
@@ -1249,26 +1264,32 @@ def test_start_replace_resumes_the_old_session(project, capsys):
     assert "resumed" in capsys.readouterr().out
 
 
-def test_start_replace_fresh_starts_a_new_session(project):
-    start_registry(project)
+def test_start_replace_starts_a_new_session_when_none_was_recorded(project):
+    """Sin sesión registrada no hay nada que resumir: la nueva es la única.
+
+    Es el otro lado de la regla única, y el camino que `--fresh` ya no puede
+    pedir: la sesión la decide lo que el registro grabó, no una bandera.
+    """
+    start_registry(project, session_id=None)
     seed_bootstrap_file(project)
     project.state.write_text(json.dumps(
         {"spaces": [a_space_without_the_role(project)], "calls": []}))
 
-    assert project.module.start(timeout=0.2, interval=0.01, replace=True,
-                                fresh=True) == 0
+    assert project.module.start(timeout=0.2, interval=0.01, replace=True) == 0
     entry = project.registry()["herdr"]["tabs"]["orchestrator"]
+    assert entry["session_id"] is not None
     assert entry["session_id"] != SESSION
+    uuid.UUID(entry["session_id"])
 
 
-def test_start_replace_fresh_reports_a_new_session(project, capsys):
-    start_registry(project)
+def test_start_replace_reports_a_new_session_when_none_was_recorded(project,
+                                                                   capsys):
+    start_registry(project, session_id=None)
     seed_bootstrap_file(project)
     project.state.write_text(json.dumps(
         {"spaces": [a_space_without_the_role(project)], "calls": []}))
 
-    assert project.module.start(timeout=0.2, interval=0.01, replace=True,
-                                fresh=True) == 0
+    assert project.module.start(timeout=0.2, interval=0.01, replace=True) == 0
     out = capsys.readouterr().out
     assert "new session" in out
     assert "resumed" not in out
@@ -3685,7 +3706,7 @@ def test_two_tabs_with_the_same_name_do_not_steal_the_registry(project):
     seed_live(project, [live_tab("tb1", "Orquestador", "t1", app=None),
                         live_tab("tb99", "Orquestador", "t99", app=None)])
 
-    project.module.start(fresh=True, timeout=0.5, interval=0.01)
+    project.module.start(timeout=0.5, interval=0.01)
 
     live = [tab["id"] for tab in project.read_state()["spaces"][0]["tabs"]
             if tab["name"] == "Orquestador"]

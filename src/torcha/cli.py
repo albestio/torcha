@@ -108,8 +108,6 @@ def main() -> int:
         if name == "start":
             child.add_argument("role", nargs="?",
                                help="Start only this role.")
-            child.add_argument("--fresh", action="store_true",
-                               help="A new session instead of resuming the existing one.")
             child.add_argument("--replace", action="store_true",
                                help="Replace the tab of a role that is not running: "
                                     "one that has been closed, or one that runs "
@@ -194,7 +192,6 @@ def main() -> int:
     elif args.command == "start":
         def call():
             return start(role=getattr(args, "role", None),
-                         fresh=getattr(args, "fresh", False),
                          replace=getattr(args, "replace", False))
     elif args.command == "handoff" and getattr(args, "handoff_command", None) == "run":
         def call():

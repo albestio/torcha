@@ -87,6 +87,17 @@ uses semantic versioning.
 
 ### Removed
 
+- `torcha start --fresh`, with no alias and no grace period: the flag is not
+  there. It decided which conversation a launch starts, which is a decision
+  about a session's birth and not about bringing a team up, and `start` could
+  not honour it anyway: on a role that is already running the flag was accepted,
+  the run exited 0, said `already running` and changed nothing. The sessions
+  `start` resumes are the recorded ones, always — a role whose conversation must
+  be replaced is relieved with `torcha handoff run <role> --swap`, the only
+  command that mints a session on purpose. `--fresh` on `start` is a usage
+  error, exit 2, and nothing is read, closed, created or recorded. `init
+  --fresh` is untouched: it decides the sessions of the tabs that run writes.
+  `docs/cli.md`, the README and the command's own help name the swap instead.
 - `torcha rename`, with no alias and no grace period: it has no job left. The
   reason it existed was that `init` matched a role's tab by its configured name,
   so a name changed anywhere produced a second tab beside the first; `init`

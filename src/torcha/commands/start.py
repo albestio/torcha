@@ -7,6 +7,12 @@ The usual reason a role has no agent is that Herdr was closed and its terminals
 lost their programs. The cheap answer is to resume the same session, not to
 rebuild context: a handoff is for when the context is full and someone decides to
 renew, never for an accident.
+
+So the session is never a choice here: every tab this run launches continues the
+id the registry recorded, and a role with no recorded id starts a conversation
+because there is nothing to resume. Replacing a conversation is
+`torcha handoff run <role> --swap`, the only command that mints a session on
+purpose.
 """
 
 from __future__ import annotations
@@ -105,7 +111,7 @@ def _find_terminal(space: dict, tab_id_value: str | None,
     return None
 
 
-def start(role: str | None = None, fresh: bool = False, timeout: float = 60.0,
+def start(role: str | None = None, timeout: float = 60.0,
           interval: float = 1.0, replace: bool = False) -> int:
     registry = load_registry()
     config = load_config()
@@ -159,7 +165,7 @@ def start(role: str | None = None, fresh: bool = False, timeout: float = 60.0,
             # respuesta se usa: un rol que ya corre no lo necesita y no abre su
             # fichero de bootstrap. El otro camino que lo pide es el de
             # reemplazar una tab cuyo agente se fue.
-            plan = launch_plan(key, config, snapshot, fresh=fresh)
+            plan = launch_plan(key, config, snapshot)
             if plan.stale is not None:
                 note(f"{key}: {plan.stale}; run 'torcha init' to reconcile it. "
                      "Nothing was launched.")
@@ -218,7 +224,7 @@ def start(role: str | None = None, fresh: bool = False, timeout: float = 60.0,
 
         # El mismo plan que el camino de recrear: `start`, `init` y el relevo de
         # `handoff` tienen que contestar lo mismo sobre una sesión.
-        plan = launch_plan(key, config, snapshot, fresh=fresh)
+        plan = launch_plan(key, config, snapshot)
         if plan.argv is None:
             note(f"{key}: {BOOTSTRAP_DISABLED_REFUSAL}.")
             skipped += 1

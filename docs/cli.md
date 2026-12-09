@@ -601,7 +601,7 @@ recreating a role's tab when its terminal has no agent, and never typing a
 command string into a shell.
 
 ```text
-usage: torcha start [-h] [--project PATH] [--fresh] [--replace] [role]
+usage: torcha start [-h] [--project PATH] [--replace] [role]
 ```
 
 ### Arguments and options
@@ -610,8 +610,13 @@ usage: torcha start [-h] [--project PATH] [--fresh] [--replace] [role]
 | --- | --- |
 | `--project` | `--project PATH`, the project directory to act on; the current one by default. Shared by every command (see above). |
 | `role` | Start only this role. Optional: without it every registered role is visited. A role that is not in the registry is a failure, exit 1. |
-| `--fresh` | A new session instead of resuming the recorded one. It decides between the two on both paths that create a tab: replacing the tab of a role whose agent died, and `--replace`. |
-| `--replace` | Replace a role's tab and open it again on the session the registry recorded. Two situations reach it: a tab or terminal that no longer exists, and a tab whose foreground runs a Pi that is not the role's recorded session. Without it both are reported as failures naming the flag, and nothing is closed or created. The parser accepts it together with `--fresh`; the pair means "replace the tab and start a new session". |
+| `--replace` | Replace a role's tab and open it again on the session the registry recorded. Two situations reach it: a tab or terminal that no longer exists, and a tab whose foreground runs a Pi that is not the role's recorded session. Without it both are reported as failures naming the flag, and nothing is closed or created. |
+
+A role whose conversation must be replaced is relieved with
+`torcha handoff run <role> --swap`: that is the only command that mints a
+session on purpose. `start` has no `--fresh` and refuses it as a usage error,
+because a role that is already running cannot honour a new session — the tab
+holds the recorded one and the run leaves it alone.
 
 Both paths that launch compare the prompt on disk with the mode that role
 expects: the mode its registry entry records when `handoff run --swap` rendered

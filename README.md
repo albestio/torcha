@@ -300,8 +300,9 @@ running. `torcha start <role>` touches only that role.
 
 When an agent has died but its tab survives, the tab is replaced with
 `tab.new --argv` and the session recorded in the registry is resumed; nothing is
-ever typed into a shell. `--fresh` decides between that recorded session and a
-new one.
+ever typed into a shell. `start` has no `--fresh`: a role whose conversation must
+be replaced is relieved with `torcha handoff run <role> --swap`, the only command
+that mints a session on purpose.
 
 When the tab or its terminal no longer exists, the role is reported as a failure
 and nothing is created — unless `--replace` is given, which creates the tab
