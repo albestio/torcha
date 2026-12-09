@@ -103,6 +103,37 @@ uses semantic versioning.
   project whose `agents.json` is gone is reported as the registry alone, not as
   a failure.
 
+### Fixed
+
+- `torcha init --list-templates` and `torcha init --discover` run on a project
+  whose data still lives in `.agentorch/`. The layout gate ran before dispatch,
+  so the two read-only modes were refused with `run 'torcha init --migrate'`
+  even though the catalogue is the package's and the report touches no
+  `.torcha/`. The gate still guards every run that reads or writes the data
+  directory, `init --migrate` included in the escape.
+- `torcha handoff run` retries a handoff document it cannot read yet instead of
+  ending the run. An agent writes the file as it goes, so a poll could meet half
+  of it; the loader's refusal escaped the wait and the run died as an error
+  while the agent was still writing. The wait now retries until `--timeout` and
+  reports running out of time with the sentence the rest of the run already
+  uses (`the agent did not get to write it in <n>s`).
+- A timed-out `torcha handoff run` removes the empty document it wrote when the
+  agent never touched it. An empty `prepared` skeleton is not a handoff, and
+  leaving it on disk made `status` report it as the role's newest handoff for
+  ever. The decision is removal rather than a `superseded` marker: the document
+  holds nothing, and a marker would only make it read as the newest superseded
+  one. A file the agent did write is never deleted.
+- Refusals are `[torcha] ERROR:` lines in `handoff run`, `handoff validate`,
+  `handoff catch-up` and `init`, as `docs/cli.md` promises. They went through
+  `note()` and exited 1, so a refusal and a warning arrived in the same shape on
+  stderr and only the exit code told them apart. The `note` lines around a
+  refusal are the evidence that explains it.
+- `init` decides whether it may ask on stdin alone. Reading stdout too meant
+  `torcha init | tee setup.log` silently degraded to writing a single empty
+  `orchestrator` role: the interview was never opened and the launch offers were
+  never printed, because the log was piped. Piping output no longer changes what
+  the command decides.
+
 ### Removed
 
 - `torcha start --fresh`, with no alias and no grace period: the flag is not

@@ -214,6 +214,58 @@ def test_a_configuration_with_nothing_pending_still_focuses_the_orchestrator(
         [space["id"]]
 
 
+def test_the_interview_is_decided_by_stdin_and_never_by_stdout(project, monkeypatch):
+    """`torcha init | tee setup.log` still interviews (defect 5).
+
+    The decision read both streams, so piping the log silently degraded the run
+    to a single empty `orchestrator` role: the question was never asked and
+    nothing said so. What may answer is stdin; stdout is only where the log goes,
+    and a pipe there changes nothing a command decides.
+    """
+    (project.root / ".torcha/agents.json").unlink()
+    project.store_credentials({"anthropic": 0})
+    monkeypatch.setattr(project.module.init_module.sys.stdin, "isatty",
+                        lambda: True)
+    monkeypatch.setattr(project.module.init_module.sys.stdout, "isatty",
+                        lambda: False)
+    asked = {}
+
+    def fake_interview(candidates, seen=None, say=None, fresh=False):
+        asked["ran"] = True
+        (project.root / ".torcha/agents.json").write_text(json.dumps({
+            "pi": {"executable": "pi", "bootstrap": "greet"},
+            "tabs": [{"key": "orchestrator", "name": "Orquestador",
+                      "role": "Coordinates.", "instructions": ""}]}))
+        return project.module.init_module.Interview(ran=True)
+
+    monkeypatch.setattr(project.module.init_module, "start_interview",
+                        fake_interview)
+
+    assert project.module.init() == 0
+
+    assert asked.get("ran") is True
+
+
+def test_the_call_up_offer_asks_when_stdout_is_a_pipe(project, monkeypatch,
+                                                      capsys):
+    """The offer closes tabs, so it must not be silenced by a pipe (defect 5).
+
+    This is the second place the same decision read stdout: with the log piped
+    it took the default of a question it never printed and destroyed nothing,
+    while the terminal was right there to answer.
+    """
+    start_offer_run(project, monkeypatch, answer="1")
+    monkeypatch.setattr(project.module.init_module.sys.stdout, "isatty",
+                        lambda: False)
+
+    assert project.module.init() == 0
+
+    out = without_prefix(capsys.readouterr().out)
+    assert project.module.init_launch.CALL_UP_PROMPT in out
+    # Y la respuesta se obedeció: la tab sin agente se cerró y se reabrió.
+    assert [opts["id"] for opts in project.options_for("tab.close")]
+
+
 def test_init_moves_the_orchestrator_to_the_first_position(project):
     # A space already exists with the four workers, but no orchestrator.
     workers = [dict(tab, key=tab["key"]) for tab in TABS[1:]]

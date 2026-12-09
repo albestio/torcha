@@ -60,7 +60,8 @@ stdout is the intended use.
 stderr is **not** a quiet error channel. On every run that talks to Herdr it
 carries one `[torcha] Running: herdr-app …` line per invocation, plus any note
 the command had for a human (`[torcha] ` prefix, from `note()`) and, on a caught
-failure, `[torcha] ERROR: <reason>` (from `error()`). Under `--json`, `init` sends
+failure or a refusal, `[torcha] ERROR: <reason>` (from `error()`). Under
+`--json`, `init` sends
 its whole narration of what it did to stderr as well. Do not treat a non-empty
 stderr as a failure; the exit code is the verdict.
 
@@ -206,9 +207,10 @@ touch. Read `.torcha/agents.json`, or `torcha status --json`, for the resulting 
 
 Two behaviours a driver should know:
 
-- `--plain` forbids the interview, and the interview is opened only when both
-  stdin and stdout are a terminal and the configuration is missing or has an
-  unfilled role. `--json --plain` is therefore the deterministic combination.
+- `--plain` forbids the interview, and the interview is opened only when stdin
+  is a terminal and the configuration is missing or has an unfilled role
+  (stdout may be a pipe: it is where the log goes, never who answers).
+  `--json --plain` is therefore the deterministic combination.
   With `--json` on an interactive terminal and no `--plain`, the setup interview
   can still open and the child `pi` inherits stdout.
 - `--json` alone does not silence stderr; this run's narration (`Torcha <version>`,

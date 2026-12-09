@@ -65,8 +65,13 @@ def call_up_offer(names: list[str]) -> str:
 
 
 def _interactive() -> bool:
-    """Whether this run may ask the human: the same test `init` makes."""
-    return sys.stdin.isatty() and sys.stdout.isatty()
+    """Whether this run may ask the human: the same test `init` makes.
+
+    Stdin decides, because stdin is where the answer comes from. Reading stdout
+    too made `torcha init | tee setup.log` skip every question it would otherwise
+    ask, so piping the log silently changed the team.
+    """
+    return sys.stdin.isatty()
 
 
 def _unclaimed_roles(skeleton: list[dict], live_tabs: list[LiveTab],

@@ -20,8 +20,12 @@ without a section below is a red test, not a stale document.
 - Exit code **2** is argparse's own: an unknown flag, an unknown subcommand, a
   missing required argument or a malformed value. The message goes to stderr and
   nothing is executed.
-- Exit code **1** is a refusal or a failed run; what went wrong is on stderr, as
-  a `note` line or as `[torcha] ERROR: <reason>`. Exit code **0** is success.
+- Exit code **1** is a refusal or a failed run, and the reason is on stderr.
+  `handoff run`, `handoff validate`, `handoff catch-up` and `init` print it as
+  `[torcha] ERROR: <reason>` — every refusal of those four, so a script can tell
+  a refusal from a warning. The other commands — `start`, `snapshot`, `restore`,
+  `inspect`, `status` and `doctor` — report the same reasons as `note` lines and
+  keep the verdict in the exit code. Exit code **0** is success.
 
 ## Shared options
 
@@ -100,8 +104,8 @@ opens no interview. The two read-only modes report instead of deciding:
 `init --discover` prints the evidence and the proposal without changing
 anything, and `init --list-templates` prints the catalogue.
 
-When the terminal cannot be asked — `--plain`, or stdin or stdout not being a
-terminal — no interview is opened, no worker tab is invented and nothing is
+When the terminal cannot be asked — `--plain`, or stdin not being a terminal —
+no interview is opened, no worker tab is invented and nothing is
 fetched from the network to decide the team: the run takes the evidence it
 already has, the named live tabs first and then the roles the project declares in
 files, and only when neither names anyone does it write a single `orchestrator`
@@ -173,8 +177,11 @@ included. A tab that fails is reported and does not abort the run, and no such
 failure changes the exit code of a run that otherwise succeeded. Option 2 is
 the default and touches nothing: the roles stay pending and the message that names
 the way forward is printed, `torcha start <role> --replace` and then `torcha init`
-again. A run whose stdin or stdout is not a terminal, and one with `--plain`, never
+again. A run whose stdin is not a terminal, and one with `--plain`, never
 asks; a closed terminal (Ctrl-D) takes the default, exactly like an empty answer.
+Only stdin decides: stdout may be a pipe (`torcha init | tee setup.log`) and the
+questions are still asked, because a pipe is where the log goes and never who
+answers.
 
 The list is the workspace's claim; the close is the verdict. `app` in
 `herdr-app ls` is what the program announced over OSC 7501, and it has been wrong
@@ -301,12 +308,16 @@ trust and on `claude` being logged in, and the message says so and points at
 
 ### `--migrate`
 
-`init --migrate` is the only run allowed on a project adopted before the rename,
-when its data still lives in `.agentorch/`. It copies that directory to
+`init --migrate` is the only run that changes a project adopted before the
+rename, when its data still lives in `.agentorch/`. It copies that directory to
 `.torcha/`, verifies the copy and leaves the original untouched. Nothing is
 moved or deleted, and nothing migrates on its own: every other command refuses
 that layout with `This project still keeps its data in <path>: run 'torcha init
---migrate' to copy it to <path>.` until this run has happened.
+--migrate' to copy it to <path>.` until this run has happened. The only
+exceptions are `init --discover` and `init --list-templates`, the two read-only
+modes: they read the package and the project's declarations, touch no `.torcha/`
+and are useful exactly when a human is deciding what to do about the old
+directory.
 
 The copy is verified before the run reports success: the file count matches,
 every copied file is byte-identical to its source, and `agents.json` and
@@ -385,6 +396,9 @@ Herdr. With `--json` the same data comes as `{"templates": [...]}`.
 
 The two read-only flags win over anything that writes: `--discover` and
 `--list-templates` return before git, the space, the interview and `--template`.
+They also return before the layout gate: a project whose data still lives in
+`.agentorch/` reads the catalogue and the report, because reading the package and
+the project's own declarations is not reading or writing `.torcha/`.
 
 ```text
 usage: torcha init [-h] [--plain] [--fresh] [--migrate] [--discover] [--live] [--template NAME] [--list-templates] [--json] [--project PATH]
@@ -394,9 +408,9 @@ usage: torcha init [-h] [--plain] [--fresh] [--migrate] [--discover] [--live] [-
 
 | Name | What it does |
 | --- | --- |
-| `--plain` | Skip the interview and its offers and write the team directly. It refuses, with exit 1 and no change, when a role still has an empty `role` or `instructions` — a team materialised half-written is worse than a refusal. Without it, an interview is opened when there is no `agents.json` or a role is still empty, and only when both stdin and stdout are a terminal. On a project with no `agents.json` it writes a single `orchestrator` role and no worker tab. |
+| `--plain` | Skip the interview and its offers and write the team directly. It refuses, with exit 1 and no change, when a role still has an empty `role` or `instructions` — a team materialised half-written is worse than a refusal. Without it, an interview is opened when there is no `agents.json` or a role is still empty, and only when stdin is a terminal. On a project with no `agents.json` it writes a single `orchestrator` role and no worker tab. |
 | `--fresh` | A new session instead of resuming the recorded one, on every tab this run launches: the tabs it reopens, the tabs it creates, and the first tab of a space it has to create. Without it a role whose `session_id` the registry records is resumed, and a role with none starts a new conversation because there is nothing to resume. Once a run has resumed a session there is nothing left for `torcha start` to replace, because `start` skips a tab that is already running: this flag is the way back. |
-| `--migrate` | Run the migration and nothing else: copy `.agentorch/` to `.torcha/`, verify the copy and raise the schema. It is the only run allowed on a project whose data still lives in the old directory, and the refusal every other command makes names this flag. It cannot be combined with `--plain`, `--fresh`, `--discover`, `--live`, `--template` or `--list-templates`: a run that copies and verifies understands none of them, so passing one is refused by name with exit 1 and nothing is migrated — the same rule `--live` alone already follows. |
+| `--migrate` | Run the migration and nothing else: copy `.agentorch/` to `.torcha/`, verify the copy and raise the schema. It is the only run that changes a project whose data still lives in the old directory, and the refusal every other command makes names this flag. The two read-only modes of `init` (`--discover` and `--list-templates`) are not refused: they touch no `.torcha/`. It cannot be combined with `--plain`, `--fresh`, `--discover`, `--live`, `--template` or `--list-templates`: a run that copies and verifies understands none of them, so passing one is refused by name with exit 1 and nothing is migrated — the same rule `--live` alone already follows. |
 | `--discover` | Report, and change nothing: what the project declares, what the workspace runs with `--live`, and the `agents.json` that would follow. It runs before git, the space and the interview. See `--discover` above. |
 | `--live` | With `--discover`, include the tabs open in Herdr and the role each one appears to have, and build the proposal from them. On its own it is refused: a modifier with no report to modify would be silently ignored. |
 | `--template` | `--template NAME`: write that bundled template's team when there is no `agents.json` yet. An unknown name is refused with the list of names, and an existing `agents.json` is never overwritten. |
@@ -924,7 +938,7 @@ usage: torcha handoff run [-h] [--all] [--swap] [--use-existing] [--timeout TIME
 | `--all` | Every role, in sequence. The run stops at the first failure and says the other roles were not touched. Cannot be combined with a `role`; the command refuses the pair. |
 | `--swap` | Replace the session after validating the handoff: close the tab, relaunch with a new session id and the `recover` bootstrap, and mark the document `consumed`. The run says which mode it rendered — `orchestrator: bootstrap rendered in 'recover' mode for the successor` — and records it on the role's registry entry (`bootstrap_mode`, in the same write that records the new session), so the next `start`/`restore` compares the file against that mode instead of refusing it for a state the swap created; `torcha init` clears the record. Refused when `pi.bootstrap` is `none`, or when the role is no longer in `agents.json`. With `--swap` the agent is always asked again, even when a valid handoff already exists. |
 | `--use-existing` | Reuse the newest handoff on disk that is usable instead of asking the agent for another one. Requires `--swap`: without it the run is refused, because there is no session to replace and nothing is sent or written. Cannot be combined with `--force`; the command refuses the pair. A document is usable when it is `prepared`, validates, and its `git.head` is still the repository's — the same question the skip path asks, answered by the same lookup. A newer document whose head moved is passed over, and the run names both it and the document it used; when no document is usable, the refusal names the document and both shas in the same sentence the skip path prints for it, and a role with no prepared document at all falls back to asking, saying so. |
-| `--timeout` | Seconds to wait per agent, as a float (300 by default). It bounds both the wait for the document to be written and the wait for a mid-turn agent to finish before a swap. |
+| `--timeout` | Seconds to wait per agent, as a float (300 by default). It bounds both the wait for the document to be written and the wait for a mid-turn agent to finish before a swap. The wait retries a document it cannot read yet — an agent writes the file as it goes, and a poll can meet half of it — and running out of time is one sentence: `the agent did not get to write it in <n>s`, with `(it was working)` when that is what the workspace said. |
 | `--force` | Ask for the handoff again even when there is already a valid one. Without it, a role that already has a valid prepared handoff is skipped — except with `--swap`, which asks again regardless, so `--force` only changes a run without `--swap`. The skip uses the same lookup as `--use-existing`, so it names a newer document it passed over and why. |
 
 ### Which document is usable
@@ -969,6 +983,15 @@ no `author` — keep working. The readers walk the role directory at any depth a
 choose by modification time as before, and the `author` field is optional: a
 document without one validates.
 
+A run that runs out of time removes the document it wrote when the agent never
+touched it — the file still holds, byte for byte, the empty skeleton `run` wrote —
+and says so in the same sentence (`…, so the empty document was removed`). The
+decision is removal rather than a `superseded` marker because the document holds
+nothing: an empty `prepared` file left on disk is what `status` reports as the
+role's newest handoff for ever, and a marker would only make it read as the
+newest superseded one. A file the agent did write is never deleted, not even when
+what it wrote does not validate.
+
 ### Retention
 
 Writing a handoff prunes the older `consumed` documents of the same role and
@@ -985,6 +1008,10 @@ not `<utc-timestamp>-<id8>.json`, which is how the flat documents of the old
 layout — and anything written by hand — survive.
 
 ### Exit codes
+
+Every refusal of this command prints `[torcha] ERROR: <reason>` on stderr, and
+the `note` lines around it are the evidence: the reason a document was refused,
+the roles that were not touched.
 
 | Code | Meaning |
 | --- | --- |
@@ -1010,6 +1037,10 @@ usage: torcha handoff validate [-h] [--json] [--check-head] path
 | `--check-head` | Compare `git.head` with the current commit and add a problem naming both shas when the repository has moved. When the current commit cannot be read, the run says it was not checked and does not invent a problem. |
 
 ### Exit codes
+
+A refusal prints the verdict as an `ERROR` line —
+`[torcha] ERROR: Invalid handoff: <n> problem(s) in <path>` — and each problem
+is a `note` line above it.
 
 | Code | Meaning |
 | --- | --- |
@@ -1055,6 +1086,9 @@ usage: torcha handoff catch-up [-h] role
 | `role` | The role in the registry, running in its own tab. Required; a role that is not in the registry is a refusal, exit 1. |
 
 ### Exit codes
+
+Every refusal of this command prints `[torcha] ERROR: <reason>` on stderr, so a
+script can tell it from the warning an agent that is mid-turn produces.
 
 | Code | Meaning |
 | --- | --- |

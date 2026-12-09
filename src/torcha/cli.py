@@ -153,10 +153,17 @@ def main() -> int:
     args = parser.parse_args()
     try:
         configure_project(Path(args.project) if getattr(args, "project", None) else None)
-        # One place, after `--project` is applied, and never for `init --migrate`:
-        # every other command stops on a project that has not migrated yet.
-        migrating = args.command == "init" and getattr(args, "migrate", False)
-        if args.command is not None and not migrating:
+        # One place, after `--project` is applied, and never for the runs that do
+        # not read or write the data directory: `--migrate` is the way out of the
+        # old layout, and `--list-templates` and `--discover` are the two read-only
+        # modes of `init` — the catalogue is the package's and the report touches
+        # no `.torcha/` at all. Stopping them was stopping a command that changes
+        # nothing with the sentence that sends a human to the one that does.
+        read_only = args.command == "init" and (
+            getattr(args, "migrate", False)
+            or getattr(args, "list_templates", False)
+            or getattr(args, "discover", False))
+        if args.command is not None and not read_only:
             require_current_layout()
     except TorchaError as exc:
         error(str(exc))

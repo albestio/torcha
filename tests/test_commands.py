@@ -2210,6 +2210,120 @@ def test_handoff_run_fails_when_the_agent_writes_nothing(project, monkeypatch):
                                               interval=0.01) == 1
 
 
+def _torn_write(project, monkeypatch, complete=True):
+    """An agent that writes half a document first, then finishes it.
+
+    The order is answered with the document cut short — exactly what a poll can
+    meet while the agent is still writing — and the loader reads that torn file
+    for real, so the refusal is the one the process meets in the field. With
+    `complete` the next read finds the document finished, because the agent
+    completes its write; without it the file stays half-written, which is the
+    agent that never got to it.
+    """
+    original_load = project.module.handoff_command.load_handoff
+    original_send = project.module.handoff_command.send_text
+    state: dict = {"torn_reads": 1, "complete": None}
+
+    def fake_send(terminal, text):
+        match = re.search(r"(/\S+\.json)", text)
+        if not match:
+            return original_send(terminal, text)
+        path = Path(match.group(1))
+        document = json.loads(path.read_text())
+        document["objective"] = "Relevar el trabajo en curso."
+        document["current_state"] = "Medido y comprobado."
+        path.write_text(json.dumps(document)[:40])
+        if complete:
+            state["complete"] = document
+        return True
+
+    def torn_load(path):
+        try:
+            return original_load(path)
+        except project.module.TorchaError:
+            if state["torn_reads"] and state["complete"] is not None:
+                state["torn_reads"] -= 1
+                path.write_text(json.dumps(state["complete"]))
+            raise
+
+    monkeypatch.setattr(project.module.handoff_command, "send_text", fake_send)
+    monkeypatch.setattr(project.module.handoff_command, "load_handoff", torn_load)
+    return state
+
+
+def test_a_half_written_document_is_retried_instead_of_ending_the_run(
+        project, monkeypatch, capsys):
+    """A poll that meets a torn file waits, it does not abort the handoff (defect 2).
+
+    The agent writes the document as it goes, so `load_handoff` on a half-written
+    file refuses. That refusal used to escape `_wait_for_valid` and kill a run the
+    agent was still answering.
+    """
+    handoff_registry(project)
+    seed_live(project, [live_tab("tb1", "Orquestador", "t1", pid=500)])
+    pinned_repository(project, monkeypatch)
+    torn = _torn_write(project, monkeypatch)
+
+    assert project.module.handoff_command.run(role="orchestrator", timeout=0.5,
+                                              interval=0.01) == 0
+
+    out = capsys.readouterr().out
+    assert "handoff written and validated" in out
+    assert torn["torn_reads"] == 0          # la lectura rota se reintentó
+
+
+def test_a_document_never_finished_ends_in_the_timeout_sentence(project,
+                                                                monkeypatch, capsys):
+    """Half a file until the deadline is a timeout, not a traceback (defect 2).
+
+    The sentence is the one the other wait of the run already prints, so the two
+    ways of running out of time read the same and neither invents a reason.
+    """
+    handoff_registry(project)
+    seed_live(project, [live_tab("tb1", "Orquestador", "t1", pid=500)])
+    pinned_repository(project, monkeypatch)
+    _torn_write(project, monkeypatch, complete=False)
+
+    assert project.module.handoff_command.run(role="orchestrator", timeout=0.2,
+                                              interval=0.01) == 1
+
+    err = capsys.readouterr().err
+    assert "the agent did not get to write it in 0.2s" in err
+    assert "invalid handoff" in err
+    assert "Could not read" not in err     # la lectura rota no es el veredicto
+
+
+def test_a_timed_out_run_leaves_no_empty_document_as_the_newest(project,
+                                                               monkeypatch, capsys):
+    """The empty skeleton is removed when the agent never fills it (defect 3).
+
+    The decision: a run that wrote nothing leaves nothing. The document torcha
+    wrote and the agent never touched is deleted, so `status` keeps reporting the
+    newest handoff that is actually a handoff, for ever instead of until someone
+    notices. A file the agent did write is never deleted, and `superseded` is not
+    needed to say a document that does not exist is not current.
+    """
+    handoff_registry(project)
+    declare(project, "orchestrator")
+    seed_live(project, [live_tab("tb1", "Orquestador", "t1", pid=500)])
+    pinned_repository(project, monkeypatch)
+    older = reusable_handoff(project, head=repo_head_now(project), minutes=300,
+                             mtime=time.time() - 3600)
+    fill_on_send(project, monkeypatch, fill=False)
+
+    assert project.module.handoff_command.run(role="orchestrator", force=True,
+                                              timeout=0.2, interval=0.01) == 1
+
+    err = capsys.readouterr().err
+    assert "did not get to write it" in err
+    assert "removed" in err
+    assert handoff_documents_on_disk(project) == [older]
+
+    # Lo que `status` enseña es el handoff de verdad, no el esqueleto vacío.
+    assert project.module.status(as_json=True) == 0
+    assert status_roles(capsys)[0]["handoff"]["path"] == str(older)
+
+
 def test_handoff_run_refuses_its_own_terminal(project, monkeypatch):
     handoff_registry(project)
     seed_live(project, [live_tab("tb1", "Orquestador", "t1", pid=500)])
@@ -2596,6 +2710,95 @@ def test_a_busy_agent_is_reported_as_busy_not_as_wrong(project, monkeypatch, cap
 def test_handoff_run_needs_a_target(project):
     handoff_registry(project)
     assert project.module.handoff_command.run() == 1
+
+
+# --- a refusal is an error line, not a warning -------------------------------
+
+
+@pytest.mark.parametrize("args", [
+    ("handoff", "run"),
+    ("handoff", "run", "--use-existing", "orchestrator"),
+    ("handoff", "run", "--all", "orchestrator"),
+    ("handoff", "catch-up", "ghost"),
+])
+def test_handoff_refusals_print_the_error_prefix_of_the_contract(project, args):
+    """A refusal says `[torcha] ERROR: <reason>`, as `docs/cli.md` promises (defect 4).
+
+    It went through `note()` and exited 1, so a refusal and a warning arrived in
+    the same shape on stderr and only the exit code told them apart — which is
+    exactly what the documented promise exists to avoid.
+    """
+    handoff_registry(project)
+    seed_live(project, [live_tab("tb1", "Orquestador", "t1", pid=500)])
+
+    result = run_cli(project, *args)
+
+    assert result.returncode == 1, result.stdout
+    assert any(line.startswith("[torcha] ERROR: ")
+               for line in result.stderr.splitlines()), result.stderr
+
+
+def test_an_invalid_handoff_prints_its_verdict_as_the_error(project):
+    """The verdict line of `handoff validate` is the reason, so it is the ERROR."""
+    document = project.root / "handoff-broken.json"
+    document.write_text(json.dumps({"handoff_id": "nope"}))
+
+    result = run_cli(project, "handoff", "validate", str(document))
+
+    assert result.returncode == 1
+    assert "[torcha] ERROR: Invalid handoff" in result.stderr
+
+
+def test_validate_json_keeps_its_payload_and_its_exit_code(project):
+    """Moving the refusal to `error()` leaves the machine surface untouched."""
+    document = project.root / "handoff-broken.json"
+    document.write_text(json.dumps({"handoff_id": "nope"}))
+
+    result = run_cli(project, "handoff", "validate", str(document), "--json")
+
+    assert result.returncode == 1
+    payload = json.loads(result.stdout)
+    assert payload["valid"] is False and payload["problems"]
+    assert "ERROR" not in result.stderr
+
+
+def test_init_refuses_an_unfinished_interview_as_an_error(project):
+    """A role the interview left empty is a refusal, so it is the ERROR line (defect 4).
+
+    Nothing was applied and the run exits 1, exactly the case the contract sends
+    to `ERROR:`; it went through `note()`, so the sentence a script must be able
+    to tell from a warning arrived in the warning's shape.
+    """
+    broken = [dict(TABS[0]), dict(TABS[1], instructions="")]
+    config = project.root / ".torcha" / "agents.json"
+    config.write_text(json.dumps({"pi": {"executable": "pi", "bootstrap": "greet"},
+                                  "tabs": broken}))
+    before = config.read_text()
+
+    result = run_cli(project, "init")
+
+    assert result.returncode == 1, result.stdout
+    assert "[torcha] ERROR: The interview left unfilled: worker_1." \
+        in result.stderr
+    assert "Nothing was applied" in result.stderr
+    assert config.read_text() == before     # nada se aplicó
+
+
+def test_an_empty_catalogue_is_an_error_because_the_run_fails(project, monkeypatch,
+                                                             capsys):
+    """A package with no usable template is a failure, not a note (defect 4).
+
+    `--list-templates` exits 1 when it finds nothing, because an empty catalogue
+    and a broken one are different facts; the reason a run failed is the ERROR
+    line, and this was the third refusal still going through `note()`.
+    """
+    monkeypatch.setattr(project.module.init_module.templates, "available",
+                        lambda: [])
+
+    assert project.module.init(list_templates=True) == 1
+
+    err = capsys.readouterr().err
+    assert err.strip() == "[torcha] ERROR: No templates are available."
 
 
 def test_handoff_run_all_stops_at_the_first_failure(project, monkeypatch, capsys):
@@ -4480,12 +4683,20 @@ def test_init_migrate_with_json_leaves_stdout_for_the_machine(project):
 
 
 @pytest.mark.parametrize("args", [
-    ("init", "--plain"), ("init", "--discover"), ("init", "--list-templates"),
+    ("init", "--plain"), ("init", "--template", "software-team"),
+    ("init", "--live"),
     ("status",), ("doctor",),
     ("start",), ("handoff", "catch-up", "orchestrator"),
     ("handoff", "validate", "handoff.md"), ("handoff", "run"),
 ])
-def test_every_other_command_refuses_an_unmigrated_project(project, args):
+def test_every_writing_or_reading_command_refuses_an_unmigrated_project(project,
+                                                                        args):
+    """Everything that reads or writes the data directory waits for `--migrate`.
+
+    The two read-only runs of `init` are not in this list on purpose: they read
+    the package and the project's declarations and touch no `.torcha/` at all,
+    so the gate has nothing to protect (see the two tests below).
+    """
     legacy = make_old_layout(project)
 
     result = run_cli(project, *args)
@@ -4494,6 +4705,37 @@ def test_every_other_command_refuses_an_unmigrated_project(project, args):
     assert "run 'torcha init --migrate'" in result.stderr
     assert str(legacy) in result.stderr
     assert not (project.root / ".torcha").exists()   # never migrates on its own
+
+
+def test_init_list_templates_is_not_stopped_by_the_migration_gate(project):
+    """The catalogue is read-only, so a project in the old layout still reads it.
+
+    The layout gate ran before dispatch, so the one run that changes nothing was
+    refused with the sentence that sends a human to the only run that does.
+    """
+    legacy = make_old_layout(project)
+    before = snapshot_tree(legacy)
+
+    result = run_cli(project, "init", "--list-templates")
+
+    assert result.returncode == 0, result.stderr
+    assert "software-team" in result.stdout
+    assert "run 'torcha init --migrate'" not in result.stderr
+    assert not (project.root / ".torcha").exists()   # nothing was migrated
+    assert snapshot_tree(legacy) == before
+
+
+def test_init_discover_reports_on_an_unmigrated_project(project):
+    """`--discover` writes nothing either, so it is not behind the gate."""
+    legacy = make_old_layout(project)
+    before = snapshot_tree(legacy)
+
+    result = run_cli(project, "init", "--discover")
+
+    assert result.returncode == 0, result.stderr
+    assert "run 'torcha init --migrate'" not in result.stderr
+    assert not (project.root / ".torcha").exists()   # nothing was migrated
+    assert snapshot_tree(legacy) == before
 
 
 def test_init_refuses_an_unmigrated_project_and_names_the_flag(project):

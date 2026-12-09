@@ -28,7 +28,7 @@ from ..handoff import (AUTHOR_ENV, GIT_AUTHOR_SOURCE, LOCAL_AUTHOR_SOURCE,
 from ..herdr import (OpeningFailure, agent_state, open_role_tab, run_app,
                      send_text, tab_id, tab_name, tab_of_terminal, terminal_pid,
                      wait_for_agent)
-from ..output import log, note
+from ..output import error, log, note
 from ..registry import load_registry, save_registry
 from ..team import Foregrounds, runs_inside, session_to_launch
 # La edad de un handoff se dice igual aquí y en `status`: una sola redacción.
@@ -71,7 +71,10 @@ def validate(path: str, as_json: bool = False, check_head: bool = False) -> int:
     if problems:
         for problem in problems:
             note(f"  {problem}")
-        note(f"Invalid handoff: {len(problems)} problem(s) in {path}")
+        # The verdict is the reason the command failed, so it is the ERROR line
+        # the contract promises; the problems above stay notes, as the evidence
+        # that explains it.
+        error(f"Invalid handoff: {len(problems)} problem(s) in {path}")
         return 1
 
     log(f"Valid handoff: {path}")
@@ -133,12 +136,19 @@ def _head_problems(path: Path) -> list[str]:
 
 def _wait_for_valid(path: Path, timeout: float, interval: float,
                     agent_id: str) -> tuple[bool, list[str]]:
-    """Poll until the file validates, or the deadline passes."""
+    """Poll until the file validates, or the deadline passes.
+
+    An agent writes the document as it goes, so a poll can meet half a file. A
+    document that cannot be read *yet* is the same answer as one that does not
+    validate yet: the wait retries it, and running out of time is the timeout
+    sentence the rest of the run already uses. Letting the loader's refusal out
+    of here ended a run whose agent was still answering.
+    """
     deadline = time.monotonic() + timeout
     while True:
-        if path.exists():
-            data = load_handoff(path)
-            problems = validate_handoff(data, project_name=project.PROJECT_NAME,
+        document = _read_document(path)
+        if document is not None:
+            problems = validate_handoff(document, project_name=project.PROJECT_NAME,
                                         agent_id=agent_id)
             if not problems:
                 return True, []
@@ -148,6 +158,27 @@ def _wait_for_valid(path: Path, timeout: float, interval: float,
         if time.monotonic() >= deadline:
             return False, last
         time.sleep(interval)
+
+
+def _read_document(path: Path) -> dict | None:
+    """The document on disk, or None while it is absent or still being written."""
+    try:
+        return load_handoff(path)
+    except TorchaError:
+        return None
+
+
+def _empty_skeleton(path: Path, skeleton: str) -> bool:
+    """Whether the file still holds exactly what this run wrote to it.
+
+    A document the agent touched is never one of these, even when it has not
+    filled a field yet: the emptiness is `skeleton`'s, byte for byte, and only
+    the file the run itself wrote can be decided about here.
+    """
+    try:
+        return path.read_text(encoding="utf-8") == skeleton
+    except OSError:
+        return False
 
 
 def _prepare(key: str, entry: dict, config: dict, timeout: float,
@@ -180,7 +211,8 @@ def _prepare(key: str, entry: dict, config: dict, timeout: float,
         git_status_summary=state["status_summary"], author=author)
     path = handoff_path(key, document["handoff_id"], author)
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(document, indent=2, ensure_ascii=False), encoding="utf-8")
+    skeleton = json.dumps(document, indent=2, ensure_ascii=False)
+    path.write_text(skeleton, encoding="utf-8")
     # Retention: this pair keeps the newest `max_handoffs` consumed documents, and
     # every file that goes is named. The document just written is `prepared`, so
     # it never counts here and is never a candidate.
@@ -202,9 +234,24 @@ def _prepare(key: str, entry: dict, config: dict, timeout: float,
     ok, problems = _wait_for_valid(path, timeout, interval, key)
     if ok:
         return path, _head_problems(path)
-    if not json.loads(path.read_text(encoding="utf-8")).get("objective"):
-        return path, [f"the agent did not get to write it in {timeout:g}s"
-                      + (" (it was working)" if state == "working" else "")]
+    written = _read_document(path)
+    if written is None or not written.get("objective"):
+        timeout_problem = (f"the agent did not get to write it in {timeout:g}s"
+                           + (" (it was working)" if state == "working" else ""))
+        # The document this run wrote and the agent never touched is removed: a
+        # `prepared` skeleton with nothing in it is not a handoff, and leaving it
+        # on disk makes `status` report it as the role's newest one for ever. A
+        # run that wrote nothing leaves nothing. The decision is made only about
+        # the bytes this run wrote — a file the agent touched is never deleted,
+        # and neither is one that cannot be read now.
+        if written is not None and _empty_skeleton(path, skeleton):
+            try:
+                path.unlink()
+            except OSError:
+                pass
+            else:
+                timeout_problem += ", so the empty document was removed"
+        return path, [timeout_problem]
     return path, problems
 
 
@@ -428,13 +475,13 @@ def run(role: str | None = None, all_roles: bool = False, swap: bool = False,
     # Reutilizar el documento de disco solo tiene sentido cuando hay una sesión
     # que relevar: sin `--swap` no se reemplaza nada y el flag no significa nada.
     if use_existing and not swap:
-        note("--use-existing reuses the handoff already on disk instead of asking "
-             "the agent for another one, and that only happens when the session "
-             "is replaced: without --swap there is no session to replace. "
-             "Nothing was sent or written.")
+        error("--use-existing reuses the handoff already on disk instead of asking "
+              "the agent for another one, and that only happens when the session "
+              "is replaced: without --swap there is no session to replace. "
+              "Nothing was sent or written.")
         return 1
     if use_existing and force:
-        note("Use one of --force or --use-existing, not both.")
+        error("Use one of --force or --use-existing, not both.")
         return 1
 
     registry = load_registry()
@@ -442,13 +489,13 @@ def run(role: str | None = None, all_roles: bool = False, swap: bool = False,
     entries = (registry.get("herdr") or {}).get("tabs") or {}
 
     if all_roles and role is not None:
-        note("Use one role or --all, not both.")
+        error("Use one role or --all, not both.")
         return 1
     if not all_roles and role is None:
-        note(f"Tell me which role. Available: {', '.join(entries)}")
+        error(f"Tell me which role. Available: {', '.join(entries)}")
         return 1
     if role is not None and role not in entries:
-        note(f"There is no role {role!r} in the registry.")
+        error(f"There is no role {role!r} in the registry.")
         return 1
 
     targets = list(entries.items()) if all_roles else [(role, entries[role])]
@@ -470,9 +517,9 @@ def run(role: str | None = None, all_roles: bool = False, swap: bool = False,
             # desenlace — aquí se reutiliza el documento, allí se salta el rol.
             candidate, skipped = _usable_handoff(key)
             if candidate is None and skipped:
-                note(f"{key}: cannot reuse a handoff on disk — "
-                     f"{_refusals(skipped)}. Ask for a new handoff: run without "
-                     "--use-existing.")
+                error(f"{key}: cannot reuse a handoff on disk — "
+                      f"{_refusals(skipped)}. Ask for a new handoff: run without "
+                      "--use-existing.")
                 failed += 1
                 if all_roles:
                     note("Stopping here: the other roles were not touched.")
@@ -508,7 +555,7 @@ def run(role: str | None = None, all_roles: bool = False, swap: bool = False,
             elif not author_slug(author[0]):
                 refusal = _empty_author(author[0])
             if refusal is not None:
-                note(refusal)
+                error(refusal)
                 failed += 1
                 if all_roles:
                     note("Stopping here: the other roles were not touched.")
@@ -522,7 +569,7 @@ def run(role: str | None = None, all_roles: bool = False, swap: bool = False,
             path, problems = _prepare(key, entry, config, timeout, interval,
                                       author[0])
             if problems:
-                note(f"{key}: invalid handoff — {'; '.join(problems)}")
+                error(f"{key}: invalid handoff — {'; '.join(problems)}")
                 failed += 1
                 if all_roles:
                     note("Stopping here: the other roles were not touched.")
@@ -538,7 +585,7 @@ def run(role: str | None = None, all_roles: bool = False, swap: bool = False,
                        # un segundo `--use-existing` relevaría otra vez con él.
                        consume=True)
         if errors:
-            note(f"{key}: valid handoff, but the swap failed — {'; '.join(errors)}")
+            error(f"{key}: valid handoff, but the swap failed — {'; '.join(errors)}")
             failed += 1
             if all_roles:
                 break
@@ -637,29 +684,29 @@ def catch_up(role: str) -> int:
     entries = (registry.get("herdr") or {}).get("tabs") or {}
 
     if role not in entries:
-        note(f"There is no role {role!r} in the registry. "
-             f"Available: {', '.join(entries)}")
+        error(f"There is no role {role!r} in the registry. "
+              f"Available: {', '.join(entries)}")
         return 1
     entry = entries[role]
     terminal = entry.get("terminal_id")
     if not terminal:
-        note(f"{role}: the registry has no terminal; run 'torcha start {role}'")
+        error(f"{role}: the registry has no terminal; run 'torcha start {role}'")
         return 1
     # The same terminal answers two questions here -- is the agent there, is it
     # the one running this command -- and they share one read of it.
     foregrounds = Foregrounds(config["pi"]["executable"])
     if not foregrounds.runs_agent(terminal):
-        note(f"{role}: no agent is running in terminal {terminal}; "
-             f"start it with 'torcha start {role}'")
+        error(f"{role}: no agent is running in terminal {terminal}; "
+              f"start it with 'torcha start {role}'")
         return 1
     problem, drift = _tab_identity(role, entry, terminal)
     if problem:
-        note(f"{role}: {problem}")
+        error(f"{role}: {problem}")
         return 1
     if drift:
         note(f"{role}: {drift}")
     if runs_inside(foregrounds, terminal):
-        note(f"{role}: that terminal is the one running this command")
+        error(f"{role}: that terminal is the one running this command")
         return 1
 
     # A mitad de turno el mensaje se queda en cola: decirlo así, y no como si el
@@ -672,7 +719,7 @@ def catch_up(role: str) -> int:
     text = CATCH_UP.format(project=project.PROJECT_NAME, key=role,
                            name=_label(role, entry, config))
     if not send_text(terminal, text):
-        note(f"{role}: herdr-core did not accept the send to terminal {terminal}")
+        error(f"{role}: herdr-core did not accept the send to terminal {terminal}")
         return 1
 
     where = ("queued behind its current turn" if queued

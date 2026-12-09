@@ -556,7 +556,10 @@ def init(plain: bool = False, as_json: bool = False,
     interviewed_sessions = proposed_sessions()
     interviewed = Interview()
     pending = unfilled_roles()
-    interactive = sys.stdin.isatty() and sys.stdout.isatty()
+    # Lo que decide si se puede preguntar es la entrada: la respuesta se lee de
+    # stdin. Mirar también stdout convertía `torcha init | tee setup.log` en un
+    # run que no pregunta nada y escribe un `orchestrator` vacío sin decirlo.
+    interactive = sys.stdin.isatty()
     # Se resuelven antes de entregar la terminal: una sesión de Pi sin proveedor
     # listo no puede responder, y abrirla dejaría las roles vacías sin decir
     # por qué. Resolver también decide si la oferta del puente tiene sentido.
@@ -600,8 +603,8 @@ def init(plain: bool = False, as_json: bool = False,
             write_default_config(tabs)
             say(f"Configuration created from {origin}: {project.CONFIG_FILE}")
     elif pending:
-        note(f"The interview left unfilled: {', '.join(pending)}. "
-             "Nothing was applied; run 'torcha init' again.")
+        error(f"The interview left unfilled: {', '.join(pending)}. "
+              "Nothing was applied; run 'torcha init' again.")
         return 1
     else:
         say(f"Configuration ready: {project.CONFIG_FILE}")
@@ -988,7 +991,7 @@ def templates_listing(as_json: bool = False) -> int:
     """
     found = templates.available()
     if not found:
-        note("No templates are available.")
+        error("No templates are available.")
         return 1
 
     if as_json:

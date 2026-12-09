@@ -1278,3 +1278,29 @@ def test_no_document_teaches_a_command_this_release_removed():
             if f"`torcha {command}`" in line or f'"torcha {command}"' in line:
                 pass
     assert offenders == [], offenders
+
+
+# --- refusals: which command prints `ERROR:` -------------------------------
+
+
+def test_only_the_commands_the_contract_names_print_the_error_prefix():
+    """The exit-code promise is a property of the code, so both sides are pinned.
+
+    `docs/cli.md` tells a script which commands it can trust to print
+    `[torcha] ERROR:` on a refusal: `handoff run`, `handoff validate`,
+    `handoff catch-up` and `init`. A command that prints it has to import
+    `error`, and one that starts printing it changes what the sentence promises
+    — the kind of drift no other test would notice, because both halves stay
+    green on their own.
+    """
+    commands = REPO_ROOT / "src" / "torcha" / "commands"
+    users = {path.stem for path in commands.glob("*.py")
+             if re.search(r"^from \.\.output import .*\berror\b",
+                          path.read_text(encoding="utf-8"), re.M)}
+
+    assert users == {"handoff", "init"}, sorted(users)
+
+    contract = " ".join((REPO_ROOT / "docs" / "cli.md")
+                        .read_text(encoding="utf-8").split())
+    assert ("`handoff run`, `handoff validate`, `handoff catch-up` and `init` "
+            "print it as `[torcha] ERROR: <reason>`") in contract

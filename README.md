@@ -144,8 +144,9 @@ commit. A pull then conflicts only when somebody actually touched the team. The
 file is not rewritten when it already holds exactly that content.
 
 With no `agents.json`, `init` opens the setup interview and the team is decided
-there. When it cannot ask — `--plain`, or stdin or stdout not being a terminal —
-no interview is opened and nothing is fetched from the network to decide the
+there. When it cannot ask — `--plain`, or stdin not being a terminal, whatever
+stdout is — no interview is opened and nothing is fetched from the network to
+decide the
 team: it writes what the evidence already names, the named live tabs first and
 then the roles the project declares in files, and only when neither names anyone
 does it write a single `orchestrator` role with an empty `role`, left pending
