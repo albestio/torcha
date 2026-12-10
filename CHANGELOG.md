@@ -3,7 +3,7 @@
 Notable changes to torcha. The format follows Keep a Changelog and the project
 uses semantic versioning.
 
-## [Unreleased]
+## [0.9.0] - 2026-12-10
 
 ### Added
 
