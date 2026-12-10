@@ -288,12 +288,15 @@ teaches the agent what no command can do for it: how to catch up on its own from
 its newest handoff, `git rev-parse HEAD` and Engram, and how to hand over — fill
 the document torcha created, validate it with `torcha handoff validate`,
 then ask the human or the orchestrator to run the swap, because neither the
-swap nor `torcha handoff catch-up` can target the tab running the command. The
-path comes
-from the package, so the target project needs nothing. This costs tokens in
-every session, by design: a skill an agent must discover on demand is one it can
-skip. With `pi.bootstrap: "none"` no session is launched, so no skill is loaded
-either.
+swap nor `torcha handoff catch-up` can target the tab running the command. A
+session that has to be relieved can also ask for that swap itself: `torcha
+handoff request <role>` opens a tab that runs `torcha handoff swap <role>` —
+or types the command into the tab `--tab` names, when its foreground is a
+shell — and returns, and the memory ask and the `RELEVO` then arrive in its own
+tab. The path comes from the package, so the target project needs nothing.
+This costs tokens in every session, by design: a skill an agent must discover
+on demand is one it can skip. With `pi.bootstrap: "none"` no session is
+launched, so no skill is loaded either.
 
 ## Starting the agents
 

@@ -106,6 +106,14 @@ When it validates, **ask the human or the orchestrator to run the swap** —
 there, you are still the session holding the role. `torcha handoff prepare
 <role>` only writes the document; it does not relieve you.
 
+If you have to be relieved and nobody is there to run the swap, ask for it
+yourself: `torcha handoff request <your-role>` opens a tab that runs `torcha
+handoff swap <your-role>` (or types it into the tab `--tab` names) and returns,
+so it never touches your own tab. Then **stop working**: the memory ask
+and the `RELEVO` arrive in your own tab afterwards, you answer them there, and
+that tab is replaced when the swap you asked for runs. Do not start anything new
+meanwhile, and do not type the swap into your own tab.
+
 ## Commands you may consult
 
 | Command | What it answers |
@@ -115,12 +123,14 @@ there, you are still the session holding the role. `torcha handoff prepare
 
 Every other command — `init`, `start`, `memory`, `handoff prepare`, `handoff
 swap`, `handoff catch-up` — belongs to the human or to the orchestrator, not to
-you.
+you; `torcha handoff request <your-role>` is the one you may run, because it asks
+another tab for the relief and never touches your own.
 
 ## Never
 
 - Run `herdr-app` or `hc`.
-- Rename, close, move or create a tab.
+- Rename, close, move or create a tab yourself. (`torcha handoff request` opens
+  the tab the relief runs in, and that is the verb's job, not yours.)
 - Write a handoff nobody asked for. Not at the end of a session, not because the
   next session will read one, not because it is cheap.
 - Silence something you do not understand — a second data directory, a moved

@@ -661,8 +661,8 @@ class TabNotClosed(TorchaError):
     """
 
 
-def _reported_tab(space: str, name: str,
-                  known_ids: set[str] | None) -> tuple[dict[str, Any] | None, list[str]]:
+def _reported_tab(space: str, name: str, known_ids: set[str] | None, *,
+                  await_app: bool = True) -> tuple[dict[str, Any] | None, list[str]]:
     """The tab `ls` reports under that name, and the tabs it showed without an app.
 
     One selection for both creation paths, because the rule is one: neither the
@@ -670,7 +670,20 @@ def _reported_tab(space: str, name: str,
     tabs of a space can share a name -- so the new tab is the one `ls` shows
     with that name and that was not there before.
     """
-    final_space, pending = wait_for_apps(space, [name])
+    if await_app:
+        final_space, pending = wait_for_apps(space, [name])
+    else:
+        # Un programa que no es un agente no anuncia nada por OSC 7501, así que
+        # esperar su anuncio es esperar el plazo entero de `wait_for_apps` a que
+        # ocurra algo que nunca ocurre. Se lee el mundo una vez y se dice lo que
+        # hay: la tab existe, y si no se anuncia como aplicación se declara.
+        data = parse_json_output(run_app(["ls"]), "herdr-app ls")
+        final_space = next((s for s in get_spaces(data)
+                            if space_id(s) == space), None)
+        shown = {(tab_name(t) or "").casefold(): t
+                 for t in (tabs_of(final_space) if final_space else [])}
+        pending = ([] if tab_app(shown.get(name.casefold(), {}))
+                   else [name])
     named = [t for t in (tabs_of(final_space) if final_space else [])
              if (tab_name(t) or "") == name]
     fresh = [t for t in named
@@ -723,7 +736,8 @@ def create_tab(name: str, space: str, argv: list[str] | None, *,
                previous_tab: str | None = None,
                known_ids: set[str] | None = None,
                label: str | None = None,
-               strict: bool = False) -> dict[str, Any] | None:
+               strict: bool = False,
+               await_app: bool = True) -> dict[str, Any] | None:
     """Replace a tab with one that runs `argv`, and report the ids `ls` shows.
 
     The mechanical sequence and nothing else: close `previous_tab` when there is
@@ -743,6 +757,10 @@ def create_tab(name: str, space: str, argv: list[str] | None, *,
     registro dice cosas distintas de cada uno.
 
     `label` solo nombra la operación en el mensaje de error; no decide nada.
+
+    `await_app` es `False` para un programa que no se anuncia por OSC 7501 -- el
+    propio `torcha`, sin ir más lejos--: sin él, la creación espera el plazo
+    entero de `wait_for_apps` a un anuncio que ese programa nunca hará.
 
     `strict` es para el llamante que no puede seguir con una suposición (el
     relevo de `handoff`), y cambia tres cosas: los ids salen de `ls` y nunca del
@@ -775,7 +793,7 @@ def create_tab(name: str, space: str, argv: list[str] | None, *,
     # `ls`, porque el eco no dice qué pane quedó dentro. La selección vive en
     # `_reported_tab`, que `create_space` comparte.
     try:
-        tab, pending = _reported_tab(space, name, known_ids)
+        tab, pending = _reported_tab(space, name, known_ids, await_app=await_app)
     except TorchaError:
         if strict:
             raise

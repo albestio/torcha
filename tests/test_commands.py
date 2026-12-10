@@ -2023,8 +2023,11 @@ def test_open_role_tab_strict_says_when_ls_did_not_show_the_tab(project,
     """
     seed_live(project, [live_tab("tb1", "Orquestador", "t1", app=None)])
     module = sys.modules[project.module.herdr.__name__]
+    # El doble refleja la firma real: `_reported_tab` pregunta si hay que esperar
+    # a que el programa se anuncie, y desde `handoff request` eso se apaga.
     monkeypatch.setattr(module, "_reported_tab",
-                        lambda space, name, known: (None, ["Orquestador"]))
+                        lambda space, name, known, *, await_app=True:
+                        (None, ["Orquestador"]))
 
     opened = project.module.herdr.open_role_tab(
         "Orquestador", "sp01", ["pi"], previous_tab="tb1", strict=True)
@@ -2399,18 +2402,19 @@ def test_init_template_refuses_to_overwrite_a_team(project):
 # --- handoff: two intents, and no adjective ---------------------------------
 
 
-def test_the_handoff_group_offers_prepare_swap_validate_and_catch_up(project):
-    """S4: the intent is a verb, so the group is four subcommands and `run` is out.
+def test_the_handoff_group_offers_prepare_request_swap_validate_and_catch_up(project):
+    """S4: the intent is a verb, so the group is five subcommands and `run` is out.
 
     The parsers are read from `torcha.cli`, not from help text, so this pins the
-    names and the order `torcha handoff -h` reports them in.
+    names and the order `torcha handoff -h` reports them in. `request` is the one
+    verb added by the relief that cannot be launched from the tab it replaces.
     """
     paths = [path for path, _parser in parsers_from_the_cli()
              if path.startswith("torcha handoff")]
 
     assert paths == ["torcha handoff", "torcha handoff prepare",
-                     "torcha handoff swap", "torcha handoff validate",
-                     "torcha handoff catch-up"]
+                     "torcha handoff request", "torcha handoff swap",
+                     "torcha handoff validate", "torcha handoff catch-up"]
 
 
 def test_handoff_run_is_a_usage_error_and_no_alias_survives(project):
@@ -3015,12 +3019,17 @@ def test_the_swap_creates_the_tab_through_the_one_launch_path(project):
     `tab_id` y `tab_name` salieron de la lista porque ya no son de la copia: el
     catch-up vive en este módulo y su guarda de identidad *lee* la tab que el
     registro apunta — su id y su nombre — sin componer ninguna, que es lo que
-    esta lista prohibe. Los cuatro nombres que quedan son los de crear.
+    esta lista prohibe. `create_tab` salió por la misma razón: `handoff
+    request` abre una tab que no es el lanzamiento de ningún rol — ni tab
+    anterior que cerrar, ni sesión, ni nada que registrar — y para eso pide
+    la primitiva, la misma que `open_role_tab` compone. Lo que se prohíbe es
+    una segunda secuencia de creación, y esa no vuelve.
     """
     command = project.module.handoff_command
 
     assert command.open_role_tab is project.module.herdr.open_role_tab
-    inline = {"wait_for_apps", "extract_tab_ids", "tabs_of", "create_tab"}
+    assert command.create_tab is project.module.herdr.create_tab
+    inline = {"wait_for_apps", "extract_tab_ids", "tabs_of"}
     assert inline & set(vars(command)) == set()
 
 
@@ -5367,7 +5376,7 @@ def test_handoff_alone_prints_its_own_help_not_the_root_help(project):
 
     assert result.returncode == 0
     assert "usage: torcha handoff" in result.stdout
-    assert "{prepare,swap,validate,catch-up}" in result.stdout
+    assert "{prepare,request,swap,validate,catch-up}" in result.stdout
 
 
 def test_no_command_reaches_a_sibling_through_the_package_root():

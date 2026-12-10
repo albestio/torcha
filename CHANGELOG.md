@@ -3,6 +3,28 @@
 Notable changes to torcha. The format follows Keep a Changelog and the project
 uses semantic versioning.
 
+## [Unreleased]
+
+### Added
+
+- `torcha handoff request <role>` asks for a role's relief instead of relieving
+  it: by default it opens a new tab of the project's space whose argv is
+  `torcha handoff swap <role>` (`--focus false`, the project's own directory) and
+  exits 0 naming the tab and the terminal that runs it, so a session can ask for
+  its own relief without typing the swap in the tab that is about to be replaced.
+  Nothing is identified by a tab name and nothing has to exist beforehand; the
+  program is `torcha` from `PATH`, or this interpreter with `-m torcha`.
+  `--tab NAME|TERMINAL` reuses a tab that is already open, and only on that path
+  is the command typed into it, so only there must the foreground be an
+  interactive shell (`hc send` into a Pi would arrive as a prompt). A role the
+  registry does not know, a registry with no `space_id`, a relief tab that could
+  not be opened, a `--tab` that is not a tab of this space, the role's own tab,
+  the terminal running the command, a target that is not a shell and a send
+  herdr-core refuses are each refused with exit 1. One role per run: there is no
+  `--all`, because two commands pasted into one shell arrive while the first is
+  still running.
+>>>>>>> e5b2611 (feat: handoff request asks a tab to relieve a role)
+
 ## [0.8.1] - 2026-12-10
 
 ### Fixed
@@ -18,6 +40,7 @@ uses semantic versioning.
   code, and some payload fields are pinned by the commands' own tests — pinning
   that protects the code from a careless rename, not a consumer from a deliberate
   one.
+=======
 
 ## [0.8.0] - 2026-12-09
 ### Added

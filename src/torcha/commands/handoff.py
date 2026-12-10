@@ -6,15 +6,19 @@
 The group has one side per direction of the protocol: `prepare` asks a live agent
 to write the state its successor will read and replaces nothing, `swap` asks for
 that document and then replaces the session with it, `validate` checks a document
-on disk, and `catch-up` types one message into a live agent so it reads the newest
-handoff, measures it against the repository and looks itself up in Engram.
+on disk, `catch-up` types one message into a live agent so it reads the newest
+handoff, measures it against the repository and looks itself up in Engram, and
+`request` asks a neutral tab to run the swap for a role without relieving it.
 """
 
 from __future__ import annotations
 
 import json
+import os
+import sys
 import time
 from pathlib import Path
+from shutil import which
 
 from .. import project
 from ..bootstrap import (BOOTSTRAP_DISABLED_REFUSAL, RECORDED_MODE_FIELD,
@@ -26,8 +30,10 @@ from ..handoff import (AUTHOR_ENV, GIT_AUTHOR_SOURCE, LOCAL_AUTHOR_SOURCE,
                        author_slug, handoff_documents, handoff_path,
                        handoff_recency, load_handoff, new_handoff, prune_consumed,
                        resolve_author, validate_handoff)
-from ..herdr import (OpeningFailure, agent_state, open_role_tab, run_app,
-                     send_text, terminal_pid, wait_for_agent)
+from ..herdr import (OpeningFailure, agent_state, create_tab, get_spaces,
+                     open_role_tab, parse_json_output, run_app, send_text,
+                     space_id, terminal_pid, wait_for_agent)
+from ..live import LiveTab, inspect_space
 from ..output import error, log, note
 from ..registry import load_registry, save_registry
 from ..team import (Foregrounds, QUEUED, runs_inside, send_to_role,
@@ -749,4 +755,176 @@ def catch_up(role: str) -> int:
              else "sent to its running session")
     log(f"{role}: catch-up message {where} "
         f"(no tab, no session id and no handoff touched)")
+    return 0
+
+
+# --- request: ask a neutral tab to run the relief --------------------------
+
+# Lo único que se teclea en una pestaña que ya existe; el rol es lo único que
+# varía. La cadena es fija a propósito: la skill no compone comandos de `hc`
+# (L2), así que no hay forma de que pida el relevo de otro rol ni invente una
+# variante. En el camino por defecto no se teclea nada: la pestaña nueva corre
+# el programa directamente (S2).
+REQUEST_COMMAND = "torcha handoff swap {role}"
+
+
+def _torcha_executable() -> list[str]:
+    """El programa que corre el relevo: el del PATH, o este intérprete.
+
+    `which` es la única fuente de verdad sobre dónde está `torcha`: una ruta
+    deducida del paquete sería una segunda respuesta, y un `pipx` o un
+    `uv tool` la dejarían mintiendo. El respaldo es este intérprete y el módulo,
+    que es exactamente lo que corre cuando el script de consola no está en PATH.
+    """
+    found = which("torcha")
+    return [found] if found else [sys.executable, "-m", "torcha"]
+
+
+def _space_tabs(registry: dict) -> list[LiveTab]:
+    """The tabs of the space the registry records, from one live read.
+
+    The target is a tab of *this* project's space and nothing else: another
+    space's shell is somebody else's work. A registry with no `space_id`, or a
+    workspace that no longer lists that space, describes no tab at all — the
+    empty answer the `--tab` refusal already has a sentence for.
+    """
+    recorded = (registry.get("herdr") or {}).get("space_id")
+    if not recorded:
+        return []
+    data = parse_json_output(run_app(["ls"]), "herdr-app ls")
+    space = next((candidate for candidate in get_spaces(data)
+                  if space_id(candidate) == recorded), None)
+    return inspect_space(space, []) if space is not None else []
+
+
+def _named_tab(tabs: list[LiveTab], wanted: str) -> LiveTab | None:
+    """The tab `--tab` names: a tab name, a tab id or one of its terminal ids.
+
+    A name is compared casefolded because a human types what is on screen; the
+    ids are compared exactly, because an id is an identity and not a label. The
+    name of a space is never part of this comparison (L4): what a space points
+    to and where its tabs run are different facts.
+    """
+    for tab in tabs:
+        if tab.name.casefold() == wanted.casefold() or tab.tab_id == wanted:
+            return tab
+    return next((tab for tab in tabs if tab.terminal_id == wanted), None)
+
+
+def _relief_tab(role: str, space: str | None, tabs: list[LiveTab]
+                ) -> tuple[str, str | None, str | None]:
+    """La pestaña nueva que corre el relevo: su nombre, su terminal y su fallo.
+
+    Se crea con `create_tab`, que es la primitiva de todo arranque: pone el
+    `--folder` del proyecto y `--focus false`, así que el relevo corre con el cwd
+    correcto y sin robar el foco, y los ids que vuelven son los que `ls` enseña.
+    `known_ids` son las pestañas que ya estaban ahí: sin ellas, una petición
+    anterior con el mismo nombre se confundiría con la de ahora.
+
+    No se espera a que ocurra nada: la pestaña corre `handoff swap` por su cuenta
+    y este verbo ya ha hecho lo suyo diciendo en qué terminal lo ha pedido.
+    """
+    if not space:
+        return "", None, ("The registry has no space_id, so there is no space to "
+                          "open the relief tab in: run 'torcha init'.")
+    name = f"relief {role}"
+    argv = _torcha_executable() + ["handoff", "swap", role]
+    created = create_tab(name, space, argv,
+                         known_ids={tab.tab_id for tab in tabs if tab.tab_id},
+                         label=f"handoff request {role}", strict=True,
+                         await_app=False)
+    if created["error"]:
+        return name, None, (f"The relief tab {name!r} could not be opened: "
+                            f"{created['error']}")
+    if not created["listed"] or not created["terminal_id"]:
+        return name, None, (f"The relief tab {name!r} does not appear after it "
+                            f"was created.")
+    return name, created["terminal_id"], None
+
+
+def request(role: str, tab: str | None = None) -> int:
+    """Ask a tab to run the swap for a role, and relieve nothing.
+
+    It exists because a swap cannot be launched from the tab it is about to
+    replace: a session asks *somewhere else* and returns, and the relief happens
+    afterwards, in its own tab, with the memory ask and `RELEVO` it can answer.
+
+    By default the place it asks is a new tab of this project's space whose argv
+    is `torcha handoff swap <role>`: the program runs directly, nothing is typed
+    into a shell, and no target is identified by a name somebody can rewrite or
+    by a tab that happens to have a shell. `--tab` is the shortcut for reusing a
+    tab that is already open, and only there is text typed — so only there must
+    the foreground be an interactive shell, because `hc send` writes into
+    whatever program is in front.
+
+    Every guard is decided before anything is created or typed, and each one
+    returns 1 with its own sentence. No tab is closed, opened or focused on the
+    `--tab` path, and the registry is read and never written: this verb asks, it
+    does not relieve.
+    """
+    registry = load_registry()
+    config = load_config()
+    entries = (registry.get("herdr") or {}).get("tabs") or {}
+
+    if role not in entries:
+        error(f"There is no role {role!r} in the registry. "
+              f"Available: {', '.join(entries)}")
+        return 1
+    entry = entries[role]
+    space = (registry.get("herdr") or {}).get("space_id")
+    tabs = _space_tabs(registry)
+
+    if tab is None:
+        name, terminal, problem = _relief_tab(role, space, tabs)
+        if problem is not None:
+            error(problem)
+            return 1
+        log(f"{role}: relief requested in a new tab {name!r} (terminal "
+            f"{terminal}); it runs 'torcha handoff swap {role}'")
+        return 0
+
+    target = _named_tab(tabs, tab)
+    if target is None:
+        error(f"There is no tab {tab!r} in this space"
+              + (f" ({space})" if space else "")
+              + ": --tab takes a tab name, a tab id or the id of the tab's "
+                "terminal.")
+        return 1
+
+    name = target.name or target.tab_id or ""
+    own = (entry.get("tab_id") and entry["tab_id"] == target.tab_id) \
+        or (entry.get("terminal_id") and entry["terminal_id"] == target.terminal_id)
+    if own:
+        error(f"The tab {name!r} is the one the role {role!r} runs in: a tab "
+              f"cannot ask for its own relief. Run 'torcha handoff swap {role}' "
+              f"from another tab.")
+        return 1
+    terminal = target.terminal_id
+    if not terminal:
+        error(f"The tab {name!r} declares no terminal, so there is nothing to "
+              f"type into. Run 'torcha handoff swap {role}' from another "
+              f"terminal.")
+        return 1
+
+    foregrounds = Foregrounds(config["pi"]["executable"])
+    if runs_inside(foregrounds, terminal):
+        error(f"The tab {name!r} is the terminal running this command: the "
+              f"command would be typed into the shell that is waiting for it. "
+              f"Run 'torcha handoff swap {role}' from another terminal.")
+        return 1
+    argv = foregrounds.argv(terminal)
+    if not foregrounds.is_shell(terminal):
+        runs = (f"its foreground runs {os.path.basename(argv[0])!r}" if argv
+                else "its foreground could not be read")
+        error(f"The tab {name!r} is not a shell: {runs}. 'hc send' would paste "
+              f"the command as a prompt to that agent instead of running it. "
+              f"Name an idle shell with '--tab', or drop the flag to have torcha "
+              f"open a tab of its own.")
+        return 1
+
+    if not send_text(terminal, REQUEST_COMMAND.format(role=role)):
+        error(f"herdr-core did not accept the send to terminal {terminal}")
+        return 1
+    log(f"{role}: relief requested in tab {name!r} (terminal {terminal}); it "
+        f"runs 'torcha handoff swap {role}'")
     return 0

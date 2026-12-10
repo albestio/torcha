@@ -12,6 +12,7 @@ from . import __version__ as VERSION
 from .commands.doctor import doctor
 from .commands.handoff import catch_up as catch_up_handoff_command
 from .commands.handoff import prepare as prepare_handoff_command
+from .commands.handoff import request as request_handoff_command
 from .commands.handoff import swap as swap_handoff_command
 from .commands.handoff import validate as validate_handoff_command
 from .commands.init import init
@@ -142,6 +143,17 @@ def main() -> int:
     prepare_parser.add_argument("--force", action="store_true",
                                 help="Ask for the handoff again even when there "
                                      "is already a valid one.")
+    request_parser = handoff_sub.add_parser(
+        "request", help="Ask a tab to run the swap for a role, without relieving "
+                         "it: swap cannot be launched from the tab it replaces. "
+                         "One role at a time.")
+    request_parser.add_argument("role", help="Role in the registry.")
+    request_parser.add_argument("--tab", metavar="NAME|TERMINAL",
+                                help="Reuse a tab that is already open instead "
+                                     "of opening one: its name, its tab id or "
+                                     "the id of its terminal. Its foreground "
+                                     "must be a shell, because the command is "
+                                     "typed into it.")
     swap_parser = handoff_sub.add_parser(
         "swap", help="Ask an agent for a new handoff, validate it and replace "
                       "its session with it.")
@@ -226,6 +238,9 @@ def main() -> int:
                 role=args.role, all_roles=getattr(args, "all", False),
                 timeout=getattr(args, "timeout", 300.0),
                 force=getattr(args, "force", False))
+    elif args.command == "handoff" and getattr(args, "handoff_command", None) == "request":
+        def call():
+            return request_handoff_command(args.role, tab=getattr(args, "tab", None))
     elif args.command == "handoff" and getattr(args, "handoff_command", None) == "swap":
         def call():
             return swap_handoff_command(

@@ -24,7 +24,8 @@ without a section below is a red test, not a stale document.
   Every `TorchaError` raised anywhere is caught once in `main()` and printed as
   `[torcha] ERROR: <reason>`, whichever command raised it, so a script can always
   tell that shape from a `note` line, which is a message for a human. On top of
-  that, `handoff prepare`, `handoff swap`, `handoff validate`, `handoff catch-up`,
+  that, `handoff prepare`, `handoff request`, `handoff swap`, `handoff validate`,
+`handoff catch-up`,
   `init` and `memory` print their own refusals — the ones they decide before
   doing anything — in the same `ERROR:` form. `start`, `snapshot`, `restore`,
   `inspect`, `status` and `doctor` report a failure they decided themselves as
@@ -47,7 +48,8 @@ given at one level is not overwritten by a level that omits it.
 
 `torcha handoff` is a group: `--project` belongs to it and must come **before**
 the subcommand (`torcha handoff --project PATH prepare <role>`). `handoff
-prepare`, `handoff swap`, `handoff validate` and `handoff catch-up` define no
+prepare`, `handoff request`, `handoff swap`, `handoff validate` and `handoff
+catch-up` define no
 `--project` of their own, so putting it after any of them is a usage error,
 exit 2.
 
@@ -975,7 +977,8 @@ usage: torcha restore [-h] [--project PATH] [--json] [--dry-run]
 ## `torcha handoff`
 
 The group for handoff documents, one verb per intent: `prepare` writes the
-document and replaces nothing, `swap` writes it and replaces the session with it,
+document and replaces nothing, `request` has another tab run the swap for a
+role, `swap` writes it and replaces the session with it,
 `validate` checks a document on disk and `catch-up` makes a session that is
 already running re-read it. On its own it prints the help of its subcommands and
 does nothing else.
@@ -989,14 +992,14 @@ is always named after the subcommand that says what happens to it
 (`torcha handoff prepare orchestrator`).
 
 ```text
-usage: torcha handoff [-h] [--project PATH] {prepare,swap,validate,catch-up} ...
+usage: torcha handoff [-h] [--project PATH] {prepare,request,swap,validate,catch-up} ...
 ```
 
 ### Arguments and options
 
 | Name | What it does |
 | --- | --- |
-| `--project` | `--project PATH`, the project directory to act on; the current one by default. Shared by every command (see above), and here it must come before `prepare`, `swap`, `validate` or `catch-up`. |
+| `--project` | `--project PATH`, the project directory to act on; the current one by default. Shared by every command (see above), and here it must come before `prepare`, `request`, `swap`, `validate` or `catch-up`. |
 
 ### Exit codes
 
@@ -1004,7 +1007,7 @@ usage: torcha handoff [-h] [--project PATH] {prepare,swap,validate,catch-up} ...
 | --- | --- |
 | 0 | The help was printed. |
 | 1 | `--project` points at something that is not an existing directory. |
-| 2 | Usage error, including an unknown subcommand or a `--project` placed after `prepare`, `swap`, `validate` or `catch-up`. |
+| 2 | Usage error, including an unknown subcommand or a `--project` placed after `prepare`, `request`, `swap`, `validate` or `catch-up`. |
 
 ## `torcha handoff prepare`
 
@@ -1120,6 +1123,65 @@ the roles that were not touched.
 | 0 | Every targeted role ended with a written and validated document, or was skipped for already having one. |
 | 1 | A pair the command refuses (`--all` with a role, neither of them), a role that is not in the registry, an author that cannot be resolved or whose slug is empty, or a document that did not validate or whose `git.head` no longer matches the repository. |
 | 2 | Usage error, including a flag of the other intent (`prepare --use-existing`) and `--force` with `--use-existing`. |
+
+## `torcha handoff request`
+
+Ask a tab to run the relief instead of relieving the role itself. The command
+relieves nothing: it arranges for `torcha handoff swap <role>` to run somewhere
+that is not the tab being replaced and returns, so the session that has to go can
+ask for its own relief without typing the swap in the tab that is about to be
+replaced. The role is validated against the registry — a key the registry does
+not know is refused, naming the ones it has, before anything is read from
+Herdr — and the run exits 0 saying in which tab and which terminal the relief was
+asked for.
+
+**By default, torcha opens the tab itself.** A new tab in this project's space
+runs the swap as its program: its argv is `torcha handoff swap <role>`, with the
+project's own directory as its working directory and no focus taken. That is the
+whole path — no text is typed into a shell, nothing has to exist beforehand, and
+nothing is identified by a tab name that anyone can rewrite. The command a tab
+runs is `torcha` from `PATH`, and this interpreter with `-m torcha` when it is not
+there. The tab is named `relief <role>`, and the run does not wait for the swap
+to happen: it names the tab and the terminal, exits 0, and the relief is visible
+in that tab.
+
+`--tab` is the shortcut for reusing a tab that is already open, such as a control
+shell: `--tab NAME|TERMINAL` takes a tab name (compared case-insensitively), a
+tab id or the id of the tab's terminal, and only a tab of this project's space.
+On this path the command is typed with `hc send`, so the tab's foreground must be
+an interactive shell. A tab running the configured executable (a Pi), any other
+program, or a foreground that cannot be read at all is refused with the tab
+named: `hc send` writes the text into the program in front, so an agent would
+receive the command as a prompt instead of running it.
+
+One role per run. There is no `--all`: two commands pasted into one shell are
+typed while the first one is still running, so the second would end up in the
+first one's input. A team asks for its relief role by role. Ask for the role
+yourself and then stop working: the memory ask and the `RELEVO` arrive in your
+own tab afterwards, and that tab is replaced when the swap that was asked for
+runs.
+
+```text
+usage: torcha handoff request [-h] [--tab NAME|TERMINAL] role
+```
+
+### Arguments and options
+
+| Name | What it does |
+| --- | --- |
+| `role` | Role in the registry. Required: one role per run, and no `--all` exists. |
+| `--tab` | `--tab NAME|TERMINAL`, reuse a tab that is already open instead of opening one: its name, its tab id, or the id of its terminal. The tab must belong to this project's space and its foreground must be an interactive shell, because the command is typed into it. |
+
+### Exit codes
+
+Every refusal prints `[torcha] ERROR: <reason>` on stderr and types or opens
+nothing.
+
+| Code | Meaning |
+| --- | --- |
+| 0 | The relief was asked for: a tab runs `torcha handoff swap <role>`, or the command was typed into the tab `--tab` names. No tab was closed or focused and the registry was not written. |
+| 1 | The role is not in the registry (the ones it has are named); the registry has no `space_id`; the relief tab could not be opened or does not appear; `--tab` does not resolve to a tab of this space; the target is the tab the role itself runs in; the target is the terminal running this command; the target's foreground is not an interactive shell; the tab declares no terminal; or herdr-core did not accept the send. |
+| 2 | Usage error: no `role`, `--all`, or `--tab` without a value. |
 
 ## `torcha handoff swap`
 

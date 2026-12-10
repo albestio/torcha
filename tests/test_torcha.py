@@ -1319,6 +1319,6 @@ def test_only_the_commands_the_contract_names_print_the_error_prefix():
     assert ("Every `TorchaError` raised anywhere is caught once in `main()` and "
             "printed as `[torcha] ERROR: <reason>`, whichever command raised it") \
         in contract
-    assert ("`handoff prepare`, `handoff swap`, `handoff validate`, "
-            "`handoff catch-up`, `init` and "
+    assert ("`handoff prepare`, `handoff request`, `handoff swap`, "
+            "`handoff validate`, `handoff catch-up`, `init` and "
             "`memory` print their own refusals") in contract
