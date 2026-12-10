@@ -1255,6 +1255,12 @@ def test_the_readme_installs_the_version_the_tree_declares():
 REMOVED_COMMANDS = ("ls", "migrate", "discover", "templates", "recover",
                     "rename", "check", "save", "resume")
 
+# Un subcomando retirado es un caso aparte: la línea no empieza por `torcha run`
+# sino por `torcha handoff run`, así que la lista de verbos no lo ve. 0.8.0 retiró
+# `handoff run` y esta guarda no podía cazarlo, que es justo lo que una guarda no
+# puede permitirse.
+REMOVED_SUBCOMMANDS = ("handoff run",)
+
 
 def test_no_document_teaches_a_command_this_release_removed():
     """A release that removes a verb has to remove it from the documentation too.
@@ -1280,8 +1286,10 @@ def test_no_document_teaches_a_command_this_release_removed():
             continue
         for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
             stripped = line.strip().lstrip("$# ").strip()
-            for command in REMOVED_COMMANDS:
-                if stripped.startswith(f"torcha {command}"):
+            for command in REMOVED_COMMANDS + REMOVED_SUBCOMMANDS:
+                invocation = f"torcha {command}"
+                # El límite importa: `torcha ls-foo` no es `torcha ls`.
+                if stripped == invocation or stripped.startswith(f"{invocation} "):
                     offenders.append(f"{path.relative_to(REPO_ROOT)}:{number}")
     assert offenders == [], offenders
 

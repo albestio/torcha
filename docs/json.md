@@ -1144,10 +1144,14 @@ What a consumer can rely on is narrower than the document above:
   `schema_version`, both read and refused by name when unknown.)
 - New fields may appear in a minor version without notice beyond the changelog;
   ignore unknown keys rather than rejecting the object.
-- No field here is covered by a test that would fail on a rename. `docs/cli.md`
-  has a test that notices an undocumented *parser option*; it reads only that
-  file, so it says nothing about this one. Accuracy of this document rests on
-  review, not on a check.
+- **This document is not checked against the code.** `docs/cli.md` has a test
+  that notices an undocumented *parser option*, and it reads only that file, so
+  it says nothing about this one: accuracy here rests on review.
+- Some payload fields *are* pinned, by the commands' own tests (`roles`,
+  `state`, `detail` and the `summary` counters are asserted in
+  `tests/test_commands.py`), so a rename would fail the suite. That pinning is
+  not a versioned contract: it protects the code from a careless rename, not a
+  consumer from a deliberate one.
 
 Pin the torcha version you generate payloads with, and read `CHANGELOG.md` before
 moving that pin.
