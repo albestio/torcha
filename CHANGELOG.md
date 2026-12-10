@@ -3,6 +3,22 @@
 Notable changes to torcha. The format follows Keep a Changelog and the project
 uses semantic versioning.
 
+## [0.8.1] - 2026-12-10
+
+### Fixed
+
+- The documentation guard could not see the removal its own release made: it
+  matched bare `torcha <verb>` lines, and 0.8.0 retired `torcha handoff run`. A
+  subcommand list plus an invocation boundary catch it now — `torcha ls` is
+  flagged, `torcha ls-foo` is not — and the same line added to the README fails
+  the new guard while the old one passed it.
+- `docs/json.md` claimed that no payload field was covered by a test that would
+  fail on a rename. Twenty-two assertions say otherwise. The page now separates
+  the two facts that were being mixed: this document is not checked against the
+  code, and some payload fields are pinned by the commands' own tests — pinning
+  that protects the code from a careless rename, not a consumer from a deliberate
+  one.
+
 ## [0.8.0] - 2026-12-09
 ### Added
 
