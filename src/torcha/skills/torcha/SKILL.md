@@ -114,6 +114,23 @@ and the `RELEVO` arrive in your own tab afterwards, you answer them there, and
 that tab is replaced when the swap you asked for runs. Do not start anything new
 meanwhile, and do not type the swap into your own tab.
 
+## When torcha types in your tab
+
+After a swap, torcha sends one line per role: `<key> handed off: read <path> and
+continue from there`. It is machine-generated — the harness delivers it as a user
+message and it is not the human speaking — and it opens a turn whether or not you
+asked for one. Two things, in this order: read the document, and check whether
+the session that wrote it measured anything.
+
+A session that hands off without measuring leaves a handoff and no verdict, and
+the cost falls on whoever is awake. Ordering a relief before the role's work is
+measured is not a neutral act: it moves the verification to the next session,
+which is you. Either order it after a measurement, or accept that debt when you
+read the handoff and say so.
+
+The tab the relief ran in stays open with its output, named `relief <key>`: a
+record, not a role. Leave it alone.
+
 ## Commands you may consult
 
 | Command | What it answers |
